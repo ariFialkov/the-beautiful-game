@@ -76,6 +76,18 @@ export function receivePoint(m: Match, a: Agent, maxY: number, prefer?: V2 | nul
   const last = path[path.length - 1]; return { p: { x: last.x, z: last.z }, t: last.t };
 }
 
+/** Where a receiver takes a ball that's in the air. A long pass is brought down: he waits where it drops to his
+ *  feet or thigh (walking in under it only means meeting it head-high and mistiming it). He goes and attacks it in the
+ *  air - a header, a volley - when it's a cross into the box, or when an opponent is close enough to challenge. */
+export function receiveInAir(m: Match, a: Agent, prefer?: V2 | null): { p: V2; t: number } {
+  const { length: L, boxDepth, boxWidth, futsal } = m.pitch; const gx = m.teams[a.team].attackDir * L / 2;
+  const inBox = Math.abs(a.pos.x - gx) < boxDepth + 3 && Math.abs(a.pos.z) < boxWidth / 2 + 2;
+  if (inBox || futsal) return receivePoint(m, a, 2.3, prefer);
+  const low = receivePoint(m, a, 1.05, prefer);
+  for (const o of m.opponentsOf(a.team).agents) if (!o.isGK && v2.dist(o.pos, low.p) < 3.5 + o.speed() * 0.4) return receivePoint(m, a, 2.3, prefer); // contested: win it in the air
+  return low;
+}
+
 /** Time for a player to reach the ball along its predicted path, and where. */
 function interceptPlan(m: Match, a: Agent, maxY: number): { p: V2; t: number } {
   const b = m.ball; const path = m.predicted(); const speed = a.maxSpeed * 0.92;
@@ -507,7 +519,7 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
     const receiver = ai.find((a) => a.ai.expectBall > now && ball.lastTouchTeam === team.index);
     // a pass meant for the player the human controls is his to collect: no AI team-mate goes for it
     const humanReceiver = ball.lastTouchTeam === team.index && outfield.some((a) => !m.aiDriven(a) && a.ai.expectBall > now);
-    if (receiver) { chaser = receiver; chaserPlan = receivePoint(m, receiver, lofted ? 2.3 : 1.2); }
+    if (receiver) { chaser = receiver; chaserPlan = lofted ? receiveInAir(m, receiver) : receivePoint(m, receiver, 1.2); }
     else if (humanReceiver) { chaser = null; chaserPlan = null; }
     else for (const a of outfield) { const plan = interceptPlan(m, a, lofted ? 2.3 : 1.2); if (!chaserPlan || plan.t < chaserPlan.t) { chaser = a; chaserPlan = plan; } }
   }

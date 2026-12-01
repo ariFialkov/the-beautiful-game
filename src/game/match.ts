@@ -5,7 +5,7 @@ import { Agent } from './player';
 import { FORMATION_433, FORMATION_FUTSAL, v2, type PitchSpec, type V2 } from './pitch';
 import { fitSlots, formationById, normalizeTactics, type Tactics } from './tactics';
 import { Director, FREE_PLAY, OVERRUN_LIMIT, type Modifiers } from './director';
-import { updateTeamAI, interceptPoint, receivePoint } from './ai';
+import { updateTeamAI, interceptPoint, receivePoint, receiveInAir } from './ai';
 import { SURFACES, type Surface, type SurfaceId } from './surface';
 import { Motion } from './motion';
 import { SKILLS, SkillStick, skillExit, skillFrame, type SkillMove } from './skills';
@@ -932,7 +932,7 @@ export class Match {
       // stick points well away from it
       const held = v2.len(move) > 0.2 && !stillAiming;
       const runDir = pa && pa.receiver === me && pa.run ? pa.run : null;
-      const rp = receivePoint(this, me, pa?.lofted ? 2.3 : 1.5, held ? move : runDir);
+      const rp = pa?.lofted ? receiveInAir(this, me, held ? move : runDir) : receivePoint(this, me, 1.5, held ? move : runDir);
       const onLine = held && v2.dist(rp.p, me.pos) > 0.5 && v2.dot(v2.norm(v2.sub(rp.p, me.pos)), v2.norm(move)) > 0.35;
       // ...and as it arrives (the last half second) he takes it whatever the stick says: the stick then decides which
       // way his first touch goes, not whether he gets the ball
@@ -956,7 +956,7 @@ export class Match {
         // a ball in the air: timed to get there a beat early and attack it (waiting under a good one, hurrying to a loose one)
         const air = !!pa?.lofted && !toSpot;
         const ease = dying ? 1 : toSpot ? (atSpot ? 0.45 : Math.max(0.45, Math.min(1, tl / 2.5))) : Math.max(air ? 0.3 : 0.25, Math.min(1, tl / Math.max(0.15, rp.t - (air ? 0.3 : 0.12)) / me.maxSpeed));
-        if (tl > 0.3) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? tl > 3 : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
+        if (tl > (air ? (rp.t < 0.45 ? 1.1 : 0.35) : 0.3)) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? tl > 3 : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
         this.receiveAssisting = true;
       }
     }
@@ -1314,6 +1314,7 @@ export class Match {
       if (m === a) continue;
       const fut = through ? this.throughPlan(a, m, dir).spot : v2.add(m.pos, v2.scale(m.vel, 0.4));
       const d = v2.sub(fut, a.pos); const dist = v2.len(d); if (dist < 3) continue;
+      if (v2.dist(m.pos, a.pos) > this.passRange(a) + 8) continue; // (out of range: nobody can find him from here)
       // aiming at the player or at where he is going both count
       const angTo = (p: V2) => { const q = v2.sub(p, a.pos); const l = v2.len(q); return l < 0.1 ? Math.PI : Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.scale(q, 1 / l), dir)))); };
       const ang = Math.min(angTo(m.pos), angTo(fut));
@@ -1337,6 +1338,9 @@ export class Match {
     let best = cands[0]; for (const c of cands) { if (c.ang > a0 + win) continue; if (best.ang > a0 + win || c.s > best.s) best = c; }
     return best.m;
   }
+  /** How far a player can hit a pass and still put it where he means to: about the halfway line to the goal line for
+   *  an average passer, a little more for the best and less for the poorest (futsal: most of the court). */
+  passRange(a: Agent): number { return this.pitch.futsal ? this.pitch.length * 0.8 : 34 + 24 * a.skill.pass; }
   /** The aim comes from a keyboard (eight directions), so it's read more loosely than a stick. */
   coarseAim = false;
 
@@ -1407,10 +1411,12 @@ export class Match {
     if (this.restCache?.step !== this.stepCount) this.restCache = { step: this.stepCount, rest: predictRest(this.ball) };
     const end = this.restCache.rest; const pa = this.passAssist;
     // a ball that gets to where he is (or will be on his run), still rolling well, is simply a good pass
-    for (const q of this.predicted()) { if (q.t < 0.05 || q.y > 1.4) continue; const tt = Math.min(q.t, 1.5); if (Math.hypot(q.x - r.pos.x - r.vel.x * tt, q.z - r.pos.z - r.vel.z * tt) < 1.5 && Math.hypot(q.vx, q.vz) > 3.2) return false; }
+    for (const q of this.predicted()) { if (q.t < 0.05 || q.y > 1.4) continue; const tt = Math.min(q.t, 1.5); if (Math.hypot(q.x - r.pos.x - r.vel.x * tt, q.z - r.pos.z - r.vel.z * tt) < (pa?.lofted ? 3 : 1.5) && Math.hypot(q.vx, q.vz) > 3.2) return false; }
     const heading = pa?.receiver === r && pa.run ? pa.run : r.speed() > 2 ? v2.norm(r.vel) : r.heading;
     const rel = v2.sub({ x: end.x, z: end.z }, r.pos);
-    if (v2.len(rel) > 1.5 && v2.dot(rel, heading) < -0.5) return true; // it comes to rest behind where he's going
+    // (a man standing waiting for it isn't "going" anywhere: a ball that runs on past him is not one that fell short)
+    const running = r.speed() > 2 || (pa?.receiver === r && !!pa.run);
+    if (running && v2.len(rel) > 1.5 && v2.dot(rel, heading) < -0.5) return true; // it comes to rest behind where he's going
     // ...or it will have all but stopped by the time it gets to him (a ball still rolling well as it reaches him is a
     // good pass: he lets it come, however far away it was played from)
     const b = this.ball; const sp = Math.hypot(b.vx, b.vz);
@@ -1553,6 +1559,7 @@ export class Match {
       const through = kind === 'through';
       const loftThrough = through && !!d.lofted; // LB + through: over the top
       const lofted = kind === 'lob' || throwIn || (d.held && kind !== 'pass') || loftThrough;
+      const range = this.passRange(a);
       const target: Agent | null = d.targetAgent ?? (d.clear ? null : this.pickPassTarget(a, dir0, through, lofted));
       d.inAir = lofted;
       d.passTarget = target;
@@ -1590,8 +1597,11 @@ export class Match {
         }
         if (d.deliver) aim = d.deliver; // (a corner: into the zone he's attacking, not where he is now)
         target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
-      } else aim = v2.add(a.pos, v2.scale(dir0, d.clear ? 45 : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 22 + d.power * 18 : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
+      } else aim = v2.add(a.pos, v2.scale(dir0, d.clear ? 45 : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 18 + d.power * (range - 18) : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
       const lim = { x: this.pitch.length / 2 + 2, z: this.pitch.width / 2 + 2 };
+      // nobody can hit it further than his range: a ball asked to go beyond it comes down at full stretch, short
+      const inRange = (p: V2): V2 => { if (d.clear || d.punt || throwIn || d.keeperThrow) return p; const dd = v2.dist(p, { x: from.x, z: from.z }); return dd > range ? v2.add({ x: from.x, z: from.z }, v2.scale(v2.sub(p, { x: from.x, z: from.z }), range / dd)) : p; };
+      aim = inRange(aim);
       aim = { x: Math.max(-lim.x, Math.min(lim.x, aim.x)), z: Math.max(-lim.z, Math.min(lim.z, aim.z)) };
       const dist = Math.max(2, v2.dist(aim, { x: from.x, z: from.z }));
       if (lofted) {
@@ -1599,7 +1609,10 @@ export class Match {
         // Crosses and lofted passes are driven: flatter and faster the more power (the longer the button is held).
         // crosses are driven (flatter, harder with power); a lofted pass to feet is floated so it can be brought down
         // the button decides the shape: a tap floats it in high, a long hold drives it in flat and hard
-        const theta = throwIn ? 0.45 : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.6 : crossIntoBox ? 0.66 - 0.38 * d.power : 0.78 - 0.42 * d.power;
+        // (a long ball is hit flatter: a 50 m pass is a raking diagonal that's there in two and a half seconds, not a
+        // balloon - the tap/hold shape still shows, within that)
+        const longK = Math.max(0, Math.min(1, (dist - 24) / 26));
+        let theta = throwIn ? 0.45 : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.5 - 0.1 * longK : crossIntoBox ? 0.66 - 0.38 * d.power : (0.78 - 0.42 * d.power) * (1 - longK) + (0.5 - 0.14 * d.power) * longK;
         const yT = crossIntoBox ? 1.3 : throwIn || d.clear ? BALL_R : 0.35; d.cross = !!crossIntoBox; // (to feet: it lands there, not bounces there)
         // the landing spot follows the stick a little (within a couple of metres of the team-mate)
         const nudge = (p: V2) => { if (!human || !target || loftThrough) return p; const dd = v2.dist(p, { x: from.x, z: from.z }); const sp = v2.add({ x: from.x, z: from.z }, v2.scale(dir0, dd)); const off = v2.scale(v2.sub(sp, p), 0.2); const l = v2.len(off); return l > 2.2 ? v2.add(p, v2.scale(off, 2.2 / l)) : v2.add(p, off); };
@@ -1614,17 +1627,25 @@ export class Match {
           // re-lead the receiver with the real flight time of this trajectory
           // aimed where he is, with a little allowance for where he's going (his run then adjusts to it: he waits for a
           // good ball and comes to a loose one) - not thrown far ahead of a runner who may check his stride
-          let mom = v2.scale(target.vel, Math.min(sol.time, d.punt || d.keeperThrow ? 2.2 : 1.6) * (d.punt || d.keeperThrow ? 0.85 : 0.5)); const ml = v2.len(mom); if (ml > (d.punt ? 12 : 5)) mom = v2.scale(mom, (d.punt ? 12 : 5) / ml);
-          const lead = d.deliver ?? v2.add(target.pos, mom);
-          aim = nudge({ x: Math.max(-lim.x, Math.min(lim.x, lead.x)), z: Math.max(-lim.z, Math.min(lim.z, lead.z)) });
-          sol = solve(aim); tFlight = sol.time; target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
+          // aimed where he'll be when it comes down: a man on the move is led by the ball's real time in the air (he's
+          // then steered onto the exact spot), a man waiting gets it to feet. In the box, where runs are checked and
+          // changed, the lead is shorter: at him, with an allowance for his momentum.
+          const leadAt = (time: number): V2 => { const k = crossIntoBox ? 0.5 : 0.9; let mom = v2.scale(target.vel, Math.min(time, 3.2) * k); const ml = v2.len(mom); const cap = crossIntoBox ? 5 : 24; if (ml > cap) mom = v2.scale(mom, cap / ml); return v2.add(target.pos, mom); };
+          for (let it = 0; it < (d.deliver ? 1 : 3); it++) {
+            const lead = d.deliver ?? leadAt(sol.time); const q = inRange(lead);
+            aim = nudge({ x: Math.max(-lim.x + 3, Math.min(lim.x - 3, q.x)), z: Math.max(-lim.z + 3, Math.min(lim.z - 3, q.z)) });
+            sol = solve(aim);
+          }
+          tFlight = sol.time; target.ai.expectBall = this.time + Math.min(4.5, tFlight + 0.9);
         } else if (loftThrough && target) {
           // over the top: dropped into his path where he'll be when it comes down (led by the ball's real hang time)
           const run = (d.run as V2 | undefined) ?? (target.speed() > 2 ? v2.norm(target.vel) : { x: team.attackDir, z: 0 });
           const vs = Math.max(target.maxSpeed * 0.92, target.speed());
-          for (let k = 0; k < 3; k++) {
-            const lead = v2.add(target.pos, v2.scale(run, vs * (sol.time + 0.15)));
-            aim = { x: Math.max(-lim.x + 3, Math.min(lim.x - 3, lead.x)), z: Math.max(-lim.z + 3, Math.min(lim.z - 3, lead.z)) }; sol = solve(aim);
+          sol = solve(inRange(v2.add(target.pos, v2.scale(run, 6))));
+          for (let k = 0; k < 4; k++) {
+            // (led by its time in the air, but no further than he could sensibly be asked to chase, or than it can be hit)
+            const lead = inRange(v2.add(target.pos, v2.scale(run, Math.min(26, vs * (sol.time + 0.1)))));
+            aim = { x: Math.max(-lim.x + 4, Math.min(lim.x - 4, lead.x)), z: Math.max(-lim.z + 3, Math.min(lim.z - 3, lead.z)) }; sol = solve(aim);
           }
           d.spot = aim; tFlight = sol.time; target.ai.expectBall = this.time + Math.min(4, tFlight + 1.4);
         }
@@ -1641,6 +1662,15 @@ export class Match {
         if (d.bounce) {
           // the bounce pass (double tap): clipped low so it hops over legs and skips on to its man
           const bs = this.bouncePass(from, aim); v = bs.v; w = bs.w;
+        } else if (!d.driven && !through && target && dist > 29 && !this.pitch.futsal) {
+          // a long pass along the ground would die before it got there: beyond about 30 m it's clipped low instead, a
+          // few feet off the turf for most of the way, landing short of him and running on to his feet - firm, and there
+          // in about two seconds even at full range
+          const clip = (p: V2) => { const q = { x: from.x + (p.x - from.x) * 0.72, y: 0.14, z: from.z + (p.z - from.z) * 0.72 }; const cap = 24 + 5 * d.power; for (let th = 0.08; th <= 0.4; th += 0.03) { const s2 = this.shapedKick(from, q, th, 6); if (Math.hypot(s2.v.x, s2.v.y, s2.v.z) <= cap || th > 0.37) return { ...s2, time: s2.time * 1.32 }; } return this.shapedKick(from, q, 0.4, 6); };
+          let sol = clip(aim);
+          for (let it = 0; it < 2; it++) { const lead = inRange(v2.add(target.pos, v2.scale(target.vel, Math.min(sol.time, 3) * (target.speed() > 2.5 ? 0.95 : 0.75)))); aim = { x: Math.max(-lim.x + 2, Math.min(lim.x - 2, lead.x)), z: Math.max(-lim.z + 2, Math.min(lim.z - 2, lead.z)) }; sol = clip(aim); }
+          target.ai.expectBall = this.time + Math.min(4.5, sol.time + 0.9);
+          v = sol.v; w = sol.w; tFlight = sol.time; d.inAir = false;
         } else if (d.driven && (dist > 26 || needed > 27)) {
           // a long driven pass: struck low and hard so it skims through the air (never above about a metre) and gets
           // there quickly at knee height - a rolling ball would die long before. The flattest launch whose pace stays
@@ -1743,9 +1773,14 @@ export class Match {
       if ((act.type === 'touch' || act.type === 'trap' || act.type === 'header') && !d.done && d.contact && act.t >= d.tc - 0.04) {
         const pt = act.type === 'header' ? m.headPoint() : d.part === 'hands' ? m.handPoint('L').lerp(m.handPoint('R'), 0.5) : d.part === 'thigh' ? m.rig.pos(d.side === 'L' ? 15 : 19) : d.part === 'chest' ? m.rig.point(3, 0, 0.1, 0.12) : m.footPoint(d.side);
         const dist = Math.hypot(pt.x - b.x, pt.y - b.y, pt.z - b.z);
-        const reach = act.type === 'header' ? 0.22 : d.part === 'hands' ? 0.2 : 0.13;
+        // (a pass played to him is his to take: his touch has more margin than a ball he's merely near, so a ball
+        // dropping in at pace is killed rather than skipping through)
+        const reach = act.type === 'header' ? 0.22 : d.part === 'hands' ? 0.2 : d.meant ? 0.3 : 0.13;
         const late = act.t > d.tc + 0.07;
-        if (dist < BALL_R + reach || (late && dist < 0.45)) {
+        // (...and if it arrives between the part he shaped to use and the next - too high for the foot, too low for the
+        // chest - it still hits him: he gets his body behind a ball that's played to him, it doesn't pass through him)
+        const body = !!d.meant && act.type === 'trap' && Math.hypot(a.pos.x - b.x, a.pos.z - b.z) < 0.5 && b.y < 1.55;
+        if (dist < BALL_R + reach || body || (late && dist < (d.meant ? 0.8 : 0.45))) {
           d.done = true;
           if (act.type === 'touch') this.applyTouch(a, d.side);
           else if (act.type === 'header') this.doHeader(a);
@@ -2119,6 +2154,16 @@ export class Match {
       const outplayed = opponent && this.mods.pushTeam === b.lastTouchTeam ? this.mods.pushLevel : 0;
       if (opponent && this.time - b.lastTouchTime < 0.16 + 0.3 * outplayed && v2.dist(a.pos, bp) > 2) continue;
       const rf = meant ? 1.5 : opponent ? Math.max(0.7, Math.min(1, 1.25 - b.speed() / 40)) * (1 - 0.4 * outplayed) : 1;
+      // A long ball dropping to a man in space is brought down on the foot, thigh or chest: he doesn't step in to head
+      // it when nobody is challenging him (in the box, or with a defender on him, he attacks it with his head).
+      let headK = 1;
+      if (meant && !a.isGK) {
+        const gxA = this.teams[a.team].attackDir * this.pitch.length / 2;
+        const boxA = Math.abs(a.pos.x - gxA) < this.pitch.boxDepth + 3 && Math.abs(a.pos.z) < this.pitch.boxWidth / 2 + 2;
+        const pressed = this.opponentsOf(a.team).agents.some((o) => !o.isGK && v2.dist(o.pos, a.pos) < 3.5);
+        const wanted = a === this.controlled && (this.headerIntent?.agent === a || this.queued?.agent === a);
+        if (!boxA && !pressed && !wanted) headK = 0.3;
+      }
       // scan the next 0.35 s of flight (with sub-samples) for the first point inside the reach envelope
       let plan: { t: number; x: number; y: number; z: number; part: string } | null = null;
       for (let i = 1; i < path.length && !plan; i++) {
@@ -2129,8 +2174,12 @@ export class Match {
           const ax = a.pos.x + a.vel.x * t, az = a.pos.z + a.vel.z * t;
           const dh = Math.hypot(x - ax, z - az);
           if (hands && y < 2.4 && dh < 0.95) { plan = { t, x, y, z, part: 'hands' }; break; }
-          if (!a.isGK && y >= 1.35 && y < 2.45 && dh < 0.55 * rf) { plan = { t, x, y, z, part: 'head' }; break; }
-          if (y < 1.45 && dh < 0.8 * rf) { plan = { t, x, y, z, part: y < 0.55 ? 'foot' : y < 1.0 ? 'thigh' : 'chest' }; break; }
+          if (!a.isGK && y >= 1.35 && y < 2.45 && dh < 0.55 * rf * headK) { plan = { t, x, y, z, part: 'head' }; break; }
+          // (a foot can stretch for it; a thigh or the chest has to be behind it - planning to take a dropping ball on
+          // the thigh a yard in front of him only means missing it)
+          const part = y < 0.55 ? 'foot' : y < 1.0 ? 'thigh' : 'chest';
+          const reachP = part === 'foot' ? 0.8 * rf : (part === 'thigh' ? 0.5 : 0.42) * Math.min(rf, 1.2);
+          if (y < 1.45 && dh < reachP) { plan = { t, x, y, z, part }; break; }
         }
       }
       if (!plan) continue;
@@ -2157,7 +2206,7 @@ export class Match {
         a.startAction('header', Math.max(0.3, plan.t * 2), 1, { contact, tc: plan.t, done: false, jump, intent: hi?.q ?? null, control: ctl && !hi && (b.lastTouchTeam === a.team || yours) });
         if (hi) { this.headerIntent = null; if (this.queued === hi.q) this.queued = null; }
       }
-      else a.startAction('trap', plan.t + 0.22, side === 'R' ? 1 : -1, { side, contact, tc: plan.t, part: plan.part, done: false });
+      else a.startAction('trap', plan.t + 0.22, side === 'R' ? 1 : -1, { side, contact, tc: plan.t, part: plan.part, done: false, meant });
     }
   }
 
