@@ -114,9 +114,9 @@ test('a losing scenario that lets the player score first: the goal stands, and t
   let goal = -1; m.on((e) => { if (e.type === 'goal' && goal < 0) goal = e.team; });
   for (let i = 0; i < 60 && goal < 0; i++) m.update(1 / 60, idleIn);
   assert.equal(goal, 0, 'the player scores first');
-  while (!m.ended && m.frac < 1.3) m.update(1 / 60, idleIn);
+  while (!m.ended && m.frac < 1.7) m.update(1 / 60, idleIn); // (through extra time and penalties, if it comes to that)
   assertResult(m, 'late comeback');
-  console.log(`  late comeback: ${m.teams[0].score}-${m.teams[1].score}`);
+  console.log(`  late comeback: ${m.teams[0].score}-${m.teams[1].score}${m.shootout ? ' (pens)' : m.extraTime ? ' (a.e.t.)' : ''}`);
 });
 
 test('a goal that must not count is a miss from the strike, and the ball then flies freely (no steering in the air)', () => {
