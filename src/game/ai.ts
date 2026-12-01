@@ -18,7 +18,7 @@ export function shapeTarget(m: Match, team: TeamState, a: Agent): V2 {
   // possession (a high press squeezes up behind the ball, dropping off sits off it)
   const pressK = tac.pressing === 'high' ? -1 : tac.pressing === 'low' ? 1 : 0;
   const block = ((inPoss ? (futsal ? 0.5 : 0.46) : (futsal ? 0.38 : 0.32)) + (inPoss ? ment * 0.025 : 0)) * L;
-  const behind = (inPoss ? (futsal ? 0.4 : 0.42) - ment * 0.03 : (futsal ? 0.22 : 0.27) + pressK * 0.045 - ment * 0.015) * L;
+  const behind = (inPoss ? (futsal ? 0.4 : 0.39) - ment * 0.03 : (futsal ? 0.22 : 0.27) + pressK * 0.045 - ment * 0.015) * L;
   const top = (inPoss ? 0.56 : tac.pressing === 'low' ? 0.42 : tac.pressing === 'high' ? 0.6 : 0.56) * L;
   const line = Math.max(0.1 * L, Math.min(top, ballAdv - behind)); // the back line's distance from our goal
   const back = futsal ? -0.45 : -0.62, front = futsal ? 0.4 : 0.4;
@@ -50,15 +50,26 @@ export function receivePoint(m: Match, a: Agent, maxY: number, prefer?: V2 | nul
   const path = m.predicted(); const sp = a.maxSpeed * 0.92; const speed = a.speed();
   // the way he's facing/running: turning his back on it costs (more at pace)
   const run = prefer && v2.len(prefer) > 0.2 ? v2.norm(prefer) : speed > 3 ? v2.norm(a.vel) : a.heading;
-  const k = prefer ? 1.1 : 0.6 + 0.4 * Math.min(1, speed / 5);
+  const k = prefer ? 0.6 : 0.3 + 0.3 * Math.min(1, speed / 5);
+  const opp = m.opponentsOf(a.team).agents;
+  const bs = Math.hypot(m.ball.vx, m.ball.vz); const bdir = bs > 0.5 ? { x: m.ball.vx / bs, z: m.ball.vz / bs } : { x: 0, z: 0 };
+  const va = Math.min(0, v2.dot(a.vel, bdir)); const against = v2.scale(bdir, va); const side = v2.sub(a.vel, against);
   let best: { p: V2; t: number } | null = null; let bc = Infinity;
   for (const q of path) {
     if (q.t < 0.08 || q.y > maxY) continue;
     const p = { x: q.x, z: q.z }; const d = v2.dist(a.pos, p);
     if (d > sp * q.t + 0.7) continue;
     const turn = run && d > 0.8 ? Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.scale(v2.sub(p, a.pos), 1 / d), run)))) : 0;
-    // ...and so does changing pace: a runner takes it where he can keep his speed
-    const cost = q.t + turn * k + Math.abs(d / Math.max(0.1, q.t) - speed) * 0.2;
+    // He takes it where he would be anyway: a standing man lets a good pass come to him (a step to get in line, no
+    // walking up the pitch to meet it), a runner takes it on his run. He only comes to the ball when he has to: when
+    // an opponent would get to that spot first, or the ball won't get that far.
+    // (momentum toward the ball itself doesn't count as a run to be kept up: he checks his stride and lets it come)
+    const T = Math.min(q.t, 1.2); const Ta = Math.min(T, 0.25);
+    const dev = Math.hypot(p.x - (a.pos.x + side.x * T + against.x * Ta), p.z - (a.pos.z + side.z * T + against.z * Ta));
+    let threat = 0;
+    for (const o of opp) { const to = v2.dist(o.pos, p) / (o.maxSpeed * 0.9) + (o.isGK ? 0.5 : 0.25); if (to < q.t + 0.15) threat = Math.max(threat, 2.5 + (q.t - to)); }
+    const slow = Math.hypot(q.vx, q.vz) < 2.5 ? 1.5 : 0; // (it has all but stopped by there: meet it sooner)
+    const cost = dev * 0.4 + q.t * 0.15 + turn * k * Math.min(1, d / 2) + threat + slow;
     if (cost < bc) { bc = cost; best = { p, t: q.t }; }
   }
   if (best) return best;
@@ -298,31 +309,169 @@ function onBall(m: Match, team: TeamState, a: Agent, skill: number) {
   a.intent.sprint = pressure.dist > 2.5 || push > 0.3;
 }
 
-/** Defensive pressing: approach goal-side, jockey, and tackle when the ball is exposed. Poor timing gives away fouls. */
-function press(m: Match, team: TeamState, a: Agent, carrier: Agent, skill: number, dt: number): V2 {
-  const b = m.ball; const bp = { x: b.x, z: b.z };
+/** How long each defender has been at close quarters with the carrier (patience before he steps in). */
+const engaged = new WeakMap<Agent, { t: number; last: number }>();
+
+/** Is this defender goal-side of the ball (between it and the goal he defends)? Metres he is ahead of it on that line. */
+function goalSide(m: Match, team: TeamState, a: Agent, bp: V2): number {
   const ownGoal = { x: -team.attackDir * m.pitch.length / 2, z: 0 };
-  const spot = v2.add(bp, v2.scale(v2.norm(v2.sub(ownGoal, bp)), 1.3));
-  a.intent.face = v2.sub(bp, a.pos);
-  const dSpot = v2.dist(a.pos, spot);
-  a.intent.jockey = dSpot < 3.5;
-  a.intent.sprint = dSpot > 5;
+  return v2.dot(v2.sub(a.pos, bp), v2.norm(v2.sub(ownGoal, bp)));
+}
+
+/** Defending the man on the ball, the way a defender does it:
+ *   - closing down: a sprint at where he's going (goal-side of it), not at where he is;
+ *   - at close quarters with a carrier who's waiting or turning: jockey, show him away from goal, and step in when the
+ *     ball is exposed or patience runs out (sooner for a pressing side and a better defender);
+ *   - against a runner: no backing off at jockey pace while he flies past - the defender holds his ground on the line
+ *     and steps into the tackle as the ball arrives;
+ *   - beaten: turn and chase to get goal-side again, and challenge from the side when level (a slide if it's on).
+ *  `second` is the next man (the barrier behind the first): the same, a little more patient.
+ *  Poor timing gives away fouls. */
+function press(m: Match, team: TeamState, a: Agent, carrier: Agent, skill: number, dt: number, second = false): V2 {
+  const b = m.ball; const bp = { x: b.x, z: b.z }; const futsal = m.pitch.futsal;
+  const ownGoal = { x: -team.attackDir * m.pitch.length / 2, z: 0 };
+  const toGoal = v2.norm(v2.sub(ownGoal, bp));
+  const cs = carrier.speed(); const cdir = cs > 1 ? v2.scale(carrier.vel, 1 / cs) : carrier.heading;
+  const bd = v2.dist(a.pos, bp); const ahead = goalSide(m, team, a, bp);
   const lapse = m.mods.pushTeam !== null && m.mods.pushTeam !== team.index ? m.mods.defenseLapse : 0;
-  if (lapse > 0) { a.intent.sprint = false; if (rnd() < lapse) return v2.add(spot, v2.scale(v2.norm(v2.sub(ownGoal, bp)), 2.5 * lapse)); }
-  if (!a.busy() && a.tackleCooldown <= 0 && a.stunned <= 0) {
-    const bd = v2.dist(a.pos, bp); const exposed = v2.dist(carrier.pos, bp) > 0.6;
-    const facing = v2.dot(a.heading, v2.norm(v2.sub(bp, a.pos))) > 0.5;
+  const high = team.tactics.pressing === 'high';
+  a.intent.face = v2.sub(bp, a.pos); a.intent.jockey = false;
+  const st = engaged.get(a) ?? { t: 0, last: -9 }; if (m.time - st.last > 0.6) st.t = 0; // (a fresh engagement)
+  if (bd < (futsal ? 3 : 4.5)) st.t += dt; st.last = m.time; engaged.set(a, st);
+  const bias = Math.max(-1, Math.min(1, m.mods.tackleBias * (team.index === 0 ? 1 : -1)));
+  const timing = Math.max(0.05, Math.min(1, skill + bias * 0.3));
+  let spot: V2;
+  const running = cs > 4.2 && v2.dot(cdir, toGoal) > 0.2; // coming at our goal with the ball at pace
+  if (ahead < -0.4) {
+    // beaten: get back goal-side of him (a point on his way to goal), at full tilt
+    spot = v2.add(v2.add(bp, v2.scale(cdir, Math.min(6, 1.5 + cs * 0.5))), v2.scale(toGoal, 2.5));
+    a.intent.sprint = true; a.intent.face = null;
+  } else if (bd > (futsal ? 4 : 6.5)) {
+    // closing down: at where he'll be when I get there, a stride goal-side of it
+    const tc = Math.min(1.4, bd / (a.maxSpeed + Math.max(0, cs * v2.dot(cdir, v2.norm(v2.sub(a.pos, bp))))));
+    spot = v2.add(v2.add(bp, v2.scale(carrier.vel, tc * 0.85)), v2.scale(toGoal, 1.6));
+    a.intent.sprint = bd > (futsal ? 6 : 9) || high; a.intent.face = null;
+  } else if (running) {
+    // he's running at me: stand in his way (on his line, a touch goal-side) and meet the ball as it arrives
+    const along = Math.max(0.2, v2.dot(v2.sub(a.pos, bp), cdir));
+    spot = v2.add(bp, v2.scale(cdir, Math.max(0.6, along - 1.2)));
+    a.intent.sprint = false;
+  } else {
+    // at close quarters: goal-side, a yard and a half off, shading him away from the middle; then step in
+    const out = { x: 0, z: Math.sign(bp.z || 1) * 0.35 };
+    const hold = v2.add(bp, v2.scale(v2.norm(v2.add(toGoal, v2.scale(out, -1 * (Math.abs(bp.z) < 6 ? 0 : 1)))), futsal ? 1.2 : 1.5));
+    const patience = (second ? 1.1 : 0.55) + (1 - timing) * 0.7 - (high ? 0.25 : 0) + (team.tactics.pressing === 'low' ? 0.35 : 0);
+    const stepIn = st.t > patience;
+    spot = stepIn ? v2.add(bp, v2.scale(cdir, cs * 0.15)) : hold;
+    a.intent.jockey = !stepIn && v2.dist(a.pos, hold) < 3; a.intent.sprint = false;
+  }
+  if (lapse > 0) { a.intent.sprint = false; if (rnd() < lapse) spot = v2.add(spot, v2.scale(toGoal, 2.5 * lapse)); }
+  // he has only just taken a pass: get tight, but he can't be robbed before he's had his touch
+  if (m.settling(carrier)) { st.t = Math.min(st.t, 0.15); return spot; }
+  if (!a.busy() && a.tackleCooldown <= 0 && a.stunned <= 0 && m.phase === 'play' && !(lapse > 0.5 && rnd() < lapse)) {
+    const exposed = v2.dist(carrier.pos, bp) > 0.6;
+    const facing = v2.dot(a.heading, v2.norm(v2.sub(bp, a.pos))) > 0.35;
     // a clear line to the ball: the carrier's legs are not between the tackler and the ball
     const seg = v2.sub(bp, a.pos); const segL = Math.max(0.01, v2.len(seg)); const rel = v2.sub(carrier.pos, a.pos);
     const along = Math.max(0, Math.min(segL, v2.dot(rel, seg) / segL));
     const clear = v2.dist(carrier.pos, v2.add(a.pos, v2.scale(seg, along / segL))) > 0.45;
-    const bias = Math.max(-1, Math.min(1, m.mods.tackleBias * (team.index === 0 ? 1 : -1)));
-    const timing = Math.max(0.05, Math.min(1, skill + bias * 0.3));
-    if (exposed && clear && facing && bd < 1.15 && rnd() < (2 + 5 * timing) * dt) m.tackle(a, 'tackle');
-    else if (exposed && clear && facing && bd > 1.3 && bd < 2.4 && rnd() < (0.15 + 0.6 * timing) * dt && v2.dot(carrier.heading, v2.norm(v2.sub(a.pos, carrier.pos))) > -0.2) m.tackle(a, 'slide');
+    // where the ball will be when the boot gets there (a runner brings it to him)
+    const soon = { x: b.x + b.vx * 0.22, z: b.z + b.vz * 0.22 }; const bdSoon = v2.dist(a.pos, soon);
+    const reach = 1.15 + timing * 0.25;
+    const fromBehind = v2.dot(cdir, v2.norm(v2.sub(a.pos, carrier.pos))) < -0.55; // (straight through the back of him: a foul)
+    const rate = (2 + 6 * timing) * (second ? 0.8 : 1);
+    if (clear && facing && !fromBehind && (bd < reach || bdSoon < reach) && (exposed || running || st.t > 0.5) && rnd() < rate * dt) m.tackle(a, 'tackle');
+    else if (exposed && clear && !fromBehind && ahead < 0.8 && bd > 1.5 && bd < 3.0 && cs > 3.5 && rnd() < (0.5 + 1.6 * timing) * dt) m.tackle(a, 'slide'); // level or just beaten: the slide from the side
+    else if (exposed && clear && facing && bd > 1.3 && bd < 2.4 && rnd() < (0.15 + 0.6 * timing) * dt && !fromBehind) m.tackle(a, 'slide');
     else if (!exposed && bd < 0.95 && rnd() < (1 - timing) * 0.35 * dt) m.tackle(a, 'tackle'); // mistimed
   }
   return spot;
+}
+
+/* ------------------------------ attacking movement ------------------------------ */
+/** What an attacker is doing off the ball: a move chosen for the situation and kept up for a few seconds. */
+export type AttackMove = 'near' | 'far' | 'spot' | 'edge' | 'under' | 'drop' | 'behind' | 'pull' | 'pin' | 'wide' | 'inside' | 'pocket' | 'overlap';
+const moves = new WeakMap<Agent, { kind: AttackMove | null; until: number; phase: string; k: number }>();
+/** (For tests and the debug overlay.) */
+export function attackMoveOf(a: Agent, now: number): AttackMove | null { const mv = moves.get(a); return mv && mv.until > now ? mv.kind : null; }
+
+/** Off-the-ball intelligence in the attacking half. The team keeps its shape, and on top of it each attacker reads the
+ *  situation and picks a move, the way forwards do:
+ *   - a cross is on (the ball wide in the final third): the striker attacks the near post, the far winger the back
+ *     post, the number ten arrives late on the penalty spot, a midfielder holds the edge of the box for the cut-back
+ *     or the clearance, the near-side man stays under the ball for the pass back; they hold their runs a few yards out
+ *     and go as the cross is shaped;
+ *   - the ball central in front of the box: the striker comes short to feet and opens up when the carrier is under
+ *     pressure, spins in behind off the last defender's shoulder when he has time, or pulls wide to take his marker
+ *     with him and open the middle; wingers hold the width or dart inside the full-back; the ten finds the pocket
+ *     between the lines; a full-back overlaps;
+ *   - building up: the striker pins the back line or drops to link, the wingers stay high and wide.
+ *  Runs in behind are held on the offside line until the pass is played. */
+function attackMove(m: Match, team: TeamState, a: Agent, carrier: Agent | null, shape: V2): { t: V2; sprint: boolean; face: V2 | null } | null {
+  if (!carrier || carrier.team !== team.index || a === carrier || m.setPiece || m.phase !== 'play') return null;
+  const { length: L, width: W, boxWidth, futsal } = m.pitch; const dir = team.attackDir; const gx = dir * L / 2;
+  const ball = m.ball; const toLine = (gx - ball.x) * dir;
+  if (toLine > L * (futsal ? 0.62 : 0.52)) return null;
+  const role = a.role; const k = futsal ? 0.42 : 1;
+  const winger = ['RW', 'LW', 'RM', 'LM'].includes(role), fb = ['RB', 'LB', 'RWB', 'LWB'].includes(role), mid = role === 'CM' || role === 'CAM';
+  if (!(role === 'ST' || winger || mid || fb)) return null;
+  if (futsal && role !== 'ST' && !winger) return null;
+  const bs = Math.sign(ball.z || 1); const mySide = Math.sign(a.home.z) || (a.index % 2 ? 1 : -1);
+  const wideBall = Math.abs(ball.z) > boxWidth / 2 - 5 * k; const final = toLine < 36 * k;
+  const phase = final ? (wideBall ? 'cross' : 'central') : 'build';
+  const now = m.time; let mv = moves.get(a);
+  const opp = m.opponentsOf(team.index).agents;
+  let press = 99; for (const o of opp) press = Math.min(press, v2.dist(o.pos, carrier.pos));
+  if (!mv || now > mv.until || mv.phase !== phase) {
+    const r = rnd(); let kind: AttackMove | null = null;
+    if (phase === 'cross') {
+      if (role === 'ST') kind = team.agents.some((x) => x !== a && x.role === 'ST' && moves.get(x)?.kind === 'near' && (moves.get(x)?.until ?? 0) > now) ? 'far' : 'near';
+      else if (winger) kind = mySide === bs ? 'under' : 'far';
+      else if (role === 'CAM') kind = 'spot';
+      else if (mid) kind = team.agents.some((x) => x !== a && moves.get(x)?.kind === 'edge' && (moves.get(x)?.until ?? 0) > now) ? null : 'edge';
+      else if (fb && mySide === bs && mentalityOf(m, team) >= 0 && (carrier.pos.x - a.pos.x) * dir < 14) kind = r < 0.5 ? 'overlap' : 'under';
+    } else if (phase === 'central') {
+      if (role === 'ST') kind = press < 3 ? (r < 0.7 ? 'drop' : 'pull') : r < 0.45 ? 'behind' : r < 0.7 ? 'pull' : 'drop';
+      else if (winger) kind = r < 0.5 ? 'wide' : 'inside';
+      else if (role === 'CAM') kind = r < 0.7 ? 'pocket' : 'spot';
+      else if (mid) kind = r < 0.3 ? 'edge' : null;
+      else if (fb && mentalityOf(m, team) >= 0 && Math.abs(carrier.pos.z - a.pos.z) < 18 && r < 0.45) kind = 'overlap';
+    } else {
+      if (role === 'ST') kind = r < 0.55 ? 'pin' : 'drop';
+      else if (winger) kind = r < 0.75 ? 'wide' : 'inside';
+      else if (role === 'CAM') kind = 'pocket';
+    }
+    mv = { kind, until: now + (kind ? 2.2 + rnd() * 2.2 : 1.5), phase, k: rnd() }; moves.set(a, mv); // (no move: hold the shape, and think again shortly)
+  }
+  if (!mv.kind) return null;
+  const line = m.offsideLine(team.index); // (along our attacking direction)
+  const at = (back: number, z: number): V2 => ({ x: gx - dir * back * k, z: z * k });
+  const onside = (p: V2): V2 => (futsal || p.x * dir <= line - 0.5 ? p : { x: (line - 0.5) * dir, z: p.z });
+  const go = carrier.pendingKick !== null || toLine < 11 * k || (carrier === m.controlled && m.charge?.kind === 'lob'); // the delivery is coming (he's shaping to cross, or is at the byline): attack it
+  const lim = (p: V2): V2 => ({ x: Math.max(-L / 2 + 2, Math.min(L / 2 - 2, p.x)), z: Math.max(-W / 2 + 1.5, Math.min(W / 2 - 1.5, p.z)) });
+  let t: V2; let sprint = false; let face: V2 | null = null;
+  switch (mv.kind) {
+    case 'near': t = go ? at(5, bs * 3.2) : at(11.5, bs * 5.5); sprint = go; break;
+    case 'far': t = go ? at(5.5, -bs * 4) : at(12, -bs * 8); sprint = go; break;
+    case 'spot': t = go ? at(10.5, bs * 0.5) : at(17.5, -bs * 1.5); sprint = go; break;
+    case 'edge': t = at(20, bs * 3 + (mv.k - 0.5) * 6); face = v2.sub({ x: ball.x, z: ball.z }, a.pos); break;
+    case 'under': t = lim({ x: carrier.pos.x - dir * 7 * k, z: carrier.pos.z - bs * 6 * k }); face = v2.sub(carrier.pos, a.pos); break;
+    case 'drop': {
+      // short to feet, on the half-turn: a few yards off the carrier's line to goal, back to goal
+      const from = { x: Math.min(shape.x * dir, line - 1) * dir, z: shape.z * 0.5 + carrier.pos.z * 0.25 };
+      const v = v2.sub(from, carrier.pos); const d = v2.len(v); t = v2.add(carrier.pos, v2.scale(v2.norm(v), Math.max(8 * k, Math.min(15 * k, d - 7 * k))));
+      face = v2.sub(carrier.pos, a.pos); sprint = v2.dist(a.pos, t) > 7; break;
+    }
+    case 'behind': t = onside({ x: (line + 7) * dir, z: a.pos.z * 0.7 + Math.sin(now * 1.3 + a.index) * 4 * k }); sprint = false; break; // on the shoulder, moving along the line
+    case 'pull': t = onside({ x: (line - 0.5) * dir, z: -bs * (boxWidth / 2 + 1) * k }); break;
+    case 'pin': t = onside({ x: line * dir, z: shape.z * 0.6 }); break;
+    case 'wide': t = onside({ x: Math.max(shape.x * dir, line - 3) * dir, z: mySide * (W / 2 - 3) }); break;
+    case 'inside': t = onside({ x: (line + 6) * dir, z: mySide * (boxWidth / 2 - 9) * k }); sprint = false; break;
+    case 'pocket': t = onside({ x: Math.max(shape.x * dir, line - 9 * k) * dir, z: ball.z * 0.45 + (mv.k - 0.5) * 12 * k }); face = v2.sub({ x: ball.x, z: ball.z }, a.pos); break;
+    case 'overlap': t = lim({ x: Math.min((carrier.pos.x * dir + 10 * k), L / 2 - 5) * dir, z: mySide * (W / 2 - 2.5) }); sprint = true; break;
+    default: return null;
+  }
+  return { t: lim(t), sprint, face };
 }
 
 /** A side set to drop off doesn't engage a carrier in his own half: it holds its shape and waits. */
@@ -362,14 +511,23 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
     else if (humanReceiver) { chaser = null; chaserPlan = null; }
     else for (const a of outfield) { const plan = interceptPlan(m, a, lofted ? 2.3 : 1.2); if (!chaserPlan || plan.t < chaserPlan.t) { chaser = a; chaserPlan = plan; } }
   }
-  let presser: Agent | null = null, cover: Agent | null = null;
+  let presser: Agent | null = null, cover: Agent | null = null, second: Agent | null = null;
   if (carrier && carrier.team !== team.index && !dead) {
-    const byDist = outfield.slice().sort((p, q) => v2.dist(p.pos, carrier.pos) - v2.dist(q.pos, carrier.pos));
+    // the man to engage him: the nearest who is goal-side of the ball (someone he has already gone past only counts
+    // if nobody else is near); the one before stays on him unless another is clearly better placed
+    const cost = (p: Agent) => v2.dist(p.pos, carrier.pos) + (goalSide(m, team, p, ballPos) < -0.5 ? (futsal ? 4 : 7) : 0);
+    const byDist = outfield.slice().sort((p, q) => cost(p) - cost(q));
     const prev = lastPresser.get(team);
-    presser = prev && byDist.includes(prev) && v2.dist(prev.pos, carrier.pos) < v2.dist(byDist[0].pos, carrier.pos) + 2.5 ? prev : byDist[0];
+    presser = prev && byDist.includes(prev) && cost(prev) < cost(byDist[0]) + 2 ? prev : byDist[0];
     lastPresser.set(team, presser);
-    const goalSide = v2.add(ballPos, v2.scale(v2.norm(v2.sub(ownGoal, ballPos)), futsal ? 4 : 7));
-    cover = outfield.filter((a) => a !== presser && (futsal || a.home.x < 0.1)).sort((p, q) => v2.dist(p.pos, goalSide) - v2.dist(q.pos, goalSide))[0] ?? null;
+    const goalSidePt = v2.add(ballPos, v2.scale(v2.norm(v2.sub(ownGoal, ballPos)), (futsal ? 4 : 7) * (team.tactics.pressing === 'high' ? 0.7 : 1)));
+    cover = outfield.filter((a) => a !== presser && (futsal || a.home.x < 0.1)).sort((p, q) => v2.dist(p.pos, goalSidePt) - v2.dist(q.pos, goalSidePt))[0] ?? null;
+    // a second man goes too once he's in our half (or anywhere, for a pressing side): whoever he has just beaten keeps
+    // after him, otherwise the next nearest - so he is never met by one defender at a time
+    const fromOurGoal = (carrier.pos.x + team.attackDir * m.pitch.length / 2) * team.attackDir;
+    if (!sp && !dropOff(m, team, carrier) && (fromOurGoal < m.pitch.length * 0.6 || team.tactics.pressing === 'high')) {
+      second = byDist.find((p) => p !== presser && p !== cover && v2.dist(p.pos, carrier.pos) < (futsal ? 7 : 12)) ?? null;
+    }
   }
   const supporters = carrier && carrier.team === team.index ? outfield.filter((a) => a !== carrier).sort((p, q) => v2.dist(p.pos, carrier.pos) - v2.dist(q.pos, carrier.pos)).slice(0, 2) : [];
 
@@ -378,20 +536,21 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
   if (!inPoss && !loose && !dead) {
     const zone = (futsal ? 6 : 11) * (team.tactics.pressing === 'high' ? 1.25 : team.tactics.pressing === 'low' ? 0.85 : 1); // (a pressing side picks men up tighter, further from its shape)
     const pairs: Array<[number, Agent, Agent]> = [];
-    for (const a of outfield) { if (a === presser || a === cover) continue; const sh = shapeTarget(m, team, a); for (const o of opp.agents) { if (o.isGK || o === carrier) continue; const d = v2.dist(o.pos, sh); if (d < zone) pairs.push([d, a, o]); } }
+    for (const a of outfield) { if (a === presser || a === cover || a === second) continue; const sh = shapeTarget(m, team, a); for (const o of opp.agents) { if (o.isGK || o === carrier) continue; const d = v2.dist(o.pos, sh); if (d < zone) pairs.push([d, a, o]); } }
     pairs.sort((p, q) => p[0] - q[0]); const taken = new Set<Agent>();
     for (const [, a, o] of pairs) if (!marks.has(a) && !taken.has(o)) { marks.set(a, o); taken.add(o); }
   }
 
   // ---- targets ----
   const targets = new Map<Agent, { t: V2; sprint: boolean; fixed: boolean; arrive?: number; corner?: boolean }>();
+  const faces = new Map<Agent, V2 | null>();
   for (const a of ai) {
     if (a.busy()) continue;
     if (carrier === a && !ball.held) continue;
     const shape = shapeTarget(m, team, a);
     let t: V2 = shape; let sprint = false; let fixed = false; a.ai.mode = 'shape';
     if (dead) { targets.set(a, { t: shape, sprint: false, fixed: false }); continue; }
-    let arrive: number | undefined;
+    let arrive: number | undefined; let am: ReturnType<typeof attackMove> = null;
     if (a === chaser && chaserPlan) { t = chaserPlan.p; sprint = true; fixed = true; a.ai.mode = a.ai.expectBall > now ? 'receive' : 'chase'; if (a.ai.mode === 'receive') arrive = lofted ? Math.max(0.2, chaserPlan.t - 0.2) : chaserPlan.t; } // (a ball in the air: there a beat early, to attack it)
     else if (a === presser && carrier && sp) { t = m.clearOfSetPiece(v2.add(ballPos, v2.scale(v2.norm(v2.sub(ownGoal, ballPos)), 1)), 0.8); fixed = true; a.ai.mode = 'shape'; }
     else if (a === presser && carrier && dropOff(m, team, carrier)) {
@@ -399,10 +558,15 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
       t = v2.add(ballPos, v2.scale(v2.norm(v2.sub(ownGoal, ballPos)), futsal ? 3.5 : 6)); fixed = true; a.ai.mode = 'press'; a.intent.face = v2.sub(ballPos, a.pos);
     }
     else if (a === presser && carrier) { t = press(m, team, a, carrier, skill, dt); sprint = a.intent.sprint || team.tactics.pressing === 'high'; fixed = true; a.ai.mode = 'press'; }
+    else if (a === second && carrier) { t = press(m, team, a, carrier, skill, dt, true); sprint = !!a.intent.sprint; fixed = true; a.ai.mode = 'press'; }
+    else if (a === cover && carrier && v2.dist(a.pos, ballPos) < (futsal ? 3.5 : 5) && presser && goalSide(m, team, presser, ballPos) < 0) { t = press(m, team, a, carrier, skill, dt); sprint = !!a.intent.sprint; fixed = true; a.ai.mode = 'press'; } // (the first man is beaten and he's on me: I go)
     else if (a === cover && carrier) { const gs = v2.add(ballPos, v2.scale(v2.norm(v2.sub(ownGoal, ballPos)), (futsal ? 4 : 7) * (team.tactics.pressing === 'high' ? 0.7 : 1))); t = v2.lerp(gs, { x: gs.x, z: gs.z * 0.7 }, 0.5); sprint = v2.dist(a.pos, t) > 8; fixed = true; a.ai.mode = 'cover'; }
     else if (marks.has(a)) {
       const o = marks.get(a)!; const spot = v2.add(o.pos, v2.scale(v2.norm(v2.sub(ownGoal, o.pos)), futsal ? 1.2 : 1.8));
       t = v2.lerp(shape, spot, 0.75); const off = v2.sub(t, shape); const lim = (futsal ? 6 : 11) * 0.8; if (v2.len(off) > lim) t = v2.add(shape, v2.scale(v2.norm(off), lim)); a.ai.mode = 'mark';
+    } else if (inPoss && (am = attackMove(m, team, a, carrier, shape)) && (!supporters.includes(a) || ['ST', 'RW', 'LW', 'CAM'].includes(a.role) || am.sprint)) {
+      // a forward's move for the situation (on top of the shape): see attackMove
+      t = am.t; sprint = am.sprint || v2.dist(a.pos, t) > 12; fixed = true; a.ai.mode = 'run'; faces.set(a, am.face);
     } else if (inPoss && carrier && supporters.includes(a)) {
       // offer an angle: diagonal, at a passing distance, on this player's side of the carrier
       const side = a.home.z >= carrier.home.z ? 1 : -1; const d = futsal ? 6 : 13;
@@ -446,7 +610,7 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
   }
   // ---- carriers decide; everyone else moves to their spot (jogging unless far away) ----
   for (const a of ai) {
-    a.intent.face = null; a.intent.jockey = false;
+    if (a.ai.mode !== 'press') { a.intent.face = null; a.intent.jockey = false; } // (press() has set a presser's facing and jockey)
     if (a.busy()) continue;
     if (carrier === a && !ball.held) {
       if (m.phase !== 'play' || a.pendingKick) continue;
@@ -486,6 +650,7 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
       a.intent.sprint = need > a.maxSpeed * 0.68; a.intent.face = dl < 2.5 ? a.heading : null; // small adjustments: no turning round
       continue;
     }
+    if (a.ai.mode === 'run') { a.intent.move = dl > 0.5 ? v2.scale(v2.norm(d), Math.min(1, dl / 2.5)) : { x: 0, z: 0 }; a.intent.sprint = plan.sprint && dl > 1.5; a.intent.face = dl < 4 ? faces.get(a) ?? null : null; continue; }
     if (dl < 0.6) { a.intent.move = { x: 0, z: 0 }; a.intent.face = v2.sub(ballPos, a.pos); }
     else { a.intent.move = v2.scale(v2.norm(d), Math.min(1, dl / 3)); if (!plan.fixed && dl < 6) a.intent.face = v2.sub(ballPos, a.pos); }
     a.intent.sprint = plan.sprint || dl > (plan.fixed ? 6 : 14);
@@ -516,6 +681,8 @@ export function updateKeeper(m: Match, team: TeamState, k: Agent, dt: number) {
   const mode = m.mods.keeper[team.index];
   const ballPos: V2 = { x: ball.x, z: ball.z };
   k.intent.face = null; k.intent.jockey = false;
+  // down after a save with the ball still loose nearby: he scrambles up (the get-up runs half as long again as fast)
+  { const act = k.action; if (act?.type === 'dive' && act.data && act.t > (act.data.flight ?? 0.3) + 0.3 && !ball.held && ball.owner !== k && v2.dist(k.pos, ballPos) < 16 && m.phase === 'play') act.t += dt * 0.8; }
   if (k.busy()) return;
   if (m.phase === 'kickoff' || m.phase === 'goal') { k.intent.move = { x: 0, z: 0 }; return; }
   if (ball.owner === k) {
@@ -557,60 +724,145 @@ export function updateKeeper(m: Match, team: TeamState, k: Agent, dt: number) {
     k.startAction('dive', Math.max(1.2, d.flight + 0.9), d.side, d);
     return;
   }
-  // Read the shot: where will the ball cross my plane? React after a human delay, then go as late as he can and still
-  // get there, at the pace he needs (no diving the instant it's struck).
+  // ---- reading a shot, the way a keeper sees it ----
+  // He doesn't know where it's going the instant it's struck. After his reaction time he has a first read of it,
+  // which sharpens as the ball comes (a shot from close in gives him less to go on than one from range). With time in
+  // hand he side-steps across, set and facing it, and only dives when he has to, as late as he can and still get
+  // there; if he's got across in time he simply takes it. (A shot that mustn't go in is read perfectly.)
   const toward = !ball.owner && !ball.held && ball.vx * -dir > 4 && m.phase === 'play';
   const shotKey = ball.lastTouchTime;
   if (k.ai.dive && k.ai.shotKey !== shotKey) k.ai.dive = null; // deflected before he went: read it again
-  if (toward && !k.ai.dive && k.ai.shotKey !== shotKey) {
+  if (toward && k.ai.shotKey !== shotKey) {
     const path = m.predicted(); const planeX = k.pos.x;
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1], b = path[i];
       if ((b.x - planeX) * -dir >= 0 && (a.x - planeX) * -dir < 0) {
         const f = (planeX - a.x) / (b.x - a.x || 1e-6);
-        const t = a.t + (b.t - a.t) * f, y = a.y + (b.y - a.y) * f, z = a.z + (b.z - a.z) * f;
+        let t = a.t + (b.t - a.t) * f, y = a.y + (b.y - a.y) * f, z = a.z + (b.z - a.z) * f; let px = planeX;
+        // off his line and it's going over him to dip under the bar: he takes it further back, where it comes down
+        // into reach (back-pedalling as he goes across)
+        if (y > 1.95) {
+          const sp = keeperSavePlan(m, k, { t, y, z }).speed; let bestSlack = -Infinity;
+          for (let j = i; j < path.length; j++) {
+            const q = path[j]; if ((q.x - gx) * dir < 0.35) break; if (q.y > 2.3) continue;
+            // (of the places he could meet it, the one that leaves him most time to spare: the further back, the lower
+            // and later it is, but the further he has to go)
+            const gapQ = Math.hypot(q.z - k.pos.z, q.x - k.pos.x); const reachQ = 1.15 - Math.max(0, q.y - 1.95) * 0.7;
+            const slack = q.t - Math.max(0, gapQ - reachQ * 0.6) / sp;
+            if (slack > bestSlack) { bestSlack = slack; t = q.t; y = q.y; z = q.z; px = q.x; }
+          }
+        }
         if (t > 1.8 || Math.abs(z) > goalWidth / 2 + 0.8 || y > goalHeight + 0.5) break;
-        const plan = keeperSavePlan(m, k, { t, y, z });
-        const lateral = plan.lateral;
+        let rd = reads.get(k);
+        if (!rd || rd.key !== shotKey) {
+          const handling = (k.card.attrs.diving + k.card.attrs.reflexes) / 198;
+          const shooter = ball.lastTouchTeam ?? -1; const sure = mode === 'wall' || (shooter >= 0 && shooter !== team.index && !m.mods.goalAllowed[shooter]);
+          const sigma = sure ? 0 : (0.14 + (1 - handling) * 0.45) * Math.min(1.3, ball.speed3() / 24);
+          const g = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
+          rd = { key: shotKey, seeAt: m.time + keeperSavePlan(m, k, { t, y, z }).reaction, ez: g() * sigma, ey: g() * sigma * 0.5,
+            wrong: mode === 'soft' && rnd() < (m.mods.forced && m.mods.pushTeam !== team.index ? 0.5 : 0.3) }; // (sold the wrong way)
+          reads.set(k, rd);
+        }
+        k.intent.face = v2.sub(ballPos, k.pos);
+        if (m.time < rd.seeAt) { k.intent.move = { x: 0, z: 0 }; return; } // still reacting: set, weight on his toes
+        const shrink = Math.min(1, t / 0.55); const ez = z + rd.ez * shrink, ey = Math.max(0.2, Math.min(2.5, y + rd.ey * shrink));
+        const plan = keeperSavePlan(m, k, { t, y: ey, z: ez });
+        const lateral = ez - k.pos.z; const side = (Math.sign(lateral) || 1) * (rd.wrong ? -1 : 1);
+        const back = px - k.pos.x; const gap = Math.hypot(lateral, back); // (how far he is from where he'll meet it)
         // close to him: shuffle across and take it with the hands (the anticipation step plans the catch)
-        if (Math.abs(lateral) < 0.55 && y < 1.9) { k.intent.move = { x: 0, z: Math.sign(lateral) * Math.min(1, Math.abs(lateral) * 2) }; k.intent.sprint = true; return; }
-        let side = Math.sign(lateral);
-        if (mode === 'soft' && rnd() < (m.mods.forced && m.mods.pushTeam !== team.index ? 0.5 : 0.3)) side = -side; // sold the wrong way
-        // when to go: as late as possible (a set keeper waits), but no sooner than he can react
-        const need = plan.travel / plan.speed + 0.1;
-        const startIn = Math.max(plan.reaction, t - need - 0.08);
-        const flight = Math.max(0.12, t - startIn);
-        const travel = side === Math.sign(lateral) ? Math.max(0, Math.abs(lateral) - plan.reach * 0.75) : 1.0;
+        if (!rd.wrong && gap < (ey > 0.35 ? 0.85 : 0.55) && ey < 1.9) { k.intent.move = { x: Math.sign(back) * Math.min(1, Math.abs(back) * 2), z: Math.sign(lateral) * Math.min(1, Math.abs(lateral) * 2) }; k.intent.sprint = true; return; }
+        const travel = rd.wrong ? 1.0 : Math.max(0, gap - plan.reach * 0.6);
+        const need = travel / plan.speed + 0.1;
+        if (!rd.wrong && t > need + 0.07) {
+          // time in hand: quick steps across (and back) to it, still set and watching it
+          k.intent.move = v2.norm({ x: back, z: lateral }); k.intent.jockey = true; k.intent.sprint = false; return;
+        }
+        const flight = Math.max(0.12, t - 0.03);
         const speed = Math.min(plan.speed, travel / flight);
+        const go = rd.wrong || gap < 0.05 ? { x: 0, z: side } : v2.norm({ x: back, z: lateral });
         const yawK = Math.atan2(k.heading.x, k.heading.z); const leftZ = -Math.sin(yawK);
-        const hz = side === Math.sign(lateral) ? z : k.pos.z + side * 1.2;
-        k.ai.dive = { side: Math.sign(side * leftZ) || 1, worldSide: side, mode, flight, vel: { x: 0, z: side * speed }, hands: { x: planeX, y: Math.max(0.25, Math.min(2.4, y)), z: hz }, high: y, lat: Math.abs(hz - k.pos.z) };
-        k.ai.diveAt = m.time + startIn; k.ai.shotKey = shotKey; // one decision per shot
-        k.intent.move = { x: 0, z: 0 }; // set: feet planted while he reads it
+        const hz = rd.wrong ? k.pos.z + side * 1.2 : ez;
+        k.ai.shotKey = shotKey; // one dive per shot
+        k.startAction('dive', Math.max(1.2, flight + 0.9), Math.sign(side * leftZ) || 1, { side: Math.sign(side * leftZ) || 1, worldSide: side, mode, flight, vel: v2.scale(go, speed), hands: { x: rd.wrong ? planeX : px, y: Math.max(0.25, Math.min(2.4, ey)), z: hz }, high: ey, lat: Math.abs(hz - k.pos.z) });
         return;
       }
     }
   }
   if (k.ai.dive) { k.intent.move = { x: 0, z: 0 }; return; } // set, waiting for the moment to go
-  let target: V2;
+  let target: V2; let sprint = false; let set = false;
   const inBox = Math.abs(ball.x - gx) < boxDepth && Math.abs(ball.z) < m.pitch.boxWidth / 2;
   const looseBall = !ball.owner && ball.speed() < 9;
   const myDist = v2.dist(k.pos, ballPos);
   let closestOther = Infinity; for (const o of m.agents) if (o !== k) closestOther = Math.min(closestOther, v2.dist(o.pos, ballPos));
+  const center = { x: gx + dir * 0.6, z: 0 };
+  const carrier = ball.owner && ball.owner.team !== team.index ? ball.owner : null;
+  const claim = !ball.owner && !ball.inFlightShot && ball.lastTouchTeam !== team.index ? claimPoint(m, team, k) : null;
   if (m.setPiece?.kind === 'penalty' && m.setPiece.team !== team.index) { target = { x: gx + dir * 0.3, z: 0 }; }
-  else if (looseBall && inBox && myDist < closestOther + 1 && myDist < (futsal ? 6 : 10)) { target = interceptPoint(m, k, 2.2); k.ai.mode = 'collect'; }
-  else {
-    const center = { x: gx + dir * 0.6, z: 0 };
+  else if (looseBall && inBox && myDist < closestOther + 1 && myDist < (futsal ? 6 : 10)) { target = interceptPoint(m, k, 2.2); k.ai.mode = 'collect'; sprint = true; }
+  else if (claim) { target = claim; k.ai.mode = 'collect'; sprint = true; } // a cross he can get to first: he comes and takes it
+  else if (carrier && !m.setPiece && oneOnOne(m, team, k, carrier)) {
+    // through on goal: off his line to narrow the angle, set as the forward gets close, and down at his feet if the
+    // ball gets away from him
     const toBall = v2.sub(ballPos, center); const dist = v2.len(toBall);
-    const out = Math.min(futsal ? 2.5 : 4.5, Math.max(0.3, dist * 0.09));
+    target = v2.add(center, v2.scale(v2.norm(toBall), Math.max(1, Math.min(futsal ? 4 : 8, dist - (futsal ? 4 : 7)))));
+    const near = v2.dist(k.pos, ballPos); sprint = near > (futsal ? 7 : 11); set = near < (futsal ? 5 : 8) || carrier.pendingKick !== null; k.ai.mode = 'guard';
+    if (near < 2.1 && v2.dist(carrier.pos, ballPos) > 0.75 && m.inOwnBox(k, ball.x, ball.z) && mode !== 'soft' && !carrier.pendingKick) {
+      const to = v2.norm(v2.sub(ballPos, k.pos)); const yawK = Math.atan2(k.heading.x, k.heading.z); const sideZ = Math.sign(to.z || 1); const leftZ = -Math.sin(yawK);
+      k.startAction('dive', 1.25, Math.sign(sideZ * leftZ) || 1, { side: Math.sign(sideZ * leftZ) || 1, worldSide: sideZ, mode, flight: 0.24, vel: v2.scale(to, Math.min(5, near / 0.24)), hands: { x: ball.x, y: 0.25, z: ball.z }, high: 0.25, lat: Math.abs(ball.z - k.pos.z) });
+      return;
+    }
+  }
+  else {
+    const toBall = v2.sub(ballPos, center); const dist = v2.len(toBall);
+    // how far off his line: well out (sweeping) when play is at the other end, coming back as it nears, a few yards
+    // out to cut the angle when it's in shooting range, and back on his line for a ball wide by the byline
+    const wideLow = Math.abs(ball.z) > goalWidth / 2 + 5 && Math.abs(ball.x - gx) < 8;
+    const out = futsal ? Math.min(2.5, Math.max(0.3, dist * 0.09)) : wideLow ? 0.5 : dist > 45 ? Math.min(9, 4.5 + (dist - 45) * 0.25) : Math.min(4.5, Math.max(0.6, dist * 0.11));
     target = v2.add(center, v2.scale(v2.norm(toBall), out));
     target.z = Math.max(-goalWidth / 2 + 0.3, Math.min(goalWidth / 2 - 0.3, target.z));
     k.ai.mode = 'guard';
+    // someone is shaping to shoot: he gets set (stops, on his toes) rather than still walking when it's struck
+    set = !!carrier && carrier.pendingKick?.kind === 'shoot' && dist < 35;
     // a free kick in range: set on the line, shaded to the side the wall doesn't cover
     if (m.freeKick?.direct && m.freeKick.team !== team.index) target = { x: gx + dir * 0.45, z: m.freeKick.keeperZ };
   }
-  const d = v2.sub(target, k.pos); const dl = v2.len(d);
-  k.intent.move = dl > 0.2 ? v2.scale(v2.norm(d), Math.min(1, dl / 1.2)) : { x: 0, z: 0 };
+  // he follows the play a beat behind it, and doesn't fidget for every yard the ball moves
+  let gt = guards.get(k); if (!gt || k.ai.mode !== 'guard' || v2.dist(gt, target) > 6) gt = { ...target }; else gt = v2.lerp(gt, target, 1 - Math.exp(-dt / 0.16)); guards.set(k, gt);
+  const d = v2.sub(gt, k.pos); const dl = v2.len(d); const dead = k.ai.mode === 'guard' ? 0.3 : 0.2;
   k.intent.face = v2.sub(ballPos, k.pos);
-  k.intent.sprint = dl > 3;
+  if (set || dl < dead) { k.intent.move = { x: 0, z: 0 }; k.intent.sprint = false; return; }
+  k.intent.move = v2.scale(v2.norm(d), Math.min(1, dl / 1.2));
+  k.intent.jockey = k.ai.mode === 'guard' && dl < 2.5 && !sprint; // small adjustments are side-steps, facing the ball
+  k.intent.sprint = sprint || dl > 3;
+}
+
+const reads = new WeakMap<Agent, { key: number; seeAt: number; ez: number; ey: number; wrong: boolean }>();
+const guards = new WeakMap<Agent, V2>();
+
+/** Is the carrier through on goal: in front of it, close, and nobody goal-side of him near enough to stop him? */
+function oneOnOne(m: Match, team: TeamState, k: Agent, carrier: Agent): boolean {
+  const { length: L, boxWidth, futsal } = m.pitch; const gx = -team.attackDir * L / 2;
+  const d = Math.abs(carrier.pos.x - gx); if (d > (futsal ? 10 : 24) || Math.abs(carrier.pos.z) > boxWidth / 2 - 2) return false;
+  if (carrier.vel.x * team.attackDir > -2.5 && d > (futsal ? 5 : 10)) return false; // (he isn't bearing down on goal)
+  const bp = { x: m.ball.x, z: m.ball.z };
+  for (const t of team.agents) { if (t === k) continue; if (goalSide(m, team, t, bp) > 0.3 && v2.dist(t.pos, carrier.pos) < (futsal ? 3 : 5.5)) return false; }
+  return true;
+}
+
+/** A high ball into his area (a cross, a corner, a punt) that he can get to before anyone: where he takes it. */
+function claimPoint(m: Match, team: TeamState, k: Agent): V2 | null {
+  const { length: L, futsal } = m.pitch; if (futsal) return null;
+  const gx = -team.attackDir * L / 2; const b = m.ball; if (b.y < 1.6 && b.vy <= 0) return null;
+  const opp = m.opponentsOf(team.index).agents; let apex = false; let py = b.y;
+  for (const q of m.predicted()) {
+    if (q.y < py) apex = true; py = q.y;
+    if (!apex || q.y > 2.35 || q.t < 0.25) continue;
+    if (q.y < 1.0) break;
+    if (Math.abs(q.x - gx) > 9.5 || Math.abs(q.z) > 10) return null; // (comes down outside his area: the defenders' ball)
+    const p = { x: q.x, z: q.z }; const mine = v2.dist(k.pos, p) / (k.maxSpeed * 0.85) + 0.25;
+    if (mine > q.t - 0.05) return null;
+    let theirs = Infinity; for (const o of opp) theirs = Math.min(theirs, v2.dist(o.pos, p) / 7);
+    return theirs > q.t - 0.25 || v2.dist(k.pos, p) < 3.5 ? p : null; // (nobody will be under it, or it's right on top of him)
+  }
+  return null;
 }

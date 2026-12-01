@@ -348,7 +348,7 @@ export class Match {
     // whoever's left: the outlet for the counter, up near halfway
     for (const d of dpool) if (!zonal.has(d) && !marks.has(d) && d !== this.controlled) { const p = { x: -dir * (futsal ? 2 : 6), z: (d.home.z || 0.2) * W * 0.25 }; place(d, p, ball); }
     // the defending keeper on his line, a step toward the near post
-    const k = opp.agents.find((a) => a.isGK); if (k) place(k, at(0.6, s * 0.7), ball);
+    const k = opp.agents.find((a) => a.isGK); if (k) place(k, at(0.9, -s * 0.5), ball); // (the keeper: in the middle of his goal, a step off the line, toward the far post where the corner is heading)
     const now = this.time;
     const human = this.humanTeam === teamIdx;
     this.corner = { team: teamIdx, near: s, taker, runs, zonal, marks, short: shortMan, edge, aiAt: now + 2.2, runAt: human ? Infinity : now + 1.75, until: Infinity };
@@ -526,6 +526,7 @@ export class Match {
   /** Advance by a frame: input is read once, then the simulation runs in fixed steps. */
   update(dt: number, input?: InputManager) {
     if (this.ended || this.paused) return;
+    if (input) this.coarseAim = input.lastSource === 'keyboard';
     // your keeper in possession (a catch, a back pass, a goal kick): you take him over
     if (this.humanTeam !== null && (this.phase === 'play' || this.phase === 'restart')) {
       const gk = this.teams[this.humanTeam].agents.find((a) => a.isGK);
@@ -933,7 +934,10 @@ export class Match {
       const runDir = pa && pa.receiver === me && pa.run ? pa.run : null;
       const rp = receivePoint(this, me, pa?.lofted ? 2.3 : 1.5, held ? move : runDir);
       const onLine = held && v2.dist(rp.p, me.pos) > 0.5 && v2.dot(v2.norm(v2.sub(rp.p, me.pos)), v2.norm(move)) > 0.35;
-      if (v2.len(move) < 0.2 || stillAiming || onLine) {
+      // ...and as it arrives (the last half second) he takes it whatever the stick says: the stick then decides which
+      // way his first touch goes, not whether he gets the ball
+      const arriving = !pa?.lofted && pa?.receiver === me && rp.t < 0.5 && v2.dist(rp.p, me.pos) < 3.5 && !(input.sprint.down && v2.len(move) > 0.2 && v2.dot(v2.norm(move), v2.norm(v2.sub(rp.p, me.pos))) < -0.5);
+      if (v2.len(move) < 0.2 || stillAiming || onLine || arriving) {
         // a through ball is run onto (to the spot it was played into); anything else is met
         // a dying pass is met, at pace, wherever it has got to (no waiting at the spot for it to creep in)
         const dying = pa?.receiver === me && this.time - b.lastTouchTime > 0.3 && this.passFallsShort(me);
@@ -1297,9 +1301,15 @@ export class Match {
    *  similar angles, nearer, unmarked players with a clear lane win. Through balls judge the angle to the space the
    *  runner is heading for; crosses favour players in the box. Beyond ~55° off (45° for lofted balls) there is no target
    *  and the ball goes into space. */
+  /** Who a pass is for. The stick decides: the team-mate nearest the line you're aiming along (at him, or at where
+   *  he's going) is the one - nothing outvotes a clear aim. Only between men on much the same line (within a few
+   *  degrees of the best; wider on a keyboard, whose eight directions are coarse) do the power bar (near or far), how
+   *  open each is and the passing lane pick. The cone is wide, so a rough aim still finds someone. */
   pickPassTarget(a: Agent, dir: V2, through: boolean, lofted = false, power?: number): Agent | null {
-    const t = this.teams[a.team]; const opp = this.opponentsOf(a.team).agents; let best: Agent | null = null; let bs = -Infinity;
-    const L = this.pitch.length;
+    const t = this.teams[a.team]; const opp = this.opponentsOf(a.team).agents;
+    const L = this.pitch.length; const human = a === this.controlled;
+    const semi = this.controls.pass === 'semi' && human; // semi-assisted: much closer to where you aim
+    const cands: Array<{ m: Agent; ang: number; s: number }> = [];
     for (const m of t.agents) {
       if (m === a) continue;
       const fut = through ? this.throughPlan(a, m, dir).spot : v2.add(m.pos, v2.scale(m.vel, 0.4));
@@ -1307,24 +1317,28 @@ export class Match {
       // aiming at the player or at where he is going both count
       const angTo = (p: V2) => { const q = v2.sub(p, a.pos); const l = v2.len(q); return l < 0.1 ? Math.PI : Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.scale(q, 1 / l), dir)))); };
       const ang = Math.min(angTo(m.pos), angTo(fut));
-      const semi = this.controls.pass === 'semi' && a === this.controlled; // semi-assisted: much closer to where you aim
       if (ang > (semi ? 0.45 : lofted ? 0.8 : 0.95)) continue;
+      if (m.isGK && (lofted || through || ang > 0.35)) continue; // (the keeper: the 12th man, only when you aim at him)
       const fwd = (m.pos.x - a.pos.x) * t.attackDir;
       let marked = 8; for (const o of opp) marked = Math.min(marked, v2.dist(o.pos, fut));
       let lane = 1;
       if (!lofted) for (const o of opp) { const r = v2.sub(o.pos, a.pos); const along = v2.dot(r, d) / dist; if (along < 0.5 || along > dist - 0.5) continue; const perp = Math.abs(r.x * d.z - r.z * d.x) / dist; lane = Math.min(lane, Math.max(0, (perp - 0.6) / 1.6)); }
       const inBox = Math.abs(m.pos.x - t.attackDir * L / 2) < this.pitch.boxDepth && Math.abs(m.pos.z) < this.pitch.boxWidth / 2;
-      // the power bar says how far: it picks between team-mates at similar angles
-      // the power bar says how far: it picks between team-mates at similar angles (a harder cross finds the further man)
-      // (a lofted ball: the direction says who, power only breaks ties between men on the same line - a long
-      // diagonal or a back-post cross finds the free man out there, not the covered one in between)
-      const depth = power === undefined ? 0 : through ? Math.abs(dist - (8 + 36 * power)) * 0.035 : lofted ? Math.abs(dist - (10 + 45 * power)) * 0.04 : Math.abs(dist - (4 + 34 * power)) * 0.025;
-      const s = -ang * (semi ? 8 : 4.5) - depth - dist * (lofted ? 0.002 : through ? 0.01 : 0.02) - (through ? Math.max(0, dist - 32) * 0.06 : 0) + Math.min(marked, 6) * (lofted ? 0.1 : 0.06) - (lofted && marked < 1.8 && !a.isGK ? 0.35 : 0) + lane * 0.4
-        + (through ? Math.max(0, fwd) * 0.02 : 0) + (lofted && inBox ? 0.5 : 0) - (m.isGK ? (ang < 0.35 && !lofted && !through ? 0.1 : 2) : 0); // (the keeper: the 12th man, when you aim at him)
-      if (s > bs) { bs = s; best = m; }
+      // between men on the same line: the power bar says how far (a harder ball finds the further man), then how
+      // open he is and whether the lane is clear
+      const depth = power === undefined ? 0 : through ? Math.abs(v2.dist(m.pos, a.pos) - (6 + 30 * power)) * 0.05 : lofted ? Math.abs(dist - (10 + 45 * power)) * 0.055 : Math.abs(dist - (4 + 34 * power)) * 0.055;
+      const sc = -ang * 2 - depth - (power === undefined ? dist * (lofted ? 0.002 : through ? 0.006 : 0.012) : 0) - (through ? Math.max(0, dist - 34) * 0.06 : 0) + Math.min(marked, 6) * (lofted ? 0.1 : 0.06) - (lofted && marked < 1.8 && !a.isGK ? 0.35 : 0) + lane * 0.4
+        + (through ? Math.max(0, fwd) * 0.02 : 0) + (lofted && inBox ? 0.5 : 0) - (m.isGK ? 0.4 : 0);
+      cands.push({ m, ang, s: sc });
     }
-    return best;
+    if (!cands.length) return null;
+    const a0 = Math.min(...cands.map((c) => c.ang));
+    const win = semi ? 0.06 : this.coarseAim && human ? 0.3 : 0.13; // "the same line": about 7 degrees on a stick
+    let best = cands[0]; for (const c of cands) { if (c.ang > a0 + win) continue; if (best.ang > a0 + win || c.s > best.s) best = c; }
+    return best.m;
   }
+  /** The aim comes from a keyboard (eight directions), so it's read more loosely than a stick. */
+  coarseAim = false;
 
   /** Through ball into a runner's path. Candidate spots ahead of him (a fan of angles around his line to goal, bent
    *  toward the aim, at several lead lengths) are scored on who gets there first, whether the lane is open, and how
@@ -1392,12 +1406,19 @@ export class Match {
   private passFallsShortNow(r: Agent): boolean {
     if (this.restCache?.step !== this.stepCount) this.restCache = { step: this.stepCount, rest: predictRest(this.ball) };
     const end = this.restCache.rest; const pa = this.passAssist;
+    // a ball that gets to where he is (or will be on his run), still rolling well, is simply a good pass
+    for (const q of this.predicted()) { if (q.t < 0.05 || q.y > 1.4) continue; const tt = Math.min(q.t, 1.5); if (Math.hypot(q.x - r.pos.x - r.vel.x * tt, q.z - r.pos.z - r.vel.z * tt) < 1.5 && Math.hypot(q.vx, q.vz) > 3.2) return false; }
     const heading = pa?.receiver === r && pa.run ? pa.run : r.speed() > 2 ? v2.norm(r.vel) : r.heading;
     const rel = v2.sub({ x: end.x, z: end.z }, r.pos);
     if (v2.len(rel) > 1.5 && v2.dot(rel, heading) < -0.5) return true; // it comes to rest behind where he's going
-    // ...or it's a slow ball he's already ahead of: waiting for it to creep up to him looks wrong, so he meets it
+    // ...or it will have all but stopped by the time it gets to him (a ball still rolling well as it reaches him is a
+    // good pass: he lets it come, however far away it was played from)
     const b = this.ball; const sp = Math.hypot(b.vx, b.vz);
-    if (sp > 0.2) { const ahead = ((r.pos.x - b.x) * b.vx + (r.pos.z - b.z) * b.vz) / sp; if (ahead > 2.5 && (sp < 4 || ahead / sp > 1.5)) return true; }
+    if (sp > 0.2 && b.y < 1.2) {
+      let dm = Infinity, vAt = sp, tAt = 0;
+      for (const q of this.predicted()) { const dq = Math.hypot(q.x - r.pos.x, q.z - r.pos.z); if (dq < dm) { dm = dq; vAt = Math.hypot(q.vx, q.vz); tAt = q.t; } }
+      if (tAt > 0.35 && vAt < 3.2 && dm < 6) return true;
+    }
     // ...or he's running on and it will never catch him: at the pace he's going, the ball stays behind him for its
     // whole predicted roll and ends up slower than him (a through ball that's lost its legs). He sees it and checks back.
     const rs = v2.len(r.vel);
@@ -1540,7 +1561,11 @@ export class Match {
       // it always reaches him. (Quantised so the pass tables are shared.)
       const semi = human && this.controls.pass === 'semi';
       // (firm by default; a driven pass - RB - fizzes in at 13-18 m/s)
-      const arrive = human && !through && !lofted && (d.targetAgent || !d.clear) ? Math.round(((semi ? 1 + 12 * d.power : d.driven ? 15 + 5 * d.power : 7.5 + 7.5 * d.power)) * 2) / 2 : 8.5;
+      // Crisp by default: a tap is already a firm pass to feet (about 11 m/s as it gets there), a held one is zipped; a
+      // driven pass (RB) fizzes in. Very short ones are taken off a little so they can be controlled.
+      const firm = (semi ? 2 + 13 * d.power : d.driven ? 18.5 + 5 * d.power : 10 + 6.5 * d.power);
+      const near = d.targetAgent ? Math.max(0.78, Math.min(1, 0.7 + v2.dist(d.targetAgent.pos, a.pos) / 28)) : 1;
+      const arrive = human && !through && !lofted && (d.targetAgent || !d.clear) ? Math.round(firm * near * 2) / 2 : 10;
       let throughSpeed = 0;
       let throughMax = Infinity;
       if (target && through) { const tp = this.throughPlan(a, target, dir0); aim = tp.spot; tFlight = tp.time; throughSpeed = loftThrough ? 0 : tp.speed; throughMax = tp.vMax; d.spot = tp.spot; d.run = tp.run; target.ai.expectBall = this.time + Math.min(4, tFlight + 1.4); }
@@ -1552,6 +1577,16 @@ export class Match {
           tFlight = lofted ? Math.sqrt((2 * Math.max(4, dd)) / G) * 1.15 : passTimeFor(dd * (through ? 1.1 : 1), this.surface, arrive);
           aim = v2.add(target.pos, v2.scale(target.vel, Math.min(tFlight, 2.2) * (through || target.speed() > 2.5 ? 1 : 0.75)));
           if (through) aim = v2.add(aim, { x: team.attackDir * Math.min(8, 3 + dd * 0.15), z: 0 });
+        }
+        if (!lofted && !through && target.speed() > 1.5) {
+          // ...but never into a marker: if an opponent is nearer the spot he's led to than he is, it's played shorter
+          // (to his feet, on the side away from the man) so it's his ball
+          const opps = this.opponentsOf(a.team).agents; const full = aim;
+          for (const f of [1, 0.6, 0.3, 0]) {
+            const q = v2.lerp(target.pos, full, f); let ok = true;
+            for (const o of opps) { const od = v2.dist(o.pos, q); if (od < 2.2 && od < v2.dist(target.pos, q) + 0.8) { ok = false; break; } }
+            aim = q; if (ok) break;
+          }
         }
         if (d.deliver) aim = d.deliver; // (a corner: into the zone he's attacking, not where he is now)
         target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
@@ -2191,12 +2226,16 @@ export class Match {
     const against = bsp > 1 && (want.x * b.vx + want.z * b.vz) / bsp < -0.3;
     let s = along > 2 && !against && v2.dot(want, up) > -0.25 ? 0.4 + along * 0.95 : 1.1 + spd * 0.25;
     const sprinting = spd > a.maxSpeed * 0.75;
-    const heavyP = Math.max(0, Math.min(0.35, (rel - 12) / (34 + 24 * skill) + (b.y > 0.6 ? (b.y - 0.6) * 0.15 : 0) + (sprinting ? 0.05 : 0)));
+    // a pass from a team-mate, played to him, is taken cleanly: heavy touches are for balls he wasn't expecting, ones
+    // dropping from height, and ones hit at him very hard
+    const meant = b.lastTouchTeam === a.team && b.lastTouch !== a && (this.passAssist?.receiver === a || a.ai.expectBall > this.time);
+    const heavyP = Math.max(0, Math.min(0.35, (rel - (meant ? 17 : 12)) / (34 + 24 * skill) + (b.y > 0.6 ? (b.y - 0.6) * 0.15 : 0) + (sprinting && !meant ? 0.05 : 0))) * (meant && a.isHuman && !this.autopilot ? 0.4 : 1);
     let dir = want; const heavy = Math.random() < heavyP;
     if (heavy) { s += 0.6 + Math.random() * 0.8; const e = (Math.random() - 0.5) * 0.5; dir = { x: want.x * Math.cos(e) - want.z * Math.sin(e), z: want.x * Math.sin(e) + want.z * Math.cos(e) }; }
     b.vx = dir.x * s; b.vz = dir.z * s; b.vy = Math.min(0, b.vy * 0.2); if (b.y < 0.3) b.setRolling(); else { b.wx = b.wy = b.wz = 0; }
     b.owner = heavy ? null : a; b.lastTouch = a; b.lastTouchTeam = a.team; b.lastTouchTime = this.time; b.inFlightShot = null;
     a.touchCooldown = heavy ? 0.3 : 0.18; a.ai.nextDecision = this.time + 0.25 + Math.random() * 0.25;
+    if (meant && !heavy) this.received.set(a, this.time);
     // a side pushing for a goal plays at tempo: a touch to set it, then straight on with it (the shot, or the next pass)
     if (this.mods.pushTeam === a.team && this.mods.pushLevel > 0.3 && !heavy) a.ai.nextDecision = this.time + 0.1 + Math.random() * 0.1;
     // carry on the way the touch went (the next decision comes shortly)
@@ -2205,6 +2244,11 @@ export class Match {
     if (this.humanTeam === a.team && !a.isHuman && !a.isGK) this.setControlled(a);
     this.emit({ type: 'touch', agent: a, heavy });
   }
+
+  /** When each player last took a pass cleanly: for a moment after, he has it under his body and can't be robbed of
+   *  it straight away (time to play it on, or make a move). */
+  private received = new WeakMap<Agent, number>();
+  settling(a: Agent): boolean { const t = this.received.get(a); return t !== undefined && this.time - t < 0.7 && this.ball.owner === a; }
 
   /** Which way a receiver takes his first touch: the stick if the player is steering him; otherwise on along his run
    *  if he's running, or into the most open space upfield (never needlessly back toward his own goal). */

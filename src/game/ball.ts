@@ -236,7 +236,7 @@ export function predictRest(b: BallBody, maxT = 8): { x: number; z: number; t: n
 }
 
 /* ------------------------------ ground pass tables ------------------------------ */
-const ARRIVE = 8.5; // passes still arrive with pace
+const ARRIVE = 10; // passes arrive with pace
 const passTables = new Map<string, Array<{ v0: number; dist: number; time: number }>>();
 function passTable(surface: Surface, arrive: number) {
   const key = `${surface.id}:${arrive}`;
