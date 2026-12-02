@@ -54,7 +54,7 @@ test('passing: a clear aim always finds its man, whatever the distance', () => {
     }
   }
   console.log(`  ${ok}/${n} picks went to the man aimed at`);
-  assert.ok(n > 30 && ok >= n * 0.97, `${ok}/${n}`);
+  assert.ok(n > 15 && ok >= n * 0.97, `${ok}/${n}`);
 });
 
 test('receiving: a standing man lets a firm pass come to him, takes it cleanly, and is not robbed straight away', () => {

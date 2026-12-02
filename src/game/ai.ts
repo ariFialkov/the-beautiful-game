@@ -422,6 +422,13 @@ export function attackMoveOf(a: Agent, now: number): AttackMove | null { const m
 function attackMove(m: Match, team: TeamState, a: Agent, carrier: Agent | null, shape: V2): { t: V2; sprint: boolean; face: V2 | null } | null {
   if (!carrier || carrier.team !== team.index || a === carrier || m.setPiece || m.phase !== 'play') return null;
   const { length: L, width: W, boxWidth, futsal } = m.pitch; const dir = team.attackDir; const gx = dir * L / 2;
+  // a through ball is being wound up for him: he goes now, flat out, up to the last defender's shoulder (and straight
+  // on the moment it's played)
+  if (m.runFor.agent === a && m.time < m.runFor.until && carrier === m.controlled) {
+    const lineX = futsal ? 99 : m.offsideLine(team.index) - 0.4; const ahead = Math.min(lineX, a.pos.x * dir + 12);
+    const goalward = Math.abs(a.pos.z) > 6 ? -Math.sign(a.pos.z) * 2.5 : 0; // (bending his run in toward goal)
+    return { t: { x: Math.max(-L / 2 + 2, Math.min(L / 2 - 2, ahead * dir)), z: a.pos.z + goalward }, sprint: true, face: null };
+  }
   const ball = m.ball; const toLine = (gx - ball.x) * dir;
   if (toLine > L * (futsal ? 0.62 : 0.52)) return null;
   const role = a.role; const k = futsal ? 0.42 : 1;
@@ -474,7 +481,14 @@ function attackMove(m: Match, team: TeamState, a: Agent, carrier: Agent | null, 
       const v = v2.sub(from, carrier.pos); const d = v2.len(v); t = v2.add(carrier.pos, v2.scale(v2.norm(v), Math.max(8 * k, Math.min(15 * k, d - 7 * k))));
       face = v2.sub(carrier.pos, a.pos); sprint = v2.dist(a.pos, t) > 7; break;
     }
-    case 'behind': t = onside({ x: (line + 7) * dir, z: a.pos.z * 0.7 + Math.sin(now * 1.3 + a.index) * 4 * k }); sprint = false; break; // on the shoulder, moving along the line
+    case 'behind': {
+      // off the last defender's shoulder, never standing still on it: he drops a few yards short, then goes again at
+      // the line, so that more often than not he's arriving there at pace when the pass is played
+      const cyc = (now * 0.9 + a.index * 0.37) % 3; const z = a.pos.z * 0.8 + Math.sin(now * 0.7 + a.index) * 3 * k;
+      if (cyc < 1.0) { t = { x: (line - 6 * k) * dir, z }; face = v2.sub({ x: ball.x, z: ball.z }, a.pos); }
+      else { t = onside({ x: (line + 7) * dir, z }); sprint = cyc < 2.2; }
+      break;
+    }
     case 'pull': t = onside({ x: (line - 0.5) * dir, z: -bs * (boxWidth / 2 + 1) * k }); break;
     case 'pin': t = onside({ x: line * dir, z: shape.z * 0.6 }); break;
     case 'wide': t = onside({ x: Math.max(shape.x * dir, line - 3) * dir, z: mySide * (W / 2 - 3) }); break;
@@ -514,7 +528,9 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
   // ---- roles: one chaser for a loose ball (first to it, or the intended receiver), one presser, one cover ----
   let chaser: Agent | null = null; let chaserPlan: { p: V2; t: number } | null = null;
   // Reading a pass takes a moment: the side that didn't play it reacts after a short delay (sharper players sooner).
-  const reacting = loose && ball.lastTouchTeam !== team.index && now - ball.lastTouchTime < 0.22 + (1 - skill) * 0.18;
+  // (a ball played in behind them takes longer to deal with: they're facing the play and have to turn)
+  const behindThem = m.lastKick?.kind === 'through' && m.lastKick.team !== team.index && m.lastKick.time === ball.lastTouchTime ? 0.3 : 0;
+  const reacting = loose && ball.lastTouchTeam !== team.index && now - ball.lastTouchTime < 0.22 + (1 - skill) * 0.18 + behindThem;
   if (loose && !dead && !reacting) {
     const receiver = ai.find((a) => a.ai.expectBall > now && ball.lastTouchTeam === team.index);
     // a pass meant for the player the human controls is his to collect: no AI team-mate goes for it

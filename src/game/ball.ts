@@ -265,6 +265,38 @@ export function rollOut(speed: number, surface: Surface = SURFACES.dry): number 
   for (let i = 1; i < tab.length; i++) if (tab[i].v0 >= speed) { const a = tab[i - 1], c = tab[i]; return a.dist + (c.dist - a.dist) * (speed - a.v0) / (c.v0 - a.v0); }
   return tab[tab.length - 1].dist;
 }
+/* ------------------------------ a struck ball's journey along the ground ------------------------------ */
+/** The ways a pass along the ground is struck: rolled, or clipped a foot or two off the turf (launch angle, radians).
+ *  A rolled ball keeps its pace a long way; a clipped one is quick through the air and checks when it lands. */
+export const GROUND_LOFTS = [0, 0.13, 0.2];
+const ROLL_DT = 0.05, ROLL_N = 110, ROLL_V0 = 8, ROLL_V1 = 34;
+const rollProfiles = new Map<string, { d: Float32Array[]; v: Float32Array[] }>();
+function rollProfile(surface: Surface, loft: number) {
+  const key = `${surface.id}:${loft}`; let p = rollProfiles.get(key); if (p) return p;
+  p = { d: [], v: [] }; const b = new BallBody(); b.surface = surface; const th = GROUND_LOFTS[loft];
+  for (let v0 = ROLL_V0; v0 <= ROLL_V1; v0++) {
+    const d = new Float32Array(ROLL_N), v = new Float32Array(ROLL_N);
+    b.x = 0; b.y = BALL_R; b.z = 0; b.vx = v0 * Math.cos(th); b.vy = v0 * Math.sin(th); b.vz = 0; b.wx = b.wy = b.wz = 0; if (th === 0) { b.setRolling(); b.wy = 0; }
+    for (let i = 0; i < ROLL_N; i++) { d[i] = b.x; v[i] = Math.max(0, b.vx); for (let k = 0; k < 6; k++) b.integrate(ROLL_DT / 6); }
+    p.d.push(d); p.v.push(v);
+  }
+  rollProfiles.set(key, p); return p;
+}
+/** Where a ball struck at `v0` m/s (rolled, or clipped: `loft` indexes GROUND_LOFTS) has got to after `t` seconds, and
+ *  how fast it's still going along the ground. */
+export function rollAt(v0: number, t: number, surface: Surface = SURFACES.dry, loft = 0): { d: number; v: number } {
+  const p = rollProfile(surface, loft); const vi = Math.max(0, Math.min(ROLL_V1 - ROLL_V0 - 1e-6, v0 - ROLL_V0)); const i0 = Math.floor(vi), fv = vi - i0;
+  const ti = Math.max(0, Math.min(ROLL_N - 1 - 1e-6, t / ROLL_DT)); const j0 = Math.floor(ti), ft = ti - j0;
+  const at = (arr: Float32Array[], i: number) => arr[i][j0] + (arr[i][j0 + 1] - arr[i][j0]) * ft;
+  return { d: at(p.d, i0) + (at(p.d, i0 + 1) - at(p.d, i0)) * fv, v: at(p.v, i0) + (at(p.v, i0 + 1) - at(p.v, i0)) * fv };
+}
+/** When that ball has travelled `dist` metres (-1 if it never gets there). */
+export function rollTime(v0: number, dist: number, surface: Surface = SURFACES.dry, loft = 0): number {
+  if (rollAt(v0, ROLL_DT * (ROLL_N - 1), surface, loft).d < dist) return -1;
+  let lo = 0, hi = ROLL_DT * (ROLL_N - 1); for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (rollAt(v0, mid, surface, loft).d >= dist) hi = mid; else lo = mid; }
+  return hi;
+}
+
 /** Launch speed for a ground pass that arrives `dist` metres away still rolling at `arrive` m/s, on this surface. */
 export function passSpeedFor(dist: number, surface: Surface = SURFACES.dry, arrive = ARRIVE): number { return passLookup(dist, surface, arrive).v0; }
 export function passTimeFor(dist: number, surface: Surface = SURFACES.dry, arrive = ARRIVE): number { return passLookup(dist, surface, arrive).time; }

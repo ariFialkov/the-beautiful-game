@@ -1,6 +1,6 @@
 import type { MatchScript, PlayerCard } from '@shared/types';
 import type { Kit, Team } from '@shared/teams';
-import { Ball, BallBody, BALL_R, G, passForTime, passSpeedFor, passTimeFor, predictLanding, predictPath, predictRest, rollOut, solveKick, spinVector, type GoalFrame, type PathPoint, type V3 } from './ball';
+import { Ball, BallBody, BALL_R, G, passForTime, passSpeedFor, passTimeFor, predictLanding, predictPath, predictRest, rollAt, rollTime, rollOut, GROUND_LOFTS, solveKick, spinVector, type GoalFrame, type PathPoint, type V3 } from './ball';
 import { Agent } from './player';
 import { FORMATION_433, FORMATION_FUTSAL, v2, type PitchSpec, type V2 } from './pitch';
 import { fitSlots, formationById, normalizeTactics, type Tactics } from './tactics';
@@ -944,19 +944,25 @@ export class Match {
         const through = !dying && pa && pa.receiver === me && pa.spot && pa.run;
         // through ball: get to the spot (easing off if early), and run on once the ball is nearly there
         const ballNear = through && v2.dist(bp, me.pos) < 4 + v2.len(me.vel) * 0.3;
-        const toSpot = through && !ballNear;
+        // (...and once he's got to where it was played, or gone past it, he takes it like any other pass: where the
+        // ball really is, not where it was meant to be)
+        const arrived = through && pa!.spot && (v2.dist(me.pos, pa!.spot) < 2 || v2.dot(v2.sub(me.pos, pa!.spot), pa!.run!) > 0);
+        const toSpot = through && !ballNear && !arrived;
         // through balls: run for the spot where the ball will actually be (the point of its real path nearest the planned
         // one), and if early keep jogging on along the line so the ball catches him in stride
         let spot = pa?.spot ?? null;
-        if (toSpot && spot) { let bd = Infinity; for (const q of this.predicted()) { if (q.y > 1.2) continue; const d = Math.hypot(q.x - spot.x, q.z - spot.z); if (d < bd) { bd = d; spot = { x: q.x, z: q.z }; } } }
+        // (only once its path can be seen to get there: until then, the spot it was played to)
+        if (toSpot && spot) { const planned = spot; let bd = 4; for (const q of this.predicted()) { if (q.y > 1.2) continue; const d = Math.hypot(q.x - planned.x, q.z - planned.z); if (d < bd) { bd = d; spot = { x: q.x, z: q.z }; } } }
         const atSpot = toSpot && v2.dist(me.pos, spot!) < 2 && !this.passFallsShort(me);
         let meet = dying ? interceptPoint(this, me, pa?.lofted ? 2.3 : 1.5) : toSpot ? (atSpot ? v2.add(me.pos, v2.scale(pa!.run!, 3)) : spot!) : rp.p;
         { const lx = this.pitch.length / 2 - 1, lz = this.pitch.width / 2 - 1; meet = { x: Math.max(-lx, Math.min(lx, meet.x)), z: Math.max(-lz, Math.min(lz, meet.z)) }; } // (never runs off the pitch for it)
         const to = v2.sub(meet, me.pos); const tl = v2.len(to);
         // a ball in the air: timed to get there a beat early and attack it (waiting under a good one, hurrying to a loose one)
         const air = !!pa?.lofted && !toSpot;
-        const ease = dying ? 1 : toSpot ? (atSpot ? 0.45 : Math.max(0.45, Math.min(1, tl / 2.5))) : Math.max(air ? 0.3 : 0.25, Math.min(1, tl / Math.max(0.15, rp.t - (air ? 0.3 : 0.12)) / me.maxSpeed));
-        if (tl > (air ? (rp.t < 0.45 ? 1.1 : 0.35) : 0.3)) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? tl > 3 : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
+        // (a through ball is run onto flat out: it's been played to be ahead of him all the way, so there is nothing to
+        // wait for - only if he does get to it early does he ease to let it come)
+        const ease = dying ? 1 : toSpot ? (atSpot ? 0.7 : 1) : Math.max(air ? 0.3 : 0.25, Math.min(1, tl / Math.max(0.15, rp.t - (air ? 0.3 : 0.12)) / me.maxSpeed));
+        if (tl > (air ? (rp.t < 0.45 ? 1.1 : 0.35) : 0.3)) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? !atSpot : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
         this.receiveAssisting = true;
       }
     }
@@ -1030,6 +1036,11 @@ export class Match {
       if (input.pass.down) { if (!this.charge || this.charge.kind !== 'pass') this.charge = { kind: 'pass', t: 0 }; else this.charge.t += dt; }
       if (input.lob.down) { if (!this.charge || this.charge.kind !== 'lob') this.charge = { kind: 'lob', t: 0 }; else this.charge.t += dt; }
       if (input.through.down) { if (!this.charge || this.charge.kind !== 'through') this.charge = { kind: 'through', t: 0 }; else this.charge.t += dt; }
+      // winding up a through ball: the man it's for sees it coming and goes (held on the offside line until it's played)
+      if (input.through.down && this.charge?.kind === 'through' && this.time >= this.runFor.next) {
+        const who = this.pickPassTarget(me, aimDir, true, !!input.loft?.down, Math.min(1, Math.max(0.15, this.charge.t) / 0.6));
+        this.runFor = { agent: who && !who.isGK ? who : null, until: this.time + 0.5, next: this.time + 0.12 };
+      }
       const throwIn = this.setPiece?.kind === 'throw';
       if (input.shoot.justReleased && !me.busy()) {
         const held = this.charge?.t ?? 0.3; const low = !!this.charge?.low; const p = Math.min(1, Math.max(0.22, held) / 0.9);
@@ -1312,7 +1323,7 @@ export class Match {
     const cands: Array<{ m: Agent; ang: number; s: number }> = [];
     for (const m of t.agents) {
       if (m === a) continue;
-      const fut = through ? this.throughPlan(a, m, dir).spot : v2.add(m.pos, v2.scale(m.vel, 0.4));
+      const fut = through ? this.throughPlan(a, m, dir, power, true).spot : v2.add(m.pos, v2.scale(m.vel, 0.4));
       const d = v2.sub(fut, a.pos); const dist = v2.len(d); if (dist < 3) continue;
       if (v2.dist(m.pos, a.pos) > this.passRange(a) + 8) continue; // (out of range: nobody can find him from here)
       // aiming at the player or at where he is going both count
@@ -1338,63 +1349,93 @@ export class Match {
     let best = cands[0]; for (const c of cands) { if (c.ang > a0 + win) continue; if (best.ang > a0 + win || c.s > best.s) best = c; }
     return best.m;
   }
+  /** The team-mate a through ball is being wound up for (he starts his run), refreshed while the button is held. */
+  runFor: { agent: Agent | null; until: number; next: number } = { agent: null, until: 0, next: 0 };
+  /** The last ball struck: what kind, when, by which side. */
+  lastKick: { kind: KickKind; time: number; team: number } | null = null;
   /** How far a player can hit a pass and still put it where he means to: about the halfway line to the goal line for
    *  an average passer, a little more for the best and less for the poorest (futsal: most of the court). */
   passRange(a: Agent): number { return this.pitch.futsal ? this.pitch.length * 0.8 : 34 + 24 * a.skill.pass; }
   /** The aim comes from a keyboard (eight directions), so it's read more loosely than a stick. */
   coarseAim = false;
 
-  /** Through ball into a runner's path. Candidate spots ahead of him (a fan of angles around his line to goal, bent
-   *  toward the aim, at several lead lengths) are scored on who gets there first, whether the lane is open, and how
-   *  kindly the ball arrives; the ball is then weighted to reach the best spot as he does. */
-  throughPlan(a: Agent, m: Agent, aim: V2): { spot: V2; speed: number; time: number; run: V2; vMax: number } {
-    const team = this.teams[a.team]; const fwd = { x: team.attackDir, z: 0 };
+  /** A through ball: played into the space ahead of a runner so that it is there as he arrives and still running on,
+   *  and he sprints onto it in his stride (never a ball he has to wait for, or one that comes up behind him).
+   *  Candidate lines (a fan around his line to goal, bent toward the aim, crossing his run at several distances ahead
+   *  of him), strikes (rolled, or clipped a foot or two off the turf: quick through the air past the defenders, then
+   *  checking as it lands) and strike speeds are each played out against the surface: where the ball is at each moment,
+   *  how far he can have run, and so where he takes it. A line counts if the ball is on his run by the time he is,
+   *  stays on the pitch, and no defender (or keeper) can get there or cut it out first. Among those, the power says how
+   *  far into the space to play it; then how kindly it's running as he reaches it, and the angle of his run, decide.
+   *  `spot` is where he takes it; `loft` the launch angle. `quick` is a coarse search (enough to know who it's for). */
+  throughPlan(a: Agent, m: Agent, aim: V2, power = 0.5, quick = false): { spot: V2; speed: number; time: number; run: V2; vMax: number; loft: number } {
+    const team = this.teams[a.team]; const fwd = { x: team.attackDir, z: 0 }; const futsal = this.pitch.futsal; const k = futsal ? 0.5 : 1;
     let base = v2.norm(v2.add(fwd, v2.scale(aim, 0.5)));
-    if (m.speed() > 3 && v2.dot(v2.norm(m.vel), fwd) > 0.2) base = v2.norm(v2.add(base, v2.norm(m.vel)));
-    if (m.speed() > 5 && v2.dot(v2.norm(m.vel), fwd) > 0.5) base = v2.norm(m.vel); // (at full tilt: straight down the line he's running)
-    const from = { x: this.ball.x, z: this.ball.z }; const vs = Math.max(m.maxSpeed * 0.95, m.speed() * 1.02); // a runner chasing a through ball sprints (as fast as he's already going)
-    const lim = { x: this.pitch.length / 2 - 2, z: this.pitch.width / 2 - 2 };
-    const opp = this.opponentsOf(a.team).agents;
-    const baseAng = Math.atan2(base.z, base.x);
-    let best: { spot: V2; speed: number; time: number; run: V2; vMax: number; score: number } | null = null;
-    const inside = (p: V2) => Math.abs(p.x) < this.pitch.length / 2 - 0.7 && Math.abs(p.z) < this.pitch.width / 2 - 0.7;
-    for (const da of [0, -0.3, 0.3, -0.6, 0.6]) {
+    const ms = m.speed();
+    if (ms > 3 && v2.dot(v2.norm(m.vel), fwd) > 0.2) base = v2.norm(v2.add(base, v2.norm(m.vel)));
+    if (ms > 5 && v2.dot(v2.norm(m.vel), fwd) > 0.5) base = v2.norm(m.vel); // (at full tilt: straight down the line he's running)
+    const from = { x: this.ball.x, z: this.ball.z }; const vs = Math.max(m.maxSpeed * 0.95, ms * 1.02); // a runner chasing a through ball sprints (as fast as he's already going)
+    const opp = this.opponentsOf(a.team).agents; const S0 = this.surface;
+    const baseAng = Math.atan2(base.z, base.x); const gxOpp = team.attackDir * this.pitch.length / 2;
+    const inside = (p: V2) => Math.abs(p.x) < this.pitch.length / 2 - 0.9 && Math.abs(p.z) < this.pitch.width / 2 - 0.9;
+    const vTop = (futsal ? 20 : 25) + 6 * a.skill.pass; // (the hardest he can hit it and keep it true)
+    const want = (9 + 15 * power) * k; // how far into the space the power asks for
+    type Plan = { spot: V2; speed: number; time: number; run: V2; vMax: number; loft: number; score: number };
+    let best: Plan | null = null; let fallback: Plan | null = null;
+    const lofts = futsal ? [0] : quick ? [0, 1] : [0, 1, 2];
+    for (const da of quick ? [0, -0.3, 0.3] : [0, -0.3, 0.3, -0.6, 0.6]) {
       const run = { x: Math.cos(baseAng + da), z: Math.sin(baseAng + da) };
-      for (const L of m.speed() > 5 ? [5, 8, 11, 14, 18, 22] : [5, 8, 11, 14]) { // (a runner at full tilt can be led further)
-        const p = v2.add(m.pos, v2.scale(run, L)); const spot = { x: Math.max(-lim.x, Math.min(lim.x, p.x)), z: Math.max(-lim.z, Math.min(lim.z, p.z)) };
-        const along = v2.dot(m.vel, v2.norm(v2.sub(spot, m.pos))); // already running that way: no reaction or wind-up
-        const tRun = (along > 4 ? 0.1 : 0.4) + v2.dist(m.pos, spot) / vs + Math.max(0, 6 - Math.max(0, along)) * 0.08;
-        // the ball gets there a moment before him (played into space, he runs onto it), still rolling
-        const D = v2.dist(spot, from); let plan = passForTime(D, Math.max(0.35, tRun - 0.4), this.surface);
-        // whatever it has left after the spot it rolls on. Where that would take it off the pitch (a ball slid down the
-        // line), it isn't played to wait for him: it's weighted to meet him in his stride as he gets there, not early
-        const dirB = v2.scale(v2.sub(spot, from), 1 / Math.max(0.1, D));
-        const restIn = (arrive: number) => inside(v2.add(spot, v2.scale(dirB, rollOut(arrive, this.surface))));
-        let vMax = Infinity; let stays = true;
-        if (plan.arrive < 5) plan = { v0: passSpeedFor(D, this.surface, 5), time: passTimeFor(D, this.surface, 5), arrive: 5 }; // (never a crawler)
-        if (!restIn(plan.arrive)) {
-          plan = passForTime(D, Math.max(0.35, tRun - 0.12), this.surface);
-          if (plan.arrive > 11) plan = { v0: passSpeedFor(D, this.surface, 11), time: passTimeFor(D, this.surface, 11), arrive: 11 };
-          if (plan.arrive < 3) plan = { v0: passSpeedFor(D, this.surface, 3), time: passTimeFor(D, this.surface, 3), arrive: 3 };
-          vMax = passForTime(D, Math.max(0.35, tRun - 0.35), this.surface).v0; // (struck harder, it would beat him to it and run out)
-          stays = plan.time >= tRun - 0.4 || restIn(plan.arrive);
+      const al = Math.max(0, v2.dot(m.vel, run)); // already moving that way: no wind-up
+      // how far he can have run after t seconds: a moment to react and get up to speed, then flat out
+      const lag = (al > 4 ? 0.08 : 0.22) + Math.max(0, vs - al) / m.accel * 0.6;
+      const reach = (t: number) => Math.max(al * t * 0.6, vs * (t - lag));
+      for (const L0 of quick ? [6, 12, 18] : ms > 5 ? [6, 9, 12, 16, 20, 25] : [5, 8, 11, 14, 18, 22]) {
+        const L = L0 * k; const S = v2.add(m.pos, v2.scale(run, L)); if (!inside(S)) continue;
+        const D = v2.dist(S, from); if (D < 3) continue; const u = v2.scale(v2.sub(S, from), 1 / D);
+        const tR = lag + L / vs; // when he gets to that point of his run
+        for (const li of lofts) for (let v0 = futsal ? 10 : 14; v0 <= vTop + 0.01; v0 += quick ? 4 : 1) {
+          const tB = rollTime(v0, D, S0, li); if (tB < 0) continue; // when the ball gets there
+          const early = tR - tB; // > 0: the ball is on his run before he is
+          if (early < -0.6 || early > 1.6) continue;
+          // it carries on along its line and he runs onto it: the first moment it's within a stride of him, ahead of him
+          let tc = -1; let C = S; let vC = 0; let out = false;
+          for (let t = Math.max(0.2, Math.min(tB, tR) - 0.25); t < tB + 3; t += 0.05) {
+            const rb = rollAt(v0, t, S0, li); const P = v2.add(from, v2.scale(u, rb.d));
+            if (!inside(P)) { out = true; break; }
+            const dP = v2.dist(m.pos, P);
+            if (dP <= reach(t) + 0.9 && v2.dot(v2.sub(P, m.pos), run) > Math.min(3, L * 0.5)) { tc = t; C = P; vC = rb.v; break; }
+            if (rb.v < 0.5) { tc = t + Math.max(0, (dP - reach(t)) / vs); C = P; vC = 0; break; }
+          }
+          if (tc < 0 || out) continue;
+          // the race: at every moment of the ball's journey, could a defender be where it is? (He has to see it, turn
+          // and get going - half a second - and then he comes at full tilt; the keeper only comes for a ball in or
+          // near his box.) The margin is how much time the nearest of them is short by.
+          let margin = 3; const Dc = v2.dist(C, from);
+          for (let t = 0.3; t <= tc + 0.001; t += 0.1) {
+            const P = v2.add(from, v2.scale(u, Math.min(Dc, rollAt(v0, t, S0, li).d)));
+            const nearBox = Math.abs(P.x - gxOpp) < this.pitch.boxDepth + 4 && Math.abs(P.z) < this.pitch.boxWidth / 2 + 3;
+            for (const o of opp) {
+              if (o.isGK && !nearBox) continue;
+              margin = Math.min(margin, (o.isGK ? 0.6 : 0.5) + Math.max(0, v2.dist(o.pos, P) - 1.1) / (o.maxSpeed * 0.9) - t);
+            }
+          }
+          const lead = v2.dist(m.pos, C);
+          // (kindest: it's running on at a little under his pace as he gets to it, no more than a stride or two ahead)
+          // (a ball a defender gets to is no pass at all: that outweighs how kindly it would have run for him)
+          const score = Math.min(margin, 1.0) * 2.6 + Math.min(0, margin - 0.08) * 7 - Math.abs(lead - want) * 0.045 - Math.max(0, vC - (vs + 1)) * 0.08 - Math.max(0, vC - 14) * 0.35 - Math.max(0, 3 - vC) * 0.3
+            - Math.max(0, Dc - 44 * k) * 0.08 - Math.abs(da) * (ms > 5 ? 2.6 : 0.8) + v2.dot(v2.sub(C, m.pos), fwd) * 0.03 - Math.max(0, tc - tR - 0.5) * 0.6 - (li ? 0.12 : 0) - Math.max(0, -early) * 1.5;
+          const plan: Plan = { spot: C, speed: v0, time: tc, run: v2.norm(v2.sub(C, m.pos)), vMax: Infinity, loft: GROUND_LOFTS[li], score };
+          if (early >= -0.2) { if (!best || score > best.score) best = plan; }
+          else { const s2 = score + early * 3; if (!fallback || s2 > fallback.score) fallback = { ...plan, score: s2 }; } // (he'd be there before it: only if nothing better)
         }
-        const aMax = 6;
-        const tArrive = Math.max(tRun, plan.time);
-        // the race: can any defender get to the spot, or across the ball's line, first?
-        let margin = 3; const u = v2.scale(v2.sub(spot, from), 1 / Math.max(0.1, D)); const avg = D / Math.max(0.3, plan.time);
-        for (const o of opp) {
-          const os = o.maxSpeed * 0.9;
-          margin = Math.min(margin, v2.dist(o.pos, spot) / os + 0.3 - tArrive);
-          const r = v2.sub(o.pos, from); const along = v2.dot(r, u);
-          if (along > 1 && along < D - 1) { const perp = Math.abs(r.x * u.z - r.z * u.x); margin = Math.min(margin, Math.max(0, perp - 0.8) / os + 0.3 - along / avg); }
-        }
-        // (well into his path: a longer lead is preferred when the race allows it)
-        const score = Math.min(margin, 1.5) * 2 - Math.max(0, Math.abs(plan.arrive - aMax) - (vMax < Infinity ? 3 : 0)) * 0.15 - Math.max(0, tArrive - tRun - 0.6) * 0.5 - Math.max(0, D - 32) * 0.08 + L * 0.03 - Math.abs(da) * (m.speed() > 5 ? 1.6 : 0.8) + v2.dot(v2.sub(spot, m.pos), fwd) * 0.03 - (v2.dist(spot, p) > 0.6 ? 1 : 0) - (stays ? 0 : 3);
-        if (!best || score > best.score) best = { spot, speed: plan.v0, time: plan.time, run, vMax, score };
       }
     }
-    return best!;
+    if (best) return best;
+    if (fallback) return fallback;
+    // nothing on at all (hemmed in on the line): a firm ball a few yards ahead of him
+    const S = v2.add(m.pos, v2.scale(base, 6 * k)); const lim = { x: this.pitch.length / 2 - 2, z: this.pitch.width / 2 - 2 };
+    const spot = { x: Math.max(-lim.x, Math.min(lim.x, S.x)), z: Math.max(-lim.z, Math.min(lim.z, S.z)) }; const D = v2.dist(spot, from);
+    return { spot, speed: passSpeedFor(D, this.surface, 6), time: passTimeFor(D, this.surface, 6), run: base, vMax: Infinity, loft: 0 };
   }
 
   /** Will this pass stop short of where its receiver is heading? (Its predicted roll comes to rest behind him.) */
@@ -1568,14 +1609,14 @@ export class Match {
       // it always reaches him. (Quantised so the pass tables are shared.)
       const semi = human && this.controls.pass === 'semi';
       // (firm by default; a driven pass - RB - fizzes in at 13-18 m/s)
-      // Crisp by default: a tap is already a firm pass to feet (about 11 m/s as it gets there), a held one is zipped; a
+      // Crisp by default: a tap is already a firm pass to feet (about 14 m/s as it gets there), a held one is zipped; a
       // driven pass (RB) fizzes in. Very short ones are taken off a little so they can be controlled.
-      const firm = (semi ? 2 + 13 * d.power : d.driven ? 18.5 + 5 * d.power : 10 + 6.5 * d.power);
+      const firm = (semi ? 2 + 15 * d.power : d.driven ? 20 + 5 * d.power : 12 + 7 * d.power);
       const near = d.targetAgent ? Math.max(0.78, Math.min(1, 0.7 + v2.dist(d.targetAgent.pos, a.pos) / 28)) : 1;
       const arrive = human && !through && !lofted && (d.targetAgent || !d.clear) ? Math.round(firm * near * 2) / 2 : 10;
       let throughSpeed = 0;
-      let throughMax = Infinity;
-      if (target && through) { const tp = this.throughPlan(a, target, dir0); aim = tp.spot; tFlight = tp.time; throughSpeed = loftThrough ? 0 : tp.speed; throughMax = tp.vMax; d.spot = tp.spot; d.run = tp.run; target.ai.expectBall = this.time + Math.min(4, tFlight + 1.4); }
+      let throughMax = Infinity; let throughLoft = 0;
+      if (target && through) { const tp = this.throughPlan(a, target, dir0, d.power); aim = tp.spot; tFlight = tp.time; throughSpeed = loftThrough ? 0 : tp.speed; throughMax = tp.vMax; throughLoft = tp.loft; d.spot = tp.spot; d.run = tp.run; target.ai.expectBall = this.time + Math.min(4, tFlight + 1.4); }
       else if (target) {
         // lead the receiver: iterate the meeting point against the ball's travel time
         aim = target.pos;
@@ -1655,7 +1696,7 @@ export class Match {
         const needed = passSpeedFor(dist * (through ? 1.1 : 1), this.surface, arrive);
         // Passes to a team-mate are weighted for him (the bar sets the arrival pace, above). Into space the pace is the
         // power bar alone.
-        const speed = throughSpeed > 0 ? Math.min(throughMax, throughSpeed * (human ? 0.97 + 0.1 * d.power : 1)) : human
+        const speed = throughSpeed > 0 ? Math.min(throughMax, throughSpeed) : human // (a through ball's pace is worked out for the run; the power chose how far into the space)
           ? (target ? Math.max(6, Math.min(31, needed)) : 6 + d.power * 25)
           : Math.max(6, Math.min(30, needed * (0.92 + d.power * 0.16)));
         const yaw = Math.atan2(aim.z - from.z, aim.x - from.x);
@@ -1681,8 +1722,12 @@ export class Match {
           sol = skim(aim);
           if (target) { const lead = v2.add(target.pos, v2.scale(target.vel, Math.min(sol.time, 2) * (target.speed() > 2.5 ? 1 : 0.75))); aim = { x: Math.max(-lim.x, Math.min(lim.x, lead.x)), z: Math.max(-lim.z, Math.min(lim.z, lead.z)) }; sol = skim(aim); target.ai.expectBall = this.time + Math.min(3, sol.time + 0.8); }
           v = sol.v; w = sol.w; tFlight = sol.time;
+        } else if (throughSpeed > 0 && throughLoft > 0) {
+          // a clipped through ball: a foot or two off the turf (exactly as it was planned)
+          v = { x: Math.cos(yaw) * Math.cos(throughLoft) * speed, y: Math.sin(throughLoft) * speed, z: Math.sin(yaw) * Math.cos(throughLoft) * speed };
+          w = { x: 0, y: 0, z: 0 };
         } else {
-          v = { x: Math.cos(yaw) * speed, y: dist > 30 ? 1.2 : 0, z: Math.sin(yaw) * speed };
+          v = { x: Math.cos(yaw) * speed, y: dist > 30 && throughSpeed <= 0 ? 1.2 : 0, z: Math.sin(yaw) * speed };
           w = { x: v.z / BALL_R, y: 0, z: -v.x / BALL_R };
         }
       }
@@ -1718,6 +1763,7 @@ export class Match {
       this.penalty.stage = 'struck'; if (this.penalty.strikeAt < 0) this.penalty.strikeAt = this.time;
       this.lastFreeKick = { at: this.time, team: a.team, direct: true, dir: dir0, pos: { x: from.x, z: from.z } }; // (the camera stays on the kick a moment)
     }
+    this.lastKick = { kind, time: this.time, team: a.team };
     this.emit({ type: 'kick', kind, power: d.power, agent: a });
   }
 
@@ -2278,9 +2324,15 @@ export class Match {
     // a pass from a team-mate, played to him, is taken cleanly: heavy touches are for balls he wasn't expecting, ones
     // dropping from height, and ones hit at him very hard
     const meant = b.lastTouchTeam === a.team && b.lastTouch !== a && (this.passAssist?.receiver === a || a.ai.expectBall > this.time);
-    const heavyP = Math.max(0, Math.min(0.35, (rel - (meant ? 17 : 12)) / (34 + 24 * skill) + (b.y > 0.6 ? (b.y - 0.6) * 0.15 : 0) + (sprinting && !meant ? 0.05 : 0))) * (meant && a.isHuman && !this.autopilot ? 0.4 : 1);
+    const heavyP = Math.max(0, Math.min(0.35, (rel - (meant ? 21 : 12)) / (34 + 24 * skill) + (b.y > 0.6 ? (b.y - 0.6) * 0.15 : 0) + (sprinting && !meant ? 0.05 : 0))) * (meant && a.isHuman && !this.autopilot ? 0.4 : 1);
     let dir = want; const heavy = Math.random() < heavyP;
     if (heavy) { s += 0.6 + Math.random() * 0.8; const e = (Math.random() - 0.5) * 0.5; dir = { x: want.x * Math.cos(e) - want.z * Math.sin(e), z: want.x * Math.sin(e) + want.z * Math.cos(e) }; }
+    else if (spd < 3) {
+      // taken at a stretch while standing: he draws it in to his feet (a touch that left it a yard away would be no
+      // touch at all)
+      const tgt = v2.add(a.pos, v2.scale(want, 0.42)); const to = v2.sub(tgt, { x: b.x, z: b.z }); const l = v2.len(to);
+      if (Math.hypot(b.x - a.pos.x, b.z - a.pos.z) > 0.62 && l > 0.05) { dir = v2.scale(to, 1 / l); s = Math.min(3.6, l / 0.26); }
+    }
     b.vx = dir.x * s; b.vz = dir.z * s; b.vy = Math.min(0, b.vy * 0.2); if (b.y < 0.3) b.setRolling(); else { b.wx = b.wy = b.wz = 0; }
     b.owner = heavy ? null : a; b.lastTouch = a; b.lastTouchTeam = a.team; b.lastTouchTime = this.time; b.inFlightShot = null;
     a.touchCooldown = heavy ? 0.3 : 0.18; a.ai.nextDecision = this.time + 0.25 + Math.random() * 0.25;
