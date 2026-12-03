@@ -124,7 +124,10 @@ export class CameraRig {
       // Direction of play: drift ahead of the ball for the attacking side, slowly so turnovers don't whip the camera.
       this.bias = smoothDamp(this.bias, THREE.MathUtils.clamp(lead.x, -1, 1) * 7 * scale, this.biasV, 1.4, 10, dt);
       const lookAhead = THREE.MathUtils.clamp(this.ballVx * 0.25, -4 * scale, 4 * scale);
-      const tx = THREE.MathUtils.clamp(target.x + this.bias + lookAhead, -L / 2 + 9 * scale, L / 2 - 9 * scale);
+      // (it stops short of the goal line so the frame isn't half behind the goal - by less on a narrow phone screen,
+      // which would otherwise leave a ball at the near corner flag just out of shot)
+      const endX = 9 * scale * THREE.MathUtils.clamp(this.camera.aspect / 1.78, 0.3, 1);
+      const tx = THREE.MathUtils.clamp(target.x + this.bias + lookAhead, -L / 2 + endX, L / 2 - endX);
       const big = scale >= 0.6; // (11-a-side: the quicker high-ball tracking below; the small court is calm enough without it)
       // Edge guard: if the ball is drifting toward the edge of the frame (fast long balls, narrow phone screens), catch up quicker.
       const ndc = target.clone().project(this.camera);

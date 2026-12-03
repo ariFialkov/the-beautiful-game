@@ -161,6 +161,33 @@ test('futsal: a level game goes to sudden death (3v3, then 2v2, then 1v1) and th
   }
 });
 
+test('futsal: a golden goal that never comes goes to penalties - everyone back on, every kick a real penalty by an outfield player, the drawn side wins', () => {
+  for (const tier of ['otwin', 'loss'] as MatchTier[]) {
+    let seed = ''; for (let i = 0; i < 200 && !seed; i++) { if (generateMatchScript(new Rng(`ot-${tier}-${i}`), 'futsal', tier, 1.6, 0.6).overtime) seed = `ot-${tier}-${i}`; }
+    const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
+    const script = generateMatchScript(new Rng(seed), 'futsal', tier, 2, 0.6);
+    const m = new Match({ pitch: PITCH_FUTSAL, mode: 'futsal', humanTeam: null, script, durationSec: script.durationSec, clockMinutes: 40,
+      teams: [{ team: home, players: futsalFive(startingXI(rosterOf(home.id))), kit: home.home, kitKey: 'h', name: home.name, short: home.short }, { team: away, players: futsalFive(startingXI(rosterOf(away.id))), kit: away.home, kitKey: 'a', name: away.name, short: away.short }] });
+    const kicks: Array<{ keeper: boolean; shot: boolean }> = []; let shot = false; let steps = 0;
+    m.on((e) => { if (e.type === 'shootoutKick') { kicks.push({ keeper: e.taker.isGK, shot }); shot = false; } });
+    while (!m.ended && steps++ < 60 * 60 * 20) {
+      // (the golden goal is held off: this is about what happens when it doesn't come)
+      if (!m.shootout) m.director!.locked = true;
+      m.update(1 / 60);
+      if (m.overtime && !m.shootout) assert.ok(m.teams.every((t) => t.agents.some((a) => !a.isGK)), 'a side always has an outfield player');
+      if (m.shootout?.live && m.ball.inFlightShot?.team === m.shootout.live.team) shot = true;
+    }
+    assert.ok(m.shootout?.done, `${tier}: decided on penalties`);
+    const t = m.shootoutTally(); const want = script.overtime!.side === 'home' ? 0 : 1;
+    assert.equal(t[0].scored > t[1].scored ? 0 : 1, want, `${tier}: the drawn side won it (${t[0].scored}-${t[1].scored})`);
+    assert.equal(m.benched.length, 0, 'everyone came back on for it');
+    assert.ok(kicks.every((k) => !k.keeper), 'outfield players take the kicks');
+    assert.ok(kicks.every((k) => k.shot), `every kick was struck at goal (${kicks.filter((k) => !k.shot).length} weren't)`);
+    assert.ok(kicks.length <= 16, `settled without a marathon (${kicks.length} kicks)`);
+    console.log(`  ${tier}: pens ${t[0].scored}-${t[1].scored} after ${kicks.length} kicks`);
+  }
+});
+
 test("the player's chances count: clean finishes from inside the box go in, even in a match drawn as a defeat", () => {
   const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
   let goals = 0, forcedMisses = 0; const n = 12;

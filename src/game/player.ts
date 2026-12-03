@@ -6,6 +6,32 @@ export type ActionType = 'kick' | 'tackle' | 'slide' | 'dive' | 'fallen' | 'stum
 export interface Action { type: ActionType; t: number; duration: number; fired: boolean; dir: number; data?: any; }
 
 /** Actions that take over the player's legs (no free running, no new decisions). */
+/** A keeper's dive as a jump: a push-off, then the hips on a ballistic arc that has them at the height the ball needs
+ *  as it arrives (as far as a man can get up or down in the time), then the landing - on his side for a dive across,
+ *  on his feet for a leap at one over his head. Worked out once per dive and kept on its data. */
+export interface DiveArc { tp: number; yp: number; vy: number; tLand: number; yEnd: number; flat: number; lat: number; high: number }
+/** How long a dive needs to get the hips down to a low ball (push-off, then about as fast as a man drops). */
+export function diveDropTime(ballY: number, lat: number, h: number): number {
+  const yc = Math.max(0.22 * h, Math.min(1.35 * h, ballY - (0.75 - 0.43 * Math.max(0.15, Math.min(1, lat / 1.2))))); const fall = 0.9 * h - yc;
+  return fall <= 0 ? 0 : 0.13 + (-1.4 + Math.sqrt(1.96 + 19.6 * fall)) / 9.8;
+}
+export function diveArc(d: any, h: number): DiveArc {
+  if (d.arc) return d.arc as DiveArc;
+  const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  const fl = Math.max(0.12, d.flight ?? 0.35); const ballY = (d.hands?.y ?? d.high ?? 1) as number;
+  const lat = cl(((d.lat ?? 1.2) as number) / 1.2, 0.15, 1); const high = cl((ballY - 0.6) / 1.6, 0, 1);
+  const flat = cl((lat - 0.3) / 0.35, 0, 1);
+  const tp = cl(fl * 0.35, 0.06, 0.13); const yp = 0.9 * h; const yEnd = (0.82 - 0.62 * flat) * h;
+  // the hips go to about a body-width below the ball: low dives skim the turf, high ones are a real leap
+  const yc = cl(ballY - (0.75 - 0.43 * lat), 0.22 * h, 1.35 * h);
+  const tc = Math.max(0.05, fl - tp);
+  // (he can leap about as high as a standing jump, and get down only a little faster than he'd fall: for a low one
+  // that's on him quickly, it's the hands that get down to it, ahead of the body)
+  const vy = cl((yc - yp + 4.9 * tc * tc) / tc, -1.4, 2.8);
+  const tLand = tp + Math.max(0.08, (vy + Math.sqrt(vy * vy + 19.6 * (yp - yEnd))) / 9.8);
+  return (d.arc = { tp, yp, vy, tLand, yEnd, flat, lat, high });
+}
+
 const BLOCKING: ReadonlySet<ActionType> = new Set(['tackle', 'slide', 'dive', 'fallen', 'stumble', 'throw', 'header', 'skill']);
 
 export interface Intent {
@@ -55,7 +81,7 @@ export class Agent {
   lastTouchFoot = 1;
   yellow = 0;
   sentOff = false;
-  ai: { nextDecision: number; target: V2; mode: string; marking: Agent | null; expectBall: number; diveAt: number; dive: any; shotKey: number; lapseKey: number; lapse: boolean; penDone?: boolean; fumble?: number } = { nextDecision: 0, target: { x: 0, z: 0 }, mode: 'shape', marking: null, expectBall: 0, diveAt: 0, dive: null, shotKey: -1, lapseKey: -1, lapse: false };
+  ai: { nextDecision: number; target: V2; mode: string; marking: Agent | null; expectBall: number; diveAt: number; dive: any; shotKey: number; lapseKey: number; lapse: boolean; penDone?: boolean } = { nextDecision: 0, target: { x: 0, z: 0 }, mode: 'shape', marking: null, expectBall: 0, diveAt: 0, dive: null, shotKey: -1, lapseKey: -1, lapse: false };
   keeperHold = 0;
   /** Skeleton and procedural animation (assigned by the match). */
   motion?: Motion;
@@ -121,8 +147,10 @@ export class Agent {
         const lunge = act.t < 0.3 ? 4.2 : Math.max(0, 4.2 - (act.t - 0.3) * 16);
         this.vel = v2.lerp(this.vel, v2.scale(d, Math.max(lunge, 0)), 1 - Math.exp(-12 * dt));
       } else if (act.type === 'dive' && act.data?.vel) {
-        // carried at full launch speed until the ball arrives, then the landing bleeds it off
-        const fl = act.data.flight ?? 0.3; const k = act.t < fl ? 1 : Math.max(0, 1 - (act.t - fl) / 0.3); this.vel = v2.scale(act.data.vel, k);
+        // the push-off drives him up to launch speed; he carries it through the air, and the landing bleeds it off
+        const arc = act.data.arc as DiveArc | undefined; const tp = arc?.tp ?? 0.08; const end = Math.max(act.data.flight ?? 0.3, arc?.tLand ?? 0);
+        if (act.t < tp) { const u = act.t / tp; this.vel = v2.lerp(act.data.v0 ?? (act.data.v0 = { ...this.vel }), act.data.vel, u * u * (3 - 2 * u)); }
+        else this.vel = v2.scale(act.data.vel, act.t < end ? 1 : Math.max(0, 1 - (act.t - end) / 0.28));
       } else if (act.type === 'header' && act.data?.contact && !act.data.done && !act.data.wall) {
         // rising to meet it: the body carries toward where the ball will be at the moment of contact
         const c = act.data.contact as { x: number; z: number }; const rem = Math.max(0.06, (act.data.tc ?? 0.2) - act.t);

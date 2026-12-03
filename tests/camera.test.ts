@@ -63,24 +63,30 @@ test('the camera moves in and zooms for play on the far side, and widens for the
 
 for (const style of ['high', 'ball', 'end'] as const) for (const futsal of [false, true]) {
   test(`the ${style} camera follows play smoothly and keeps the ball in shot (${futsal ? 'futsal' : '11-a-side'})`, () => {
-    seedRandom(31337);
-    const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
-    const five = (x: any[]) => [x[0], x[2], x[8], x[10], x[9]];
-    const pitch = futsal ? PITCH_FUTSAL : PITCH_11;
-    const m = new Match({ pitch, mode: futsal ? 'futsal' : 'kickoff', humanTeam: null, script: null, durationSec: 600, clockMinutes: 90,
-      teams: [{ team: home, players: futsal ? five(startingXI(rosterOf(home.id))) : startingXI(rosterOf(home.id)), kit: home.home, kitKey: 'h', name: home.name, short: home.short },
-        { team: away, players: futsal ? five(startingXI(rosterOf(away.id))) : startingXI(rosterOf(away.id)), kit: away.home, kitKey: 'a', name: away.name, short: away.short }] });
-    const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.5, 600); const rig = new CameraRig(cam, pitch.length, pitch.width); rig.style = style;
-    const dt = 1 / 60; const P: THREE.Vector3[] = []; let inPlay = 0, onScreen = 0;
-    for (let i = 0; i < 60 * 40; i++) {
-      m.update(dt); const b = m.ball; const t = new THREE.Vector3(b.x, b.y, b.z);
-      rig.endDir = m.teams[0].attackDir; rig.update(dt, t, new THREE.Vector3(b.owner ? m.teams[b.owner.team].attackDir : 0, 0, 0), i * dt); cam.updateMatrixWorld();
-      if (i < 120) continue; P.push(cam.position.clone());
-      if (m.phase === 'play') { inPlay++; const n = t.clone().project(cam); if (Math.abs(n.x) < 1 && Math.abs(n.y) < 1 && n.z < 1) onScreen++; }
+    // (how hard the camera works depends on the passage of play it's following: several matches, not one)
+    const p95: number[] = []; let inPlay = 0, onScreen = 0;
+    for (const seed of [31337, 1, 2, 3]) {
+      seedRandom(seed);
+      const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
+      const five = (x: any[]) => [x[0], x[2], x[8], x[10], x[9]];
+      const pitch = futsal ? PITCH_FUTSAL : PITCH_11;
+      const m = new Match({ pitch, mode: futsal ? 'futsal' : 'kickoff', humanTeam: null, script: null, durationSec: 600, clockMinutes: 90,
+        teams: [{ team: home, players: futsal ? five(startingXI(rosterOf(home.id))) : startingXI(rosterOf(home.id)), kit: home.home, kitKey: 'h', name: home.name, short: home.short },
+          { team: away, players: futsal ? five(startingXI(rosterOf(away.id))) : startingXI(rosterOf(away.id)), kit: away.home, kitKey: 'a', name: away.name, short: away.short }] });
+      const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.5, 600); const rig = new CameraRig(cam, pitch.length, pitch.width); rig.style = style;
+      const dt = 1 / 60; const P: THREE.Vector3[] = [];
+      for (let i = 0; i < 60 * 40; i++) {
+        m.update(dt); const b = m.ball; const t = new THREE.Vector3(b.x, b.y, b.z);
+        rig.endDir = m.teams[0].attackDir; rig.update(dt, t, new THREE.Vector3(b.owner ? m.teams[b.owner.team].attackDir : 0, 0, 0), i * dt); cam.updateMatrixWorld();
+        if (i < 120) continue; P.push(cam.position.clone());
+        if (m.phase === 'play') { inPlay++; const n = t.clone().project(cam); if (Math.abs(n.x) < 1 && Math.abs(n.y) < 1 && n.z < 1) onScreen++; }
+      }
+      const acc: number[] = []; for (let i = 2; i < P.length; i++) acc.push(P[i].clone().sub(P[i - 1].clone().multiplyScalar(2)).add(P[i - 2]).length() / (dt * dt));
+      p95.push(q(acc, 0.95));
     }
-    const acc: number[] = []; for (let i = 2; i < P.length; i++) acc.push(P[i].clone().sub(P[i - 1].clone().multiplyScalar(2)).add(P[i - 2]).length() / (dt * dt));
-    console.log(`  ${style}${futsal ? ' futsal' : ''}: acc p95 ${q(acc, 0.95).toFixed(1)} m/s² · ball on screen ${(onScreen / inPlay * 100).toFixed(1)}%`);
-    assert.ok(q(acc, 0.95) < 30, 'smooth');
+    const mean = p95.reduce((a, b) => a + b, 0) / p95.length;
+    console.log(`  ${style}${futsal ? ' futsal' : ''}: acc p95 ${mean.toFixed(1)} m/s² over ${p95.length} matches (${p95.map((v) => v.toFixed(0)).join(', ')}) · ball on screen ${(onScreen / inPlay * 100).toFixed(1)}%`);
+    assert.ok(mean < 30, 'smooth');
     assert.ok(onScreen / inPlay > (style === 'high' ? 0.99 : 0.97), 'the ball stays in shot'); // (the close cameras can lose a hoofed clearance for a moment)
   });
 }

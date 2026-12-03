@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Rng } from '../../shared/rng';
 import { skillFrame } from './skills';
 import { B, Body, Pose, Rig, aimRotation, twoBone, worldColliders, sideSign, type Capsule, type Side } from './skeleton';
-import type { Agent } from './player';
+import { diveArc, type Agent } from './player';
 
 /** Per-player movement personality, derived from the card id: no two players run quite the same. */
 export interface Style { stride: number; cadence: number; armSwing: number; elbow: number; upright: number; swagger: number; toeOut: number; bounce: number; armWidth: number; scan: number; }
@@ -23,6 +23,7 @@ class Foot {
   pos = V(); yaw = 0;       // planted ankle position (world) and foot yaw
   swing = false; from = V(); to = V(); fromYaw = 0; toYaw = 0; t = 0; dur = 0.3;
   stanceT = 0;               // seconds since landing
+  late = 0; y0 = 0;          // coming down early (the stride changed under it): seconds left, and the height it's coming from
 }
 interface FootTarget { pos: THREE.Vector3; yaw: number; pitch: number; roll: number; toe: number; }
 interface ArmTarget { x: number; y: number; z: number; elbow: number; ik: THREE.Vector3 | null; ikW: number; /** where the elbow points under IK (default: down, back and out) */ pole?: THREE.Vector3 | null; /** reach toward the target at full stretch, never folding short of it */ stretch?: boolean; }
@@ -54,6 +55,21 @@ export class Motion {
   private e = new THREE.Euler(); private v1 = V(); private v2 = V(); private v3 = V(); private v4 = V(); private v5 = V(); private v6 = V(); private v7 = V();
   private mid = V(); private end = V(); private pole = V();
   private sc = new THREE.Vector3(); private pp = V();
+  // The body's own facing: it follows the player's heading at the rate hips can really turn, so a snap change of
+  // direction is a turn, not a flip.
+  private visYaw = 0;
+  // The pose last shown, for the joint-speed limits (nothing in the body moves faster than a body can), and whether
+  // the next pose is taken as it is (the first one, or after being placed somewhere new).
+  private shown = new Pose(); private snap = true; private shownPelQ = new THREE.Quaternion(); private shownPelP = V();
+  // Upper body as a damped spring on what the legs do to it (accelerating, braking, cutting, being bumped): weight
+  // shifts carry through and settle. `brace` is the arms coming out for balance after a knock.
+  private sw = { p: 0, r: 0, vp: 0, vr: 0 }; private brace = 0;
+  private strafe = false;
+  // A kick has the feet from its first moment until he comes down from it (then the stride picks up from there).
+  private kickOf: object | null = null; private kickRel = false; private kickRelT = 0;
+  /** (diagnostics: which limits shaped the last pose) */
+  dbg = { lat: 0, fold: 0, lim: 0, reach: 0, drop: 0 };
+  private qa = new THREE.Quaternion(); private qb = new THREE.Quaternion(); private va = V(); private vb = V(); private vc = V(); private vd = V();
 
   constructor(public agent: Agent) {
     this.body = new Body(agent.card.look.height / 1.8, agent.card.look.build);
@@ -73,16 +89,24 @@ export class Motion {
   }
   private reset(x: number, z: number, yaw: number) {
     for (const s of ['L', 'R'] as Side[]) { const f = this.feet[s]; this.idealFoot(s, x, z, yaw, 0.11 * this.body.h, f.pos); f.yaw = yaw + sideSign(s) * this.style.toeOut; f.swing = false; f.stanceT = 1; }
-    this.gaitOn = false; this.inited = true;
+    this.gaitOn = false; this.inited = true; this.visYaw = yaw; this.snap = true;
+  }
+  /** A knock from another body (world direction of the push, and how hard in m/s): the upper body gives and recovers,
+   *  the arms come out. The legs hold: these are athletes. */
+  bump(nx: number, nz: number, hard: number) {
+    const f = Math.sin(this.visYaw) * nx + Math.cos(this.visYaw) * nz, l = Math.cos(this.visYaw) * nx - Math.sin(this.visYaw) * nz;
+    const k = Math.min(2.4, hard) * 1.1; this.sw.vp += f * k; this.sw.vr += -l * k; this.brace = Math.min(1, this.brace + Math.min(1, hard * 0.45));
   }
 
   /** Advance one simulation step. `ball` is the ball position (look target); actions carry their own IK targets in `action.data`. */
   update(dt: number, ball: { x: number; y: number; z: number }) {
     const a = this.agent; const h = this.body.h; const st = this.style;
     this.prev.copy(this.pose); this.time += dt;
-    const x = a.pos.x, z = a.pos.z; const yaw = Math.atan2(a.heading.x, a.heading.z);
-    if (!this.inited || Math.hypot(x - this.lastX, z - this.lastZ) > 2) this.reset(x, z, yaw);
+    const x = a.pos.x, z = a.pos.z; const headYaw = Math.atan2(a.heading.x, a.heading.z);
+    if (!this.inited || Math.hypot(x - this.lastX, z - this.lastZ) > 2) this.reset(x, z, headYaw);
     this.lastX = x; this.lastZ = z;
+    { const d = angDiff(this.visYaw, headYaw); const lim = (Math.abs(d) > 2 ? 16 : 10.5) * dt; this.visYaw += clamp(d, -lim, lim); }
+    const yaw = this.visYaw;
     const vx = a.vel.x, vz = a.vel.z; const sp = Math.hypot(vx, vz); const sf = clamp(sp / 9, 0, 1);
     const moveYaw = sp > 0.3 ? Math.atan2(vx, vz) : yaw;
     const act = a.action; const atype = act?.type;
@@ -91,27 +115,67 @@ export class Motion {
     const T = this.T;
 
     /* ---------------- gait ---------------- */
-    const steps = (1.8 + 2.1 * sf) * st.cadence;        // steps per second (≈3.7 at a sprint)
+    // Moving across or back from the way he faces: a shuffle - quick short steps on a wide base, feet under their own
+    // hips - never one leg crossing far over the other.
+    const offAxis = Math.abs(angDiff(moveYaw, yaw));
+    this.strafe = sp > 0.5 && (this.strafe ? offAxis > 0.55 : offAxis > 0.85);
+    const shuffle = jockey || this.strafe;
+    const steps = (1.8 + 2.1 * sf) * st.cadence * (this.strafe && !jockey ? 1.3 : 1);        // steps per second (≈3.7 at a sprint)
     const cycleHz = steps / 2;
     const running = sp > 2.2;
     // Ground-contact fraction of the stride, from how far the body may travel over a planted foot (a leg's reach):
     // ~0.6 walking, ~0.3 jogging, ~0.17 sprinting (about a tenth of a second per contact).
-    const travel = (sp < 2.2 ? 0.85 : 0.78) * h;
+    const travel = (this.strafe ? 0.5 : sp < 2.2 ? 0.85 : 0.78) * h;
     const duty = clamp((travel * steps) / (2 * Math.max(0.1, sp)), 0.16, 0.62);
-    if (sp > 0.35) this.gaitOn = true;
+    if (sp > 0.35 && !this.gaitOn) { this.gaitOn = true; for (const s of ['L', 'R'] as Side[]) this.feet[s].stanceT = 0; } // (a first step, not the end of one)
     else if (sp < 0.2 && !this.feet.L.swing && !this.feet.R.swing) this.gaitOn = false;
+    const kick = atype === 'kick' && !act!.data?.throwIn && !act!.data?.keeperThrow ? act! : null;
+    if (kick && this.kickOf !== kick) {
+      this.kickOf = kick; this.kickRel = false;
+      for (const s of ['L', 'R'] as Side[]) { const f = this.feet[s]; if (!this.snap) { f.pos.copy(T.foot[s].pos); f.pos.y = Math.max(this.body.ankleHeight, f.pos.y); f.yaw = T.foot[s].yaw; } f.swing = false; }
+    }
+    if (!kick) this.kickOf = null;
+    else if (!this.kickRel) {
+      // He comes down from it onto the kicking foot: it's already on its way to the next step when the standing foot,
+      // which the body has ridden over, leaves the ground.
+      const ks: Side = kick.data?.side ?? 'R'; const pl: Side = ks === 'L' ? 'R' : 'L'; const tsK = kick.data?.strike ?? 0.17;
+      const pfp = this.feet[pl].pos; const behind = -((pfp.x - x) * Math.sin(yaw) + (pfp.z - z) * Math.cos(yaw));
+      const kd = kick.data?.kind; const big = kd === 'shoot' || kd === 'lob'; // (a pass is stepped out of; a shot is followed through)
+      if (kick.t > tsK + (big ? 0.15 : 0.08) || (kick.t > tsK + 0.03 && (behind > 0.36 * h || Math.hypot(pfp.x - x, pfp.z - z) > 0.55 * h))) {
+        this.kickRel = true; this.kickRelT = kick.t;
+        this.feet[ks].pos.copy(T.foot[ks].pos); this.feet[ks].yaw = T.foot[ks].yaw; this.feet[pl].pos.y = this.body.ankleHeight; this.feet[pl].stanceT = 0.1;
+        if (this.gaitOn) { const fpK = Math.max(duty + (1 - duty) * 0.3, Math.min(0.97, 0.9 * duty + 0.5)); this.phase = ks === 'L' ? fpK : (fpK + 0.5) % 1; }
+      }
+    }
+    const kickHold = !!kick && !this.kickRel;
     const frozen = atype === 'skill' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'header' || (atype === 'celebrate' && (act!.data?.style === 2 || ((act!.data?.style === 'slide' || act!.data?.style === 'leap') && act!.data?.ft >= 0)));
-    if (this.gaitOn) this.phase = (this.phase + dt * cycleHz) % 1;
-    const width = (jockey ? 0.2 : atype === 'celebrate' ? 0.12 : a.isGK && sp < 1 ? 0.16 : lerp(0.11, 0.05, sf)) * h * a.card.look.build;
+    // A planted foot the body has run away from (he sped up, or cut, after it was put down) comes off sooner: the
+    // stride quickens rather than the leg being dragged.
+    let hurry = 1;
+    if (this.gaitOn && !frozen && !kickHold) for (const s of ['L', 'R'] as Side[]) {
+      const f = this.feet[s]; if (f.swing) continue;
+      const bx = f.pos.x - x, bz = f.pos.z - z; if (bx * vx + bz * vz > 0) continue;
+      const over = Math.hypot(bx, bz) / (travel * 0.5 + 0.12 * h);
+      if (over > 1.1) hurry = Math.max(hurry, Math.min(3.5, 1 + (over - 1.1) * 8));
+    }
+    if (this.gaitOn) this.phase = (this.phase + dt * cycleHz * hurry) % 1;
+    const width = (jockey ? 0.2 : this.strafe ? 0.17 : atype === 'celebrate' ? 0.12 : a.isGK && sp < 1 ? 0.16 : lerp(0.11, 0.05, sf)) * h * a.card.look.build;
     const stanceDur = duty / Math.max(0.5, cycleHz);
     for (const s of ['L', 'R'] as Side[]) {
       const f = this.feet[s]; const other = this.feet[s === 'L' ? 'R' : 'L'];
       const fp = (this.phase + (s === 'R' ? 0.5 : 0)) % 1;
-      if (frozen) { f.swing = false; continue; }
+      if (frozen || kickHold) { f.swing = false; continue; }
       if (this.gaitOn) {
         const inSwing = fp >= duty;
-        if (inSwing && !f.swing) { f.swing = true; f.from.copy(f.pos); f.fromYaw = f.yaw; f.t = 0; f.dur = (1 - duty) / cycleHz; }
-        if (!inSwing && f.swing) { f.swing = false; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; }
+        if (inSwing && !f.swing) { f.swing = true; f.from.copy(f.pos); f.fromYaw = f.yaw; f.t = 0; f.dur = (1 - duty) / cycleHz; f.late = 0; }
+        if (inSwing && f.swing && f.late > 0) f.late = 0; // (the stride came back round to it: it carries on as a step)
+        if (!inSwing && f.swing) {
+          // Its time in the air is up. If it's there, it's down; if the stride changed under it (he braked, or cut) and
+          // it's still on its way, it comes down from where it is as quickly as a foot can - it's never just put there.
+          const cur = T.foot[s].pos; const gap = Math.hypot(f.to.x - cur.x, f.to.z - cur.z) + Math.max(0, cur.y - this.body.ankleHeight);
+          if (f.late <= 0 && gap > 0.06 && !this.snap) { f.late = clamp(gap / 5, 0.04, 0.16); f.from.copy(cur); f.fromYaw = T.foot[s].yaw; f.y0 = Math.max(0, cur.y - this.body.ankleHeight); f.t = 0; f.dur = f.late; }
+          else if (f.late <= 0 || f.t >= f.dur) { f.swing = false; f.late = 0; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; }
+        }
       } else if (!f.swing && !other.swing) {
         this.idealFoot(s, x, z, yaw, width, this.v1);
         if (Math.hypot(this.v1.x - f.pos.x, this.v1.z - f.pos.z) > 0.2 * h || Math.abs(angDiff(f.yaw, yaw)) > 0.75) { f.swing = true; f.from.copy(f.pos); f.fromYaw = f.yaw; f.t = 0; f.dur = 0.26; }
@@ -119,15 +183,14 @@ export class Motion {
       if (f.swing) {
         f.t += dt;
         // time to touchdown from the live gait phase (stays right while the cadence changes)
-        const remain = this.gaitOn ? (1 - fp) / Math.max(0.5, cycleHz) : Math.max(0, f.dur - f.t);
-        if (this.gaitOn) f.dur = f.t + remain;
+        const remain = this.gaitOn && f.late <= 0 ? (1 - fp) / Math.max(0.5, cycleHz) : Math.max(0, f.dur - f.t);
+        if (this.gaitOn && f.late <= 0) f.dur = f.t + remain;
         // re-predict the landing spot so the foot goes where the body will be
         if (this.gaitOn) {
           const lead = remain + stanceDur * 0.5;
-          leftOf(jockey ? yaw : moveYaw, this.v2);
+          leftOf(shuffle ? yaw : moveYaw, this.v2);
           f.to.set(x + vx * lead + this.v2.x * sideSign(s) * width, this.body.ankleHeight, z + vz * lead + this.v2.z * sideSign(s) * width);
-          const strafe = Math.abs(angDiff(moveYaw, yaw)) > 0.7;
-          f.toYaw = (strafe ? yaw : moveYaw) + sideSign(s) * st.toeOut * (1 + st.swagger * 0.4);
+          f.toYaw = (shuffle ? yaw : moveYaw) + sideSign(s) * st.toeOut * (1 + st.swagger * 0.4);
         } else {
           this.idealFoot(s, x, z, yaw, width, f.to); f.toYaw = yaw + sideSign(s) * st.toeOut;
           if (f.t >= f.dur) { f.swing = false; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; }
@@ -154,8 +217,15 @@ export class Motion {
     const stanceSide: Side = this.feet.L.swing ? 'R' : 'L';
     const sway = (this.gaitOn ? (running ? 0.008 : 0.025) * (1 + st.swagger) : Math.sin(this.time * 0.9) * 0.012 * st.swagger) * h * sideSign(stanceSide);
     T.pelvis.set(sway, this.body.pelvisHeight - this.crouch + this.bob, 0);
-    const lean = 0.04 + 0.11 * sf + clamp(a.accelFwd * 0.018, -0.12, 0.16) + st.upright + (jockey ? 0.18 : 0) + (a.isGK && sp < 2 ? 0.2 : 0);
-    const bank = clamp(a.accelLat * 0.03, -0.3, 0.3);
+    { const sw = this.sw; const w0 = 10, z0 = 0.6;
+      // (a move that throws the body itself - a lunge, a dive, a fall - isn't also leant into: its own pose is the lean)
+      const own = atype === 'tackle' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'stumble' || atype === 'header' ? 0.35 : 1;
+      const tp = clamp(a.accelFwd * 0.018, -0.09, 0.14) * own, tr = clamp(a.accelLat * 0.03, -0.22, 0.22) * own;
+      sw.vp += ((tp - sw.p) * w0 * w0 - 2 * z0 * w0 * sw.vp) * dt; sw.p = clamp(sw.p + sw.vp * dt, -0.2, 0.3);
+      sw.vr += ((tr - sw.r) * w0 * w0 - 2 * z0 * w0 * sw.vr) * dt; sw.r = clamp(sw.r + sw.vr * dt, -0.3, 0.3);
+      this.brace = Math.max(0, this.brace - dt * 1.6); }
+    const lean = 0.04 + 0.11 * sf + this.sw.p + st.upright + (jockey ? 0.18 : 0) + (a.isGK && sp < 2 ? 0.2 : 0);
+    const bank = this.sw.r;
     T.pPitch = lean * 0.35; T.pRoll = bank * 0.6 + (this.gaitOn ? 0.04 * sideSign(stanceSide) * (1 - sf) : 0);
     T.pYaw = -0.14 * (0.3 + sf) * (fL - fR) * 0.5 * (this.gaitOn ? 1 : 0) + (jockey ? 0 : 0);
     T.sPitch = lean * 0.65 + (carrying ? 0.07 : 0); T.sRoll = bank * 0.5 - (this.gaitOn ? 0.03 * st.swagger * sideSign(stanceSide) : 0);
@@ -167,14 +237,15 @@ export class Motion {
         const u = clamp(f.t / Math.max(0.05, f.dur), 0, 1); const e = ease(u);
         ft.pos.lerpVectors(f.from, f.to, e);
         const lift = (this.gaitOn ? 0.045 + 0.2 * sf : 0.06) * h * st.stride;
-        ft.pos.y = this.body.ankleHeight + lift * Math.sin(Math.PI * Math.min(1, u * 1.15));
+        ft.pos.y = this.body.ankleHeight + (f.late > 0 ? f.y0 * (1 - e) : lift * Math.sin(Math.PI * u)); // (down as it reaches its spot, not sliding the last of the way along the ground)
         // sprinting: the heel kicks up behind before the knee drives through
-        const recover = this.gaitOn ? 0.3 * sf * sf * h * st.stride : 0; const k = Math.sin(Math.PI * u) * (1 - u) * 1.6;
-        fwdOf(moveYaw, this.v1); ft.pos.addScaledVector(this.v1, -recover * k); ft.pos.y += recover * 0.7 * k;
-        ft.yaw = f.fromYaw + angDiff(f.fromYaw, f.toYaw) * e; ft.pitch = lerp(-0.7 * sf - 0.15, 0.25 * sf, u); ft.toe = 0;
+        // (the heel comes up toward the backside - the knee folds - rather than the whole leg trailing out behind)
+        const recover = this.gaitOn && !shuffle && f.late <= 0 ? 0.3 * sf * sf * h * st.stride : 0; const k = Math.sin(Math.PI * Math.min(1, u / 0.62)) * 0.9;
+        fwdOf(moveYaw, this.v1); ft.pos.addScaledVector(this.v1, -recover * 0.35 * k); ft.pos.y += recover * 1.05 * k;
+        ft.yaw = f.fromYaw + angDiff(f.fromYaw, f.toYaw) * e; ft.pitch = lerp(-0.7 * sf - 0.15, 0.25 * sf, u) * (shuffle ? 0.3 : 1); ft.toe = 0;
       } else {
         ft.pos.copy(f.pos); ft.yaw = f.yaw; ft.pitch = 0; ft.toe = 0;
-        if (this.gaitOn) {
+        if (this.gaitOn && !kickHold) {
           const k = clamp(f.stanceT / Math.max(0.05, stanceDur), 0, 1);
           const strike = clamp(1 - k / 0.2, 0, 1) * 0.18 * sf;          // heel strike: toe up
           const toeOff = clamp((k - 0.62) / 0.38, 0, 1) * (0.35 + sf);    // toe-off: heel up
@@ -191,6 +262,8 @@ export class Motion {
       ar.x = amp * (s === 'L' ? fL : fR) - (carrying ? 0.15 : 0);
       ar.z = sg * ((0.1 + 0.08 * sf) * st.armWidth + (carrying || jockey ? 0.3 : 0) + (a.isGK && sp < 2 ? 0.5 : 0));
       ar.y = -sg * 0.15 * sf; ar.elbow = (0.25 + 1.25 * sf) * st.elbow + (a.isGK && sp < 2 ? 0.7 : 0) + (jockey ? 0.4 : 0);
+      // (arms carry their own weight: they trail the body's pitching, come away from it in a cut, out wide after a knock)
+      ar.x += clamp(-this.sw.vp * 0.09, -0.35, 0.35); ar.z += sg * (Math.abs(this.sw.r) * 0.6 + this.brace * 0.55); ar.elbow += this.brace * 0.3;
       ar.ik = null; ar.ikW = 0; ar.pole = null; ar.stretch = false;
       if (!this.gaitOn && st.swagger > 0.7 && !a.isGK && atype !== 'celebrate') { ar.x = 0.25; ar.z = sg * 0.75; ar.elbow = 1.7; } // hands on hips
     }
@@ -213,8 +286,12 @@ export class Motion {
     if (act) this.applyAction(act, T, x, z, yaw, sp, dt);
     else if (a.isGK && !a.hasBall && sp < 2) { /* ready stance handled by crouch/arms above */ }
 
+    // An action that has the feet (a slide, a dive, a jump, a fall) leaves them where it put them: he gets up and
+    // steps off from there, not from where they were when it began.
+    if (frozen && atype !== 'skill') for (const s of ['L', 'R'] as Side[]) { const f = this.feet[s]; f.pos.set(T.foot[s].pos.x, this.body.ankleHeight, T.foot[s].pos.z); f.yaw = T.foot[s].yaw; f.swing = false; f.stanceT = 0.2; }
+
     /* ---------------- solve ---------------- */
-    this.solve(T, x, z, yaw);
+    this.solve(T, x, z, yaw, headYaw, dt);
   }
 
   private applyAction(act: NonNullable<Agent['action']>, T: Targets, x: number, z: number, yaw: number, sp: number, dt: number) {
@@ -243,36 +320,63 @@ export class Motion {
           else { arm.x = lerp(-0.2, -3.0, sw) + (t > ts ? (t - ts) * 4 : 0); arm.z = sideSign(d.side === 'L' ? 'L' : 'R') * lerp(0.9, 0.3, sw); arm.elbow = lerp(1.6, 0.1, sw); T.sPitch = lerp(T.sPitch, lerp(-0.25, 0.3, sw), 0.8); }
           break;
         }
-        const side: Side = d.side ?? 'R'; const plant: Side = side === 'L' ? 'R' : 'L';
+        const side: Side = d.side ?? 'R'; const plant: Side = side === 'L' ? 'R' : 'L'; const sg = sideSign(side), sp_ = sideSign(plant);
         const dir = d.dir ? this.v1.set(d.dir.x, 0, d.dir.z).normalize() : this.v1.copy(fw);
         const left = this.v2.set(dir.z, 0, -dir.x); // left of the kick direction
-        const c = contact ? this.v5.set(contact.x, contact.y, contact.z) : this.v5.set(x + fw.x * 0.5, 0.11, z + fw.z * 0.5);
-        const ts = d.strike ?? 0.17; const shot = d.kind === 'shoot'; const lob = d.kind === 'lob'; const side_ = d.kind === 'pass' || d.kind === 'through';
-        const w = t < 0.06 ? ease(t / 0.06) : fadeOut(ts + 0.18);
-        // plant foot beside and slightly behind the ball
-        const pf = T.foot[plant]; const plantPos = this.v6.copy(c).addScaledVector(dir, -0.12 * h).addScaledVector(left, sideSign(plant) * 0.23 * h); plantPos.y = this.body.ankleHeight;
-        const pk = ease(t / (ts * 0.7)); pf.pos.lerp(plantPos, w * pk); pf.pos.y += Math.sin(Math.PI * clamp(t / (ts * 0.7), 0, 1)) * 0.08 * h * w;
-        pf.yaw = lerp(pf.yaw, Math.atan2(dir.x, dir.z), w); pf.pitch *= 1 - w;
-        // kicking foot: back-swing, strike through the ball, follow-through
-        const kf = T.foot[side]; const sg = sideSign(side);
-        const back = this.pp.copy(c).addScaledVector(dir, -(shot ? 0.5 : 0.32) * h).addScaledVector(left, sg * 0.08 * h); back.y = (shot ? 0.42 : lob ? 0.35 : 0.22) * h;
-        const hit = V().copy(c).addScaledVector(dir, -0.1 * h).addScaledVector(left, sg * (side_ ? 0.13 : 0.03) * h); hit.y = Math.max(this.body.ankleHeight, c.y - 0.01);
-        const follow = V().copy(c).addScaledVector(dir, (shot ? 0.6 : 0.32) * h); follow.y = (shot ? 0.62 : lob ? 0.55 : 0.25) * h;
+        const ts = d.strike ?? 0.17; const shot = d.kind === 'shoot'; const lob = d.kind === 'lob'; const thru = d.kind === 'through'; const side_ = d.kind === 'pass' || thru;
+        const ag = this.agent; const hipHalf = this.body.hipHalf; const ankleH = this.body.ankleHeight;
+        // The feet are the kick's until he comes down from it; the rest of the body goes into it and out of it gradually.
+        const w = this.kickRel ? 1 - ease((t - this.kickRelT) / Math.max(0.08, dur - this.kickRelT)) : 1;
+        const wb = Math.min(ease(t / 0.1), fadeOut(ts + (shot || lob ? 0.15 : 0.08)));
+        // where the body will be at the strike, and the hips going to the ball: the kicking hip a short step behind it
+        const lead = Math.max(0, ts - t); const bx = x + ag.vel.x * lead, bz = z + ag.vel.z * lead;
+        const c = contact && !d.held ? this.v5.set(contact.x, contact.y, contact.z) : this.v5.set(bx + dir.x * 0.42 * h + lw.x * sg * hipHalf, d.held ? Math.min(contact?.y ?? 0.4, 0.5 * h) : 0.11, bz + dir.z * 0.42 * h + lw.z * sg * hipHalf);
+        const shift = this.v7.set(c.x - dir.x * 0.2 * h - (bx + lw.x * sg * hipHalf), 0, c.z - dir.z * 0.2 * h - (bz + lw.z * sg * hipHalf));
+        { const l = shift.length(); const max = 0.2 * h; if (l > max) shift.multiplyScalar(max / l); }
+        const ws = t < ts ? ease(t / (ts * 0.85)) : 1 - ease((t - ts) / 0.22);
+        T.pelvis.x += shift.dot(lw) * ws; T.pelvis.z += shift.dot(fw) * ws;
+        // how big a swing there's time for (a stab at a ball arriving first time is all knee)
+        const amp = clamp((ts - 0.05) / 0.13, 0.25, 1);
+        // standing foot: a step to beside the ball - no further than its own hip lets it stand
+        const pf = T.foot[plant]; const plantPos = this.v6.copy(c).addScaledVector(dir, -0.12 * h).addScaledVector(left, sp_ * 0.23 * h);
+        { const hx = bx + shift.x + lw.x * sp_ * hipHalf, hz = bz + shift.z + lw.z * sp_ * hipHalf; const dx = plantPos.x - hx, dz = plantPos.z - hz; const l = Math.hypot(dx, dz); const max = 0.4 * h;
+          if (l > max) { plantPos.x = hx + dx * max / l; plantPos.z = hz + dz * max / l; } }
+        plantPos.y = ankleH;
+        { const tp = ts * 0.6; const u = clamp(t / tp, 0, 1); const far = Math.hypot(plantPos.x - pf.pos.x, plantPos.z - pf.pos.z);
+          const tgt = V().lerpVectors(pf.pos, plantPos, ease(u)); tgt.y += Math.sin(Math.PI * u) * Math.min(0.08 * h, far * 0.4);
+          const pyaw = pf.yaw + angDiff(pf.yaw, Math.atan2(dir.x, dir.z)) * ease(u);
+          if (!this.kickRel && u >= 1) { const f = this.feet[plant]; f.pos.copy(plantPos); f.yaw = pyaw; } // (it's down: he steps off from here)
+          pf.pos.lerp(tgt, w); pf.yaw = lerp(pf.yaw, pyaw, w); pf.pitch *= 1 - w; }
+        // kicking foot: drawn back behind its own hip with the knee folded, whipped through the ball, and on through
+        const kf = T.foot[side];
+        const gx = x + shift.x * ws + lw.x * sg * hipHalf, gz = z + shift.z * ws + lw.z * sg * hipHalf; // under the kicking hip
+        const bd = V().copy(dir); if (dir.dot(fw) > -0.2) bd.addScaledVector(fw, 0.8).normalize(); // (the leg draws back the way the hips face)
+        const back = this.pp.set(gx, 0, gz).addScaledVector(bd, -(shot ? 0.44 : lob ? 0.4 : thru ? 0.36 : 0.32) * amp * h).addScaledVector(left, sg * 0.04 * h);
+        back.y = lerp(0.14, shot ? 0.5 : lob ? 0.4 : thru ? 0.28 : 0.22, amp) * h;
+        const hit = V().copy(c).addScaledVector(dir, -0.1 * h).addScaledVector(left, sg * (side_ ? 0.13 : 0.03) * h); hit.y = Math.max(ankleH, c.y - 0.01);
+        const follow = V().copy(c).addScaledVector(dir, (shot ? 0.5 : lob ? 0.42 : 0.3) * h); follow.y = (shot ? 0.5 : lob ? 0.5 : thru ? 0.24 : 0.2) * h;
+        { const along = (follow.x - gx) * dir.x + (follow.z - gz) * dir.z; const max = 0.72 * h; if (along > max) follow.addScaledVector(dir, max - along); }
+        const ta = ts * 0.55;
         let p: THREE.Vector3;
-        if (t < ts * 0.6) p = V().lerpVectors(kf.pos, back, ease(t / (ts * 0.6)));
-        else if (t < ts) p = V().lerpVectors(back, hit, Math.pow((t - ts * 0.6) / (ts * 0.4), 1.6));
-        else p = V().lerpVectors(hit, follow, ease((t - ts) / 0.16));
+        if (t < ta) p = V().lerpVectors(kf.pos, back, ease(t / ta));
+        else if (t < ts) p = V().lerpVectors(back, hit, Math.pow((t - ta) / (ts - ta), 1.5));
+        else p = V().lerpVectors(hit, follow, ease((t - ts) / (shot || lob ? 0.16 : 0.1)));
+        p.y = Math.max(ankleH, p.y);
         kf.pos.lerp(p, w);
-        const kyaw = Math.atan2(dir.x, dir.z) + (side_ ? sg * 1.1 : 0);
-        kf.yaw = lerp(kf.yaw, kyaw, w); kf.pitch = lerp(kf.pitch, side_ ? -0.1 : -0.85, w);
-        // hips open on the back-swing and close through the ball; lean over a driven ball, back for a lob
-        const swing = t < ts ? ease(t / ts) : 1 - ease((t - ts) / 0.25);
-        T.pYaw += w * sg * (t < ts ? 0.35 * swing : -0.3 * (1 - swing));
-        T.pelvis.y -= 0.05 * h * w;
-        T.sPitch = lerp(T.sPitch, lob ? -0.12 : shot ? 0.2 : 0.12, w); T.sRoll = lerp(T.sRoll, sideSign(plant) * -0.16, w);
+        const kyaw = Math.atan2(dir.x, dir.z) + (side_ ? sg * 1.1 : 0); const ky = ease(t / ta);
+        kf.yaw = lerp(kf.yaw, kf.yaw + angDiff(kf.yaw, kyaw) * ky, w); kf.pitch = lerp(kf.pitch, lerp(kf.pitch, side_ ? -0.1 : -0.8, ky), w);
+        // hips open as the leg draws back and close through the ball, the shoulders turning against them; lean over a
+        // driven ball, back for a lob
+        const open = t < ta ? Math.sin(Math.PI / 2 * t / ta) : lerp(1, -1, ease((t - ta) / (ts + 0.12 - ta)));
+        const ky_ = sg * 0.3 * (0.4 + 0.6 * amp) * open * wb;
+        T.pYaw += ky_; T.sYaw -= ky_ * 0.9;
+        T.pelvis.y -= (0.03 + 0.04 * amp) * h * wb;
+        T.sPitch = lerp(T.sPitch, lob ? -0.12 : shot ? 0.2 : 0.12, wb); T.sRoll = lerp(T.sRoll, sp_ * -0.16, wb);
         const pa = T.arm[plant], ka = T.arm[side];
-        pa.x = lerp(pa.x, -0.5, w); pa.z = lerp(pa.z, sideSign(plant) * 1.15, w); pa.elbow = lerp(pa.elbow, 0.4, w);
-        ka.x = lerp(ka.x, 0.55, w); ka.z = lerp(ka.z, sg * 0.55, w);
+        // (the arm on the standing side comes out and across for balance, the other goes back - as far as the swing is big)
+        const reach = shot || lob ? 1 : 0.35 + 0.3 * amp;
+        pa.x = lerp(pa.x, -0.5 * reach, wb); pa.z = lerp(pa.z, sp_ * (0.3 + 0.8 * reach), wb); pa.elbow = lerp(pa.elbow, 0.5, wb);
+        ka.x = lerp(ka.x, 0.55 * reach, wb); ka.z = lerp(ka.z, sg * (0.25 + 0.3 * reach), wb);
         break;
       }
       case 'touch': case 'trap': {
@@ -284,7 +388,10 @@ export class Motion {
         const part = d.part ?? 'foot';
         if (part === 'hands') {
           for (const s2 of ['L', 'R'] as Side[]) { const ar = T.arm[s2]; ar.ik = V().set(c.x + lw.x * sideSign(s2) * 0.1, c.y, c.z + lw.z * sideSign(s2) * 0.1); ar.ikW = w; }
-          T.sPitch = lerp(T.sPitch, c.y < 0.6 ? 0.6 : 0.15, w); T.pelvis.y -= (c.y < 0.6 ? 0.25 * h : 0) * w;
+          // (down behind a low one; up on his toes, then off the ground, for one over his head)
+          const hop = clamp(c.y - 1.9 * h, 0, 0.45);
+          T.sPitch = lerp(T.sPitch, c.y < 0.6 ? 0.6 : c.y > 1.7 ? -0.08 : 0.15, w); T.pelvis.y += (hop - (c.y < 0.6 ? 0.25 * h : 0)) * w;
+          if (hop > 0) for (const s2 of ['L', 'R'] as Side[]) { T.foot[s2].pos.y += Math.max(0, hop - 0.08) * w; T.foot[s2].pitch = lerp(T.foot[s2].pitch, -0.6, w); T.arm[s2].stretch = true; }
           break;
         }
         if (part === 'chest') { T.sPitch = lerp(T.sPitch, -0.35, w); T.arm.L.z += 0.8 * w; T.arm.R.z -= 0.8 * w; T.headPitch = lerp(T.headPitch, 0.5, w); break; }
@@ -297,28 +404,38 @@ export class Motion {
         break;
       }
       case 'tackle': {
+        // a standing tackle: a long lunging step at the ball off a bent standing leg, hips going with it
         const side: Side = d.side ?? 'R'; const sg = sideSign(side);
         const lunge = t < 0.32 ? ease(t / 0.32) : fadeOut(0.42);
         const f = T.foot[side];
         const tgt = contact ? this.v5.set(contact.x, Math.max(this.body.ankleHeight, contact.y - 0.03), contact.z) : this.v5.set(x + fw.x * 0.9 * h, this.body.ankleHeight, z + fw.z * 0.9 * h);
-        // reach is limited by the leg: keep the target within ~1 m of the hip
-        const hip = this.v6.set(x, 0.9 * h, z); const rv = this.v2.subVectors(tgt, hip); const rl = rv.length(); if (rl > 1.05 * h) tgt.copy(hip).addScaledVector(rv, (1.05 * h) / rl);
-        f.pos.lerp(tgt, lunge); f.yaw = lerp(f.yaw, yaw + sg * 0.6, lunge); f.pitch = lerp(f.pitch, 0.1, lunge);
-        T.pelvis.y -= 0.2 * h * lunge; T.sPitch = lerp(T.sPitch, 0.42, lunge); T.pPitch += 0.15 * lunge;
+        // (the foot goes where a lunge can put it: out in front of that hip, within a stride - not behind him or across)
+        { const rx = tgt.x - x, rz = tgt.z - z; let fo = rx * fw.x + rz * fw.z, la = (rx * lw.x + rz * lw.z) * sg;
+          fo = clamp(fo, 0.4 * h, 1.05 * h); la = clamp(la, -0.12 * h, 0.5 * h);
+          tgt.x = x + fw.x * fo + lw.x * la * sg; tgt.z = z + fw.z * fo + lw.z * la * sg; tgt.y = Math.min(tgt.y, 0.3 * h);
+          T.pelvis.z += Math.max(0, fo - 0.45 * h) * 0.62 * lunge; T.pelvis.x += la * sg * 0.3 * lunge; }
+        f.pos.lerp(tgt, lunge); f.yaw = lerp(f.yaw, yaw + sg * 0.5, lunge); f.pitch = lerp(f.pitch, 0.1, lunge);
+        T.pelvis.y -= 0.17 * h * lunge; T.sPitch = lerp(T.sPitch, 0.26, lunge); T.pPitch = lerp(T.pPitch, 0.2, lunge); T.pYaw += -sg * 0.2 * lunge; T.sYaw += sg * 0.15 * lunge;
         T.arm.L.z = lerp(T.arm.L.z, 0.9, lunge); T.arm.R.z = lerp(T.arm.R.z, -0.9, lunge); T.arm[side].x = lerp(T.arm[side].x, 0.4, lunge);
         break;
       }
       case 'slide': {
+        // a slide tackle: down on the hip and the outside of the trailing leg, leading leg long along the ground at
+        // the ball, trailing leg folded with its knee up, one hand down behind
         const side: Side = d.side ?? 'R'; const sg = sideSign(side);
-        const down = ease(t / 0.16); const up = t > 0.75 ? ease((t - 0.75) / Math.max(0.1, dur - 0.75)) : 0; const k = down * (1 - up);
-        T.pelvis.y = lerp(T.pelvis.y, 0.24 * h, k); T.pelvis.z -= 0.15 * h * k;
-        T.pPitch = lerp(T.pPitch, -0.85, k); T.sPitch = lerp(T.sPitch, 0.35, k); T.headPitch = lerp(T.headPitch, 0.3, k);
+        const down = ease(t / 0.2); const up = t > 0.75 ? ease((t - 0.75) / Math.max(0.1, dur - 0.75)) : 0; const k = down * (1 - up);
+        T.pelvis.y = lerp(T.pelvis.y, 0.25 * h, k); T.pelvis.z -= 0.12 * h * k;
+        T.pPitch = lerp(T.pPitch, -0.6, k); T.pRoll = lerp(T.pRoll, -sg * 0.22, k); T.sPitch = lerp(T.sPitch, 0.3, k); T.headPitch = lerp(T.headPitch, 0.3, k);
         const lead = T.foot[side], trail = T.foot[side === 'L' ? 'R' : 'L'];
-        const ahead = contact && Math.hypot(contact.x - x, contact.z - z) < 1.3 * h ? this.v5.set(contact.x, this.body.ankleHeight, contact.z) : this.v5.set(x + fw.x * 0.95 * h, this.body.ankleHeight, z + fw.z * 0.95 * h);
-        lead.pos.lerp(ahead, k); lead.pitch = lerp(lead.pitch, 0.3, k); lead.yaw = lerp(lead.yaw, yaw + sg * 0.4, k);
-        const under = this.v6.set(x + fw.x * 0.1 * h - lw.x * sg * 0.12 * h, this.body.ankleHeight, z + fw.z * 0.1 * h - lw.z * sg * 0.12 * h);
-        trail.pos.lerp(under, k); trail.pitch = lerp(trail.pitch, -0.6, k);
-        const arm = T.arm[side === 'L' ? 'R' : 'L']; arm.ik = V().set(x - fw.x * 0.3 * h - lw.x * sg * 0.3 * h, 0.05, z - fw.z * 0.3 * h - lw.z * sg * 0.3 * h); arm.ikW = k;
+        const ahead = this.v5.set(x + fw.x * 0.78 * h + lw.x * sg * 0.1 * h, this.body.ankleHeight + 0.02 * h, z + fw.z * 0.78 * h + lw.z * sg * 0.1 * h);
+        if (contact) { // (he reaches for the ball as far as the leg goes from where he's sliding)
+          const rx = contact.x - x, rz = contact.z - z; const fo = clamp(rx * fw.x + rz * fw.z, 0.6 * h, 0.82 * h), la = clamp((rx * lw.x + rz * lw.z) * sg, -0.1 * h, 0.35 * h);
+          ahead.x = x + fw.x * fo + lw.x * la * sg; ahead.z = z + fw.z * fo + lw.z * la * sg;
+        }
+        lead.pos.lerp(ahead, k); lead.pitch = lerp(lead.pitch, 0.3, k); lead.yaw = lerp(lead.yaw, yaw + sg * 0.3, k);
+        const under = this.v6.set(x + fw.x * 0.36 * h - lw.x * sg * 0.16 * h, this.body.ankleHeight, z + fw.z * 0.36 * h - lw.z * sg * 0.16 * h);
+        trail.pos.lerp(under, k); trail.pitch = lerp(trail.pitch, -0.2, k); trail.yaw = lerp(trail.yaw, yaw - sg * 0.25, k);
+        const arm = T.arm[side === 'L' ? 'R' : 'L']; arm.ik = V().set(x - fw.x * 0.42 * h - lw.x * sg * 0.3 * h, 0.05, z - fw.z * 0.42 * h - lw.z * sg * 0.3 * h); arm.ikW = k;
         T.arm[side].x = lerp(T.arm[side].x, -0.8, k); T.arm[side].z = lerp(T.arm[side].z, sg * 0.9, k);
         break;
       }
@@ -356,47 +473,76 @@ export class Motion {
         break;
       }
       case 'dive': {
-        // load (a dip and a push-off step), launch (body rotates toward horizontal, rising for a high ball, arms at full
-        // stretch to the ball), then land and get up
+        // A dive is a jump. He dips and drives off the far leg (the push), then the hips are on a ballistic arc that has
+        // them where the ball needs them as it arrives; the body tips over toward the ball as it goes, arms whipping up
+        // to full stretch at it; then he lands - on his side, sliding, for a dive across; on his feet for a leap at one
+        // over his head - gathers, and gets up.
         const sideW = d.side ?? 1; // +1 = player's left
-        const fl = Math.max(0.12, d.flight ?? 0.35);
-        const load = clamp(t / 0.1, 0, 1); const go = ease(clamp((t - 0.06) / Math.max(0.1, fl - 0.06), 0, 1));
-        const land = t > fl + 0.12 ? ease(clamp((t - fl - 0.12) / 0.3, 0, 1)) : 0;
-        const up = t > fl + 0.75 ? ease(clamp((t - fl - 0.75) / Math.max(0.1, dur - fl - 0.75), 0, 1)) : 0;
-        const kk = go * (1 - up);
-        const ballY = (d.hands?.y ?? d.high ?? 1) as number;
-        const high = clamp((ballY - 0.6) / 1.6, 0, 1); // 0 = along the ground, 1 = top corner
-        const dip = Math.sin(Math.PI * load) * (1 - go);
-        T.pelvis.y = lerp(T.pelvis.y, T.pelvis.y - 0.12 * h, dip);
-        // the hips go to about a body-width below the ball: low dives skim the turf, high ones are a real leap
-        const lat = clamp(((d.lat ?? 1.2) as number) / 1.2, 0.15, 1); // how far to the side: a ball over his head is an upright leap
-        const flightY = clamp(ballY - lerp(0.75, 0.32, lat), 0.22 * h, 1.35 * h);
-        T.pelvis.y = lerp(T.pelvis.y, lerp(flightY, 0.2 * h, land), kk);
-        T.pelvis.x += sideW * 0.5 * h * kk * lat;
-        T.pRoll = lerp(T.pRoll, -sideW * lerp(1.45, 0.85, high) * lat, kk); // flat along the ground, more upright for a high ball
-        T.sRoll = lerp(T.sRoll, -sideW * 0.2, kk); T.sPitch = lerp(T.sPitch, -0.08 * (1 - land), kk); // the chest opens to the ball
-        T.headPitch = lerp(T.headPitch, -0.15, kk);
-        // Arms: a counter-swing down and back on the load, then both whip up to full stretch at the ball (the top arm over
-        // the head, the bottom one along the line of the dive), elbows soft and pointing away from the shot; on landing
-        // they gather in to the chest (the ball, if he's held it), then push him back up.
+        const fl = Math.max(0.12, d.flight ?? 0.35); const arc = diveArc(d, h);
+        const tp = arc.tp, tL = arc.tLand, flat = arc.flat, lat = arc.lat, high = arc.high;
+        const upAt = Math.max(fl + 0.1, tL) + lerp(0.1, 0.4, flat);
+        const up = t > upAt ? ease(clamp((t - upAt) / Math.max(0.3, dur - upAt), 0, 1)) : 0;
+        const rise = Math.sin(Math.PI * up) * flat; // (getting up: over his knees and hands, chest forward)
+        const stand = T.pelvis.y; const tau = t - tp;
+        const py = t < tp ? lerp(stand, arc.yp, ease(t / tp)) : t < tL ? arc.yp + arc.vy * tau - 4.9 * tau * tau : arc.yEnd;
+        T.pelvis.y = lerp(py, stand, up);
+        // the lean over: under way from the push, done as the ball arrives (never quicker than a body can tip), and on
+        // down to lying on his side by the time he lands
+        // (full stretch takes time: half a second and more for a dive right across - from close in the ball is there
+        // before he's fully out, and it's what his hands can reach from where he's got to that counts)
+        const tR = Math.max(Math.min(fl, tL), tp + 0.2 + (d.mode === 'wall' ? 0.1 : 0.3) * lat);
+        const fallen = flat * clamp((arc.yp - py) / Math.max(0.05, arc.yp - arc.yEnd), 0, 1); // (as far over as he is down)
+        const r1 = Math.max(ease(clamp((t - tp * 0.4) / (tR - tp * 0.4), 0, 1)), fallen * fallen * (3 - 2 * fallen));
+        const r2 = ease(clamp((t - tR) / Math.max(0.1, tL - tR), 0, 1));
+        const kk = r1 * (1 - up);
+        const rollFull = lerp(lerp(1.45, 0.85, high) * lat, Math.max(1.45 * flat, 0.2 * lat), t < tL ? r2 : 1); const roll = rollFull * kk;
+        T.pelvis.x += sideW * 0.5 * h * lat * kk;
+        T.pRoll = lerp(T.pRoll, -sideW * rollFull, kk);
+        T.sRoll = lerp(T.sRoll, -sideW * 0.2, kk); T.sPitch = lerp(T.sPitch, -0.08, kk * (t < tL ? 1 : 0.4)); // the chest opens to the ball
+        T.headPitch = lerp(T.headPitch, -0.15, kk); T.pPitch += 0.45 * rise; T.sPitch += 0.3 * rise; T.pelvis.y -= 0.22 * h * rise;
+        // Arms: a counter-swing down and back on the push, then both whip up to full stretch at the ball (the top arm
+        // over the head, the bottom one along the line of the dive), elbows soft and pointing away from the shot. The
+        // hands stay on the ball's point until it has come; then they ride with the body, and once he's down they
+        // gather in to the chest (the ball, if he's held it) and push him back up.
         const tgt = d.hands as { x: number; y: number; z: number } | undefined;
-        const swing = Math.sin(Math.PI * clamp(t / 0.14, 0, 1)) * (1 - go);
-        const reach = ease(clamp((t - 0.04) / Math.max(0.12, fl * 0.55), 0, 1)) * (1 - land);
-        const gather = land * (1 - up);
+        const swing = Math.sin(Math.PI * clamp(t / 0.16, 0, 1)) * (1 - r1) * clamp((fl - 0.22) / 0.2, 0, 1); // (only with time for it)
+        const tG = Math.max(tL, fl + 0.1); const gatherIn = ease(clamp((t - tG) / 0.26, 0, 1));
+        const reach = ease(clamp((t - 0.03) / Math.max(0.15, fl * 0.6), 0, 1)) * (1 - gatherIn);
+        const onBall = 1 - ease(clamp((t - fl - 0.04) / 0.14, 0, 1));
+        const gather = gatherIn * (1 - up);
         for (const s2 of ['L', 'R'] as Side[]) {
           const ar = T.arm[s2]; const lead = sideSign(s2) === sideW;
           ar.x = lerp(ar.x, 0.55, swing); ar.elbow = lerp(ar.elbow, 0.45, swing); ar.z = lerp(ar.z, sideSign(s2) * 0.35, swing);
           ar.x = lerp(ar.x, lead ? -2.95 : -2.7, reach); ar.z = lerp(ar.z, sideSign(s2) * (lead ? 0.3 : 0.12), reach); ar.y = lerp(ar.y, 0, reach); ar.elbow = lerp(ar.elbow, 0.15, reach);
           ar.x = lerp(ar.x, -1.2, gather); ar.z = lerp(ar.z, sideSign(s2) * 0.25, gather); ar.elbow = lerp(ar.elbow, 1.75, gather);
           if (tgt) {
-            ar.ik = V().set(tgt.x + lw.x * sideSign(s2) * 0.09, tgt.y + (lead ? -0.03 : 0.03), tgt.z + lw.z * sideSign(s2) * 0.09); ar.ikW = reach;
+            ar.ik = V().set(tgt.x + lw.x * sideSign(s2) * 0.09, tgt.y + (lead ? -0.03 : 0.03), tgt.z + lw.z * sideSign(s2) * 0.09); ar.ikW = reach * onBall;
             ar.pole = V().set(-fw.x, -0.25, -fw.z); ar.stretch = true; // (elbows back, away from the shot: no arms folding into the body)
           }
         }
-        // the far leg drives off, the near leg trails
+        // Legs: planted through the push (the near one comes off first, the far one drives), then they trail from the
+        // hips along the line of the body as it tips, the far leg long and the near one tucked; on the ground they lie
+        // where they fall, and come back under him as he gets up.
+        const legLen = this.body.thigh + this.body.shin; const sn = Math.sin(roll), cs = Math.cos(roll);
+        const legSave = tgt && tgt.y < 0.5 && tL > fl + 0.04 ? clamp((tL - fl - 0.04) / 0.1, 0, 1) * (1 - ease(clamp((t - fl - 0.1) / 0.2, 0, 1))) : 0;
+        const px = x + lw.x * T.pelvis.x + fw.x * T.pelvis.z, pz = z + lw.z * T.pelvis.x + fw.z * T.pelvis.z;
         for (const s2 of ['L', 'R'] as Side[]) {
-          const f = T.foot[s2]; const trail = sideSign(s2) === sideW ? 0.55 : 1.0;
-          f.pos.lerp(this.v6.set(x - lw.x * sideW * 0.8 * h * trail + fw.x * sideSign(s2) * 0.12, this.body.ankleHeight + lerp(0.2, 0.45, high) * h * (1 - land), z - lw.z * sideW * 0.8 * h * trail + fw.z * sideSign(s2) * 0.12), kk);
+          const f = T.foot[s2]; const near = sideSign(s2) === sideW; const sg2 = sideSign(s2);
+          const w = ease(clamp((t - (near ? tp * 0.3 : tp * 0.85)) / 0.1, 0, 1));
+          const len = legLen * (near ? lerp(0.74, 0.6, flat * (t >= tL ? 1 : 0.5)) : 0.95);
+          const hipx = px + lw.x * sg2 * this.body.hipHalf * cs, hipz = pz + lw.z * sg2 * this.body.hipHalf * cs;
+          const fwdOff = (near ? 0.2 : -0.1) * h * r1; // (scissored: the near knee comes through in front)
+          const air = this.v6.set(hipx - lw.x * sideW * sn * len + fw.x * fwdOff, Math.max(this.body.ankleHeight + (t < tL ? 0 : 0.02), T.pelvis.y - cs * len), hipz - lw.z * sideW * sn * len + fw.z * fwdOff);
+          const home = this.v7.set(x + lw.x * sg2 * 0.13 * h, this.body.ankleHeight, z + lw.z * sg2 * 0.13 * h);
+          air.lerp(home, up);
+          // a low one that's on him before he can get down: the near leg goes out along the ground at it
+          if (near && tgt && legSave > 0) {
+            const lx = tgt.x - hipx, lz = tgt.z - hipz; const ll = Math.hypot(lx, lz) || 1; const rr = Math.min(ll, legLen * 0.96) / ll;
+            const k2 = legSave * (1 - up) * clamp((legLen * 1.35 - ll) / (legLen * 0.3), 0, 1); // (only one a leg can get to)
+            air.lerp(this.v5.set(hipx + lx * rr, this.body.ankleHeight + 0.02, hipz + lz * rr), k2);
+            f.yaw = lerp(f.yaw, Math.atan2(lw.x * sideW, lw.z * sideW) - sideW * 0.9, k2 * w);
+          }
+          f.pos.lerp(air, w); f.pitch = lerp(f.pitch, -0.5, w * (1 - up) * (t < tL ? 1 : 0.4));
         }
         break;
       }
@@ -482,34 +628,69 @@ export class Motion {
     void dt;
   }
 
-  /** Build the pose from targets: pelvis/spine/head by angle, legs and (optionally) arms by IK. */
-  private solve(T: Targets, x: number, z: number, yaw: number) {
+  /** Build the pose from targets: pelvis/spine/head by angle, legs and (optionally) arms by IK - inside what hips,
+   *  knees and ankles can do - and then held to the speeds joints can really move at. */
+  private solve(T: Targets, x: number, z: number, yaw: number, headYaw: number, dt: number) {
     const a = this.agent; const p = this.pose; const rig = this.rig; const body = this.body; const h = body.h;
-    rig.setRoot(x, z, yaw);
+    const atype = a.action?.type;
+    // (the skeleton's root is the player's heading; the body's own facing is carried by the pelvis)
+    rig.setRoot(x, z, headYaw);
+    const dyaw = angDiff(headYaw, yaw); const cy = Math.cos(dyaw), sy = Math.sin(dyaw);
     // keeper holding the ball: hands to the ball
-    if (a.isGK && a.hasBall && a.action?.type !== 'kick' && a.action?.type !== 'dive') {
+    if (a.isGK && a.hasBall && atype !== 'kick' && atype !== 'dive') {
       const bx = x + Math.sin(yaw) * 0.3, bz = z + Math.cos(yaw) * 0.3; leftOf(yaw, this.v1);
       for (const s of ['L', 'R'] as Side[]) { T.arm[s].ik = V().set(bx + this.v1.x * sideSign(s) * 0.1, 1.02 * h, bz + this.v1.z * sideSign(s) * 0.1); T.arm[s].ikW = 1; }
     }
-    // pelvis: keep the stance legs within reach (no hyper-extended knees)
-    p.pelvis.copy(T.pelvis);
-    p.q[B.pelvis].setFromEuler(this.e.set(T.pPitch, T.pYaw, T.pRoll, 'YXZ'));
+    // pelvis: keep the legs within reach (no hyper-extended knees). A foot in the air counts as it comes back to the
+    // ground, so the hips ride smoothly down into a long stride instead of dropping when it lands.
+    const lim = !this.snap; this.snap = false;
+    const kSpd = (atype === 'dive' ? 1.7 : atype === 'header' || atype === 'slide' ? 1.3 : 1) * dt;
+    const limit = (i: number, boost = 1) => {
+      const q = p.q[i], q0 = this.shown.q[i]; const max = JOINT_SPEED[i] * boost * kSpd;
+      const d = 2 * Math.acos(Math.min(1, Math.abs(q0.dot(q))));
+      if (d > max) { q.copy(this.qb.copy(q0).slerp(q, max / d)); if (i >= B.thighL) dbg.lim = 1; }
+    };
+    p.pelvis.set(T.pelvis.x * cy + T.pelvis.z * sy, T.pelvis.y, -T.pelvis.x * sy + T.pelvis.z * cy);
+    p.q[B.pelvis].setFromEuler(this.e.set(T.pPitch, T.pYaw + dyaw, T.pRoll, 'YXZ'));
     rig.fk(p, 0, 0);
-    const legMax = (body.thigh + body.shin) * 0.985;
+    const legLen = body.thigh + body.shin; const legMax = legLen * 0.985; const dbg = this.dbg; dbg.lat = dbg.fold = dbg.lim = dbg.reach = dbg.drop = 0;
     let drop = 0;
     for (const s of ['L', 'R'] as Side[]) {
-      if (this.feet[s].swing && a.action?.type !== 'kick') continue;
+      const f = this.feet[s]; let wgt = 1;
       const hip = this.v1.copy(body.offsets[s === 'L' ? B.thighL : B.thighR]).applyMatrix4(rig.world[B.pelvis]);
-      const ft = T.foot[s].pos; const dxz = Math.hypot(hip.x - ft.x, hip.z - ft.z);
+      let ft = T.foot[s].pos;
+      if (f.swing && atype !== 'kick') {
+        // (where it will land, against where the hips will be by then)
+        const u = clamp(f.t / Math.max(0.05, f.dur), 0, 1); wgt = (u - 0.55) / 0.45; if (wgt <= 0 || !this.gaitOn) continue;
+        const remain = Math.max(0, f.dur - f.t); hip.x += a.vel.x * remain; hip.z += a.vel.z * remain; ft = f.to;
+      }
+      const dxz = Math.hypot(hip.x - ft.x, hip.z - ft.z);
       const maxY = Math.sqrt(Math.max(0, legMax * legMax - dxz * dxz));
-      const over = hip.y - ft.y - maxY; if (over > drop) drop = over;
+      const over = (hip.y - ft.y - maxY) * wgt; if (over > drop) drop = over;
     }
-    if (drop > 0) { p.pelvis.y -= Math.min(drop, 0.35 * h); rig.fk(p, 0, 0); }
+    if (drop > 0) { p.pelvis.y -= Math.min(drop, 0.2 * h); if (drop > 0.2 * h) dbg.drop = 1; }
+    // Nothing in a body moves faster than a body can: each joint turns toward its new angle at no more than its own
+    // top speed, and the hips shift no faster than legs can drive them. A change of plan - into a strike, out of a
+    // fall, a new celebration - is then a movement, never a jump. (The hips are held to that in the world, not against
+    // the heading they're drawn from: the heading may spin, the body may not.)
+    { const ry = this.qa.setFromAxisAngle(UP, headYaw); const qW = this.q1.copy(ry).multiply(p.q[B.pelvis]);
+      const ch = Math.cos(headYaw), sh = Math.sin(headYaw); const pW = this.v1.set(p.pelvis.x * ch + p.pelvis.z * sh, p.pelvis.y, -p.pelvis.x * sh + p.pelvis.z * ch);
+      if (lim) {
+        const max = JOINT_SPEED[B.pelvis] * kSpd; const d = 2 * Math.acos(Math.min(1, Math.abs(this.shownPelQ.dot(qW))));
+        if (d > max) { qW.copy(this.qb.copy(this.shownPelQ).slerp(qW, max / d)); dbg.lim = 1; }
+        const dp = this.v2.subVectors(pW, this.shownPelP); const dl = dp.length(); const maxP = (atype === 'dive' ? 9 : 3.4) * dt;
+        if (dl > maxP) { pW.copy(this.shownPelP).addScaledVector(dp, maxP / dl); dbg.lim = 1; }
+      }
+      this.shownPelQ.copy(qW); this.shownPelP.copy(pW);
+      p.q[B.pelvis].copy(ry.invert()).multiply(qW); p.pelvis.set(pW.x * ch - pW.z * sh, pW.y, pW.x * sh + pW.z * ch);
+    }
+    rig.fk(p, 0, 0);
     // spine and head by angle
     const sp = [0.25, 0.35, 0.4];
     for (let i = 0; i < 3; i++) p.q[B.spine1 + i].setFromEuler(this.e.set(T.sPitch * sp[i], T.sYaw * sp[i], T.sRoll * sp[i], 'YXZ'));
     p.q[B.neck].setFromEuler(this.e.set(T.headPitch * 0.4, T.headYaw * 0.4, 0, 'YXZ'));
     p.q[B.head].setFromEuler(this.e.set(T.headPitch * 0.6, T.headYaw * 0.6, 0, 'YXZ'));
+    if (lim) for (let i = B.spine1; i <= B.head; i++) limit(i);
     rig.fk(p, 1, 5);
     // arms by angle (FK), then IK overrides
     for (const s of ['L', 'R'] as Side[]) {
@@ -533,33 +714,95 @@ export class Motion {
       const fkElbow = rig.pos(fore, this.v4);
       this.mid.lerpVectors(fkElbow, this.mid, ar.ikW);
       const fkHand = rig.pos(L ? B.handL : B.handR, this.v5); this.end.lerpVectors(fkHand, this.end, ar.ikW);
-      aimRotation(this.v6.subVectors(this.mid, sh), this.pole, this.q1);
-      aimRotation(this.v6.subVectors(this.end, this.mid), this.pole, this.q2);
+      // (the upper arm faces the way the elbow folds - away from where the elbow points - and the forearm turns on that
+      // same hinge, as it does when the arms are swung by angle: no twist appears or vanishes when the reach comes in)
+      aimRotation(this.v6.subVectors(this.mid, sh), this.v7.copy(this.pole).negate(), this.q1);
+      hingeRotation(this.q1, this.v6.subVectors(this.end, this.mid), this.q2);
       rig.rot(clav, this.qw);
       p.q[arm].copy(this.qw.invert()).multiply(this.q1);
       p.q[fore].copy(this.q1.invert()).multiply(this.q2);
     }
+    if (lim) for (let i = B.clavL; i <= B.handR; i++) limit(i);
     rig.fk(p, 6, 13);
     // legs by IK to the foot targets
     const pelvisRot = rig.rot(B.pelvis, this.q3);
+    const pF = this.va.set(0, 0, 1).applyQuaternion(pelvisRot), pU = this.vb.set(0, 1, 0).applyQuaternion(pelvisRot), pL = this.vc.set(1, 0, 0).applyQuaternion(pelvisRot);
+    const pelYaw = yaw + T.pYaw;
     for (const s of ['L', 'R'] as Side[]) {
-      const L = s === 'L'; const thigh = L ? B.thighL : B.thighR, shin = L ? B.shinL : B.shinR, foot = L ? B.footL : B.footR, toe = L ? B.toeL : B.toeR;
+      const L = s === 'L'; const sg = sideSign(s); const thigh = L ? B.thighL : B.thighR, shin = L ? B.shinL : B.shinR, foot = L ? B.footL : B.footR, toe = L ? B.toeL : B.toeR;
       const ft = T.foot[s];
       const hip = this.v1.copy(body.offsets[thigh]).applyMatrix4(rig.world[B.pelvis]);
-      // knees point where the foot points, slightly outward, and forward relative to the pelvis
-      fwdOf(ft.yaw, this.v2); fwdOf(yaw, this.v3);
-      this.pole.copy(this.v2).add(this.v3).normalize();
-      twoBone(hip, ft.pos, body.thigh, body.shin, this.pole, this.mid, this.end);
+      // The knee is a hinge that faces where the hip has turned it: forward of the pelvis, turned toward where the foot
+      // points by no more than a hip rotates (well out, a little in) - and a little up, so that a leg raised in front
+      // has its knee above the line and one trailing behind has it below, without ever flipping between the two.
+      const rel = angDiff(pelYaw, ft.yaw) * sg; // (+ = turned out)
+      const turn = clamp(rel, -0.45, 1.0) * 0.85 * sg;
+      const axis = this.v5.copy(pL).multiplyScalar(Math.cos(turn)).addScaledVector(pF, -Math.sin(turn)); // the knee's hinge
+      // the foot can only be put where the hip lets the leg go: not far across the other leg, not straight out sideways
+      const tgt = this.vd.copy(ft.pos); const rv = this.v4.subVectors(tgt, hip); const rl = Math.max(1e-4, rv.length());
+      const lat = rv.dot(pL) * sg; const latLo = -0.42 * rl, latHi = 0.86 * rl;
+      if (lat < latLo) { tgt.addScaledVector(pL, (latLo - lat) * sg); dbg.lat = 1; } else if (lat > latHi) { tgt.addScaledVector(pL, (latHi - lat) * sg); dbg.lat = 1; }
+      if (rl > legLen * 0.999) dbg.reach = 1;
+      // (a knee folds so far and no further: the foot can't be drawn right up into the hip)
+      { const dv = this.v4.subVectors(tgt, hip); const dl = dv.length(); const dmin = 0.27 * legLen; if (dl < dmin) { if (dl < 1e-4) dv.copy(pF).multiplyScalar(0.5).addScaledVector(pU, -1).normalize(); else dv.multiplyScalar(1 / dl); tgt.copy(hip).addScaledVector(dv, dmin); } }
+      this.pole.subVectors(tgt, hip).cross(axis); if (this.pole.lengthSq() < 1e-6) this.pole.copy(pF); this.pole.normalize();
+      twoBone(hip, tgt, body.thigh, body.shin, this.pole, this.mid, this.end);
+      // The hip swings a thigh so far back and so far up, and the knee is a hinge that only folds one way. Past those,
+      // the thigh stops where a hip stops and the shin points at the target from there: a foot left far behind comes
+      // up off its heel, one asked for behind his back isn't reached - the leg never bends the way legs don't.
+      { const fS = this.v6.crossVectors(axis, pU).normalize(); const planted = !this.feet[s].swing && ft.pos.y < body.ankleHeight + 0.04;
+        const td = this.v4.subVectors(this.mid, hip).normalize(); const out = clamp(td.dot(axis), -0.95, 0.95); const inPlane = Math.sqrt(1 - out * out);
+        let th = Math.atan2(td.dot(fS), -td.dot(pU)); if (th < -1.6 && this.v7.subVectors(tgt, hip).dot(fS) >= 0) th += Math.PI * 2; // (raised in front, not wrapped round behind)
+        const extMax = planted ? 0.6 : 0.5, flexMax = 2.1; const thC = clamp(th, -extMax, flexMax);
+        if (thC !== th) {
+          dbg.fold = 1;
+          td.copy(fS).multiplyScalar(Math.sin(thC) * inPlane).addScaledVector(pU, -Math.cos(thC) * inPlane).addScaledVector(axis, out);
+          this.mid.copy(hip).addScaledVector(td, body.thigh);
+          const sd = this.v7.subVectors(tgt, this.mid); let sth = sd.lengthSq() > 1e-8 ? Math.atan2(sd.dot(fS), -sd.dot(pU)) : thC - 0.3;
+          let phi = thC - sth; while (phi > Math.PI) phi -= Math.PI * 2; while (phi < -Math.PI) phi += Math.PI * 2;
+          phi = clamp(phi, 0.03, 2.6); sth = thC - phi;
+          sd.copy(fS).multiplyScalar(Math.sin(sth) * inPlane).addScaledVector(pU, -Math.cos(sth) * inPlane).addScaledVector(axis, out);
+          this.end.copy(this.mid).addScaledVector(sd, body.shin);
+        }
+        this.pole.subVectors(this.mid, hip).cross(axis).normalize(); // (the kneecap: square to the thigh, on the hinge)
+      }
       aimRotation(this.v4.subVectors(this.mid, hip), this.pole, this.q1);   // thigh world
-      aimRotation(this.v4.subVectors(this.end, this.mid), this.pole, this.q2); // shin world
+      hingeRotation(this.q1, this.v4.subVectors(this.end, this.mid), this.q2); // shin world: it turns on the knee's hinge
       p.q[thigh].copy(this.qw.copy(pelvisRot).invert()).multiply(this.q1);
       p.q[shin].copy(this.qw.copy(this.q1).invert()).multiply(this.q2);
-      this.qw.setFromEuler(this.e.set(-ft.pitch, ft.yaw, ft.roll, 'YXZ')); // foot world
-      p.q[foot].copy(this.q2.invert()).multiply(this.qw);
+      // the foot: where it's asked to point, as far as an ankle goes from square to the shin
+      const kneeYaw = pelYaw + turn; const fyaw = kneeYaw + clamp(angDiff(kneeYaw, ft.yaw), -0.7, 0.7);
+      this.qw.setFromEuler(this.e.set(-ft.pitch, fyaw, ft.roll, 'YXZ')); // foot world, as asked
+      const loc = this.qa.copy(this.q2).invert().multiply(this.qw); if (loc.w < 0) loc.set(-loc.x, -loc.y, -loc.z, -loc.w);
+      const la = 2 * Math.acos(Math.min(1, loc.w)); const maxA = 0.75;
+      if (la > maxA) loc.copy(this.qb.identity().slerp(loc, maxA / la));
+      p.q[foot].copy(loc);
       p.q[toe].setFromEuler(this.e.set(ft.toe, 0, 0, 'XYZ'));
     }
-    rig.fk(p, 14, 21);
+    if (lim) for (let i = B.thighL; i <= B.toeR; i++) limit(i, atype === 'kick' ? 1.35 : 1);
+    this.shown.copy(p);
+    rig.fk(p, 0, 21);
     this.capsDirty = true;
     void h; void this.sc;
   }
 }
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3(), _hm = new THREE.Matrix4();
+/** World rotation of the lower bone of a hinge joint (knee, elbow): along `dir`, turning on the upper bone's own side
+ *  axis - so its "front" is wherever the hinge has carried it (a foot hangs toes-down behind a folded knee). */
+function hingeRotation(upper: THREE.Quaternion, dir: THREE.Vector3, out: THREE.Quaternion) {
+  _hx.set(1, 0, 0).applyQuaternion(upper); _hy.copy(dir).normalize().negate();
+  _hz.crossVectors(_hx, _hy); if (_hz.lengthSq() < 1e-8) _hz.set(0, 0, 1).applyQuaternion(upper);
+  _hz.normalize(); _hx.crossVectors(_hy, _hz).normalize();
+  _hm.makeBasis(_hx, _hy, _hz); return out.setFromRotationMatrix(_hm);
+}
+
+/** Top turning speed of each joint (rad/s). */
+const JOINT_SPEED: number[] = (() => {
+  const w: number[] = [];
+  w[B.pelvis] = 11; w[B.spine1] = w[B.spine2] = w[B.chest] = 8; w[B.neck] = w[B.head] = 6.5;
+  for (const [c, a, f, hd] of [[B.clavL, B.armL, B.foreL, B.handL], [B.clavR, B.armR, B.foreR, B.handR]]) { w[c] = 10; w[a] = 22; w[f] = 28; w[hd] = 30; }
+  for (const [t, sh, f, to] of [[B.thighL, B.shinL, B.footL, B.toeL], [B.thighR, B.shinR, B.footR, B.toeR]]) { w[t] = 20; w[sh] = 32; w[f] = 28; w[to] = 30; }
+  return w;
+})();

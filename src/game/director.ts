@@ -286,7 +286,9 @@ export class Director {
     if (keeper && !keeper.busy() && !(mt.penalty && mt.humanTeam === keeper.team) && Math.abs(keeper.pos.x - hit.lineX) < 5 && Math.abs(hit.z) < gw / 2) {
       const kp = keeperSavePlan(mt, keeper, { t: hit.t, y: hit.y, z: hit.z });
       const avail = hit.t - kp.reaction - 0.06;
-      if (kp.reachable && avail > 0.2 && kp.travel <= kp.speed * avail * 0.45 && hit.y > 0.25 && hit.y < 2) return; // a comfortable save: leave it to the keeper
+      // (off his line, a ball that's still above his reach as it passes him isn't his, however gently it's dropping in)
+      this.scratch.copyFrom(b); const over = Math.abs(keeper.pos.x - hit.lineX) > 0.5 ? this.crossing(this.scratch, keeper.pos.x) : null;
+      if (kp.reachable && avail > 0.2 && kp.travel <= kp.speed * avail * 0.45 && hit.y > 0.25 && hit.y < 2 && !(over && over.y > 2.1)) return; // a comfortable save: leave it to the keeper
     }
     // the strike goes just wrong: over the bar if it was rising high, else wide of (or, now and then, onto) the nearer post
     const s = this.scratch; const over = hit.y > gh - 0.7;
