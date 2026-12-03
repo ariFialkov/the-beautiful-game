@@ -1577,7 +1577,7 @@ export class Match {
     const rs = v2.len(r.vel);
     // (a through ball that still reaches the spot it was played to isn't lost: he eases onto it there)
     const reachesSpot = !!pa?.spot && pa.receiver === r && (!pa.run || v2.dot(v2.sub(r.pos, pa.spot), pa.run) < 1.5) // (until he's gone past it)
-      && this.predicted().some((q) => q.y < 1.2 && Math.hypot(q.x - pa.spot!.x, q.z - pa.spot!.z) < 2.5 && q.t > 0.05);
+      && this.predicted().some((q) => q.y < 1.2 && Math.hypot(q.x - pa.spot!.x, q.z - pa.spot!.z) < 2.5 && q.t > 0.05 && (q.t <= 3 || Math.hypot(q.vx, q.vz) > 4)); // (a long one still on its way after three seconds gets there with pace on it; one that only trickles there has died)
     if (rs > 2 && b.y < 1.2 && !reachesSpot) {
       const u = v2.scale(r.vel, 1 / rs); let catches = false;
       for (const q of this.predicted()) { const lead = (q.x - r.pos.x - r.vel.x * q.t) * u.x + (q.z - r.pos.z - r.vel.z * q.t) * u.z; if (lead > -0.8) { catches = true; break; } }
