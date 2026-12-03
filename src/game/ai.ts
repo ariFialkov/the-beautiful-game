@@ -53,7 +53,11 @@ export function receivePoint(m: Match, a: Agent, maxY: number, prefer?: V2 | nul
   const k = prefer ? 0.6 : 0.3 + 0.3 * Math.min(1, speed / 5);
   const opp = m.opponentsOf(a.team).agents;
   const bs = Math.hypot(m.ball.vx, m.ball.vz); const bdir = bs > 0.5 ? { x: m.ball.vx / bs, z: m.ball.vz / bs } : { x: 0, z: 0 };
-  const va = Math.min(0, v2.dot(a.vel, bdir)); const against = v2.scale(bdir, va); const side = v2.sub(a.vel, against);
+  // (a run is a run - he's being sent that way, or is going at pace: the step or two a standing man takes getting
+  // under it is not one to be kept up. Counted as one, each step moved the place he'd "be anyway" on ahead of him, and
+  // he walked away down the line of a ball played to his feet)
+  const going = prefer && v2.len(prefer) > 0.2 ? 1 : Math.max(0, Math.min(1, (speed - 2.2) / 1.5));
+  const va = Math.min(0, v2.dot(a.vel, bdir)); const against = v2.scale(bdir, va); const side = v2.scale(v2.sub(a.vel, against), going);
   let best: { p: V2; t: number } | null = null; let bc = Infinity;
   for (const q of path) {
     if (q.t < 0.08 || q.y > maxY) continue;
@@ -451,6 +455,8 @@ function attackMove(m: Match, team: TeamState, a: Agent, carrier: Agent | null, 
       else if (fb && mySide === bs && mentalityOf(m, team) >= 0 && (carrier.pos.x - a.pos.x) * dir < 14) kind = r < 0.5 ? 'overlap' : 'under';
     } else if (phase === 'central') {
       if (role === 'ST') kind = press < 3 ? (r < 0.7 ? 'drop' : 'pull') : r < 0.45 ? 'behind' : r < 0.7 ? 'pull' : 'drop';
+      // (he varies his game: never the same move twice running)
+      if (role === 'ST' && mv && mv.phase === phase && mv.kind === kind) kind = kind === 'drop' ? 'pull' : kind === 'pull' ? (press < 3 ? 'drop' : 'behind') : 'drop';
       else if (winger) kind = r < 0.5 ? 'wide' : 'inside';
       else if (role === 'CAM') kind = r < 0.7 ? 'pocket' : 'spot';
       else if (mid) kind = r < 0.3 ? 'edge' : null;

@@ -45,7 +45,8 @@ test('skill moves: each is performed from the stick, keeps the ball, and hands b
     assert.equal(seen, move, `${seq.join('')} -> ${move}`);
     let maxGap = 0; const dur = SKILLS[move].dur;
     const run = move === 'knock' || move === 'rainbow' ? { x: 0, y: 1 } : { x: 0, y: 0 }; // (a knock-on or a rainbow is chased)
-    for (let i = 0; i < Math.ceil(dur * 60) + 70; i++) { m.update(1 / 60, pad(undefined, run)); if (p.action?.type === 'skill' && !p.action.data.released) maxGap = Math.max(maxGap, v2.dist(p.pos, { x: m.ball.x, z: m.ball.z })); }
+    // (hands off the stick, but still his to play: left alone for 2 s the match would start playing for him)
+    for (let i = 0; i < Math.ceil(dur * 60) + 70; i++) { (m as any).idleTime = 0; m.update(1 / 60, pad(undefined, run)); if (p.action?.type === 'skill' && !p.action.data.released) maxGap = Math.max(maxGap, v2.dist(p.pos, { x: m.ball.x, z: m.ball.z })); }
     assert.ok(maxGap < 1.3, `${move}: the ball stayed with him through the move (${maxGap.toFixed(2)} m)`);
     assert.notEqual(p.action?.type, 'skill', `${move}: finished`);
     const d = v2.dist(p.pos, { x: m.ball.x, z: m.ball.z });

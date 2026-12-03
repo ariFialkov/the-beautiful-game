@@ -92,6 +92,9 @@ test('attacking movement: with the ball wide in the final third the box is attac
     const seen = new Map<string, Set<string>>();
     for (let i = 0; i < 60 * secs; i++) {
       me.pos = { x: D * bx, z: bz }; me.vel = { x: 0, z: 0 }; m.ball.reset(me.pos.x + D * 0.4, bz); m.ball.owner = me; m.phase = 'play'; (m as any).idleTime = 0;
+      // (he is the one on the ball throughout: a team-mate running through him as he's put back on his spot can knock
+      // it loose for a frame, and control would then pass to that team-mate - who'd stand there making no runs at all)
+      if (m.controlled !== me) (m as any).setControlled(me);
       m.update(1 / 60, pad({ shield: { ...B(), down: true } }));
       for (const a of m.teams[0].agents) { const k = attackMoveOf(a, m.time); if (k) { if (!seen.has(a.role)) seen.set(a.role, new Set()); seen.get(a.role)!.add(k); } }
     }

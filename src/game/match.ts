@@ -1160,6 +1160,9 @@ export class Match {
       const d = act.data; const u = Math.min(1, (act.t + h) / act.duration);
       const fr = skillFrame(d, u);
       d.vel = { x: (fr.body.x - a.pos.x) / h, z: (fr.body.z - a.pos.z) / h };
+      // (knocked off the move's track - two of them at it on the same spot, a body in the way - he isn't snapped back
+      // onto it in one step: that was 20 m/s and more, and he came out of the move still carrying it)
+      { const sp = Math.hypot(d.vel.x, d.vel.z); if (sp > a.maxSpeed) { d.vel.x *= a.maxSpeed / sp; d.vel.z *= a.maxSpeed / sp; } }
       a.heading = fr.heading; a.intent.steer = null; a.intent.move = { x: 0, z: 0 };
     }
   }
