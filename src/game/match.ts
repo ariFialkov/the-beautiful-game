@@ -934,10 +934,13 @@ export class Match {
       const runDir = pa && pa.receiver === me && pa.run ? pa.run : null;
       const rp = pa?.lofted ? receiveInAir(this, me, held ? move : runDir) : receivePoint(this, me, 1.5, held ? move : runDir);
       const onLine = held && v2.dist(rp.p, me.pos) > 0.5 && v2.dot(v2.norm(v2.sub(rp.p, me.pos)), v2.norm(move)) > 0.35;
-      // ...and as it arrives (the last half second) he takes it whatever the stick says: the stick then decides which
+      // ...and as it arrives (the last 0.8 s - long enough that he hasn't been walked off its line) he takes it whatever the stick says: the stick then decides which
       // way his first touch goes, not whether he gets the ball
-      const arriving = !pa?.lofted && pa?.receiver === me && rp.t < 0.5 && v2.dist(rp.p, me.pos) < 3.5 && !(input.sprint.down && v2.len(move) > 0.2 && v2.dot(v2.norm(move), v2.norm(v2.sub(rp.p, me.pos))) < -0.5);
-      if (v2.len(move) < 0.2 || stillAiming || onLine || arriving) {
+      const arriving = !pa?.lofted && pa?.receiver === me && rp.t < 0.8 && v2.dist(rp.p, me.pos) < 3.5 && !(input.sprint.down && v2.len(move) > 0.2 && v2.dot(v2.norm(move), v2.norm(v2.sub(rp.p, me.pos))) < -0.5);
+      // ...and asking for a first-time pass or shot (the button down, or already queued) is asking him to meet it: the
+      // stick is then where it's to go, not where he's to run
+      const firstTime = this.phase === 'play' && (this.queued?.agent === me || !!me.pendingKick || input.shoot.down || input.pass.down || input.through.down || input.lob.down) && !(input.sprint.down && v2.len(move) > 0.2 && v2.dist(rp.p, me.pos) > 0.5 && v2.dot(v2.norm(move), v2.norm(v2.sub(rp.p, me.pos))) < -0.5);
+      if (v2.len(move) < 0.2 || stillAiming || onLine || arriving || firstTime) {
         // a through ball is run onto (to the spot it was played into); anything else is met
         // a dying pass is met, at pace, wherever it has got to (no waiting at the spot for it to creep in)
         const dying = pa?.receiver === me && this.time - b.lastTouchTime > 0.3 && this.passFallsShort(me);
@@ -956,13 +959,21 @@ export class Match {
         const atSpot = toSpot && v2.dist(me.pos, spot!) < 2 && !this.passFallsShort(me);
         let meet = dying ? interceptPoint(this, me, pa?.lofted ? 2.3 : 1.5) : toSpot ? (atSpot ? v2.add(me.pos, v2.scale(pa!.run!, 3)) : spot!) : rp.p;
         { const lx = this.pitch.length / 2 - 1, lz = this.pitch.width / 2 - 1; meet = { x: Math.max(-lx, Math.min(lx, meet.x)), z: Math.max(-lz, Math.min(lz, meet.z)) }; } // (never runs off the pitch for it)
+        // Shaping to hit it first time: he gets to where he can strike it the way it's to go (behind the ball on that
+        // line), not just onto its path - at once, since a pass a yard off him leaves no time to spare.
+        let strikeAt: V2 | null = null;
+        if (firstTime && !dying && !toSpot && !pa?.lofted && b.speed() > 3) {
+          const dir = me.pendingKick?.dir ?? (this.queued?.agent === me ? this.queued.dir : v2.len(move) > 0.2 ? v2.norm(move) : me.heading);
+          strikeAt = this.meetPoint(me, dir); if (strikeAt) meet = strikeAt;
+        }
         const to = v2.sub(meet, me.pos); const tl = v2.len(to);
         // a ball in the air: timed to get there a beat early and attack it (waiting under a good one, hurrying to a loose one)
         const air = !!pa?.lofted && !toSpot;
         // (a through ball is run onto flat out: it's been played to be ahead of him all the way, so there is nothing to
         // wait for - only if he does get to it early does he ease to let it come)
         const ease = dying ? 1 : toSpot ? (atSpot ? 0.7 : 1) : Math.max(air ? 0.3 : 0.25, Math.min(1, tl / Math.max(0.15, rp.t - (air ? 0.3 : 0.12)) / me.maxSpeed));
-        if (tl > (air ? (rp.t < 0.45 ? 1.1 : 0.35) : 0.3)) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? !atSpot : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
+        if (strikeAt && tl > 0.12) { me.intent.move = v2.scale(v2.norm(to), Math.min(1, tl / 0.6 + 0.3)); me.intent.sprint = tl > 1; if (tl < 2.5) me.intent.face = me.heading; }
+        else if (tl > (air ? (rp.t < 0.45 ? 1.1 : 0.35) : 0.3)) { me.intent.move = v2.scale(v2.norm(to), ease); me.intent.sprint = dying ? tl > 2 : toSpot ? !atSpot : ease > 0.68; if (tl < 2.5) me.intent.face = me.heading; } else { me.intent.move = { x: 0, z: 0 }; me.intent.face = pa?.run ?? null; }
         this.receiveAssisting = true;
       }
     }
@@ -978,13 +989,34 @@ export class Match {
     // First time (FIFA style): a pass on its way to you can be played on before it arrives - press pass, through ball,
     // cross or shoot early and it's queued, then struck first time the moment the ball gets there (one-twos, one-timers).
     const incoming = !b.owner && b.lastTouchTeam === me.team && b.lastTouch !== me && (pa?.receiver === me || me.ai.expectBall > this.time);
+    // Still holding the button as the ball gets to him (winding up a shot, or a press in the last moment before it
+    // arrives): it's played first time with what has been wound up so far - no touch to control it first. While the
+    // button is down he is shaping to strike it, so he doesn't kill it either.
+    const comingToMe = !b.owner && this.phase === 'play' && !(b.lastTouch === me && this.time - b.lastTouchTime < 0.5) && (incoming || dBall < 2.6);
+    const heldKind: KickKind | null = this.heldDone ? null : input.shoot.down ? 'shoot' : input.pass.down ? 'pass' : input.through.down ? 'through' : input.lob.down ? 'lob' : null;
+    if (heldKind && comingToMe && !me.isGK && !me.pendingKick && !me.busy() && me.action?.type !== 'kick') {
+      this.firstHold = { agent: me, until: this.time + 0.15 };
+      if (!this.queued) {
+        const closing = ((me.pos.x - b.x) * b.vx + (me.pos.z - b.z) * b.vz) / Math.max(0.1, dBall);
+        const eta = closing > 0.5 ? dBall / closing : Infinity;
+        const high = this.ballAt(Math.max(0, Math.min(eta, 1.5))).y > 1.25; // (a header or a volley: it has to be shaped for sooner)
+        if (eta < (high ? 0.45 : heldKind === 'shoot' ? 0.27 : 0.23) || dBall < 1.5) {
+          const t = this.charge?.kind === heldKind ? this.charge.t : 0; const loftMod = !!input.loft?.down; const at = this.time;
+          this.queued = heldKind === 'shoot' ? { agent: me, kind: 'shoot', power: Math.min(1, Math.max(0.42, t / 0.9)), dir: aimDir, finesse: input.finesse.down && !loftMod, chip: loftMod, at }
+            : heldKind === 'pass' ? { agent: me, kind: 'pass', power: Math.min(1, Math.max(0.2, t) / 0.5), dir: aimDir, driven: input.finesse.down, at }
+            : heldKind === 'through' ? { agent: me, kind: 'through', power: Math.min(1, Math.max(0.15, t) / 0.6), dir: aimDir, lofted: loftMod, at }
+            : { agent: me, kind: 'lob', power: Math.min(1, Math.max(0.15, t) / 0.7), dir: aimDir, at };
+          this.heldDone = heldKind; this.charge = null; // (the rest of this press is spent: letting go does nothing more)
+        }
+      }
+    }
     const q = this.queued;
     if (q) {
       if (q.agent !== me || this.time - q.at > 3 || (b.owner && b.owner !== me) || b.lastTouchTeam !== me.team || this.phase !== 'play') this.queued = null;
       else if (!me.busy() && !me.pendingKick) {
         const closing = ((me.pos.x - b.x) * b.vx + (me.pos.z - b.z) * b.vz) / Math.max(0.1, dBall);
         const eta = b.owner === me ? 0 : closing > 0.5 ? dBall / closing : Infinity;
-        if (b.owner === me || dBall < 2.4 || eta < 0.5) {
+        if (b.owner === me || (!q.settle && (dBall < 2.4 || eta < 0.5))) { // (`settle`: it couldn't be met first time, so once he has it)
           this.queued = null;
           // a ball arriving above waist height is headed (or volleyed, a little lower) - the press decides what with it
           const arr = this.ballAt(Math.max(0, Math.min(eta, 1.5)));
@@ -994,6 +1026,8 @@ export class Match {
         }
       }
     }
+    // (a press that has already been played first time: nothing more comes of it, whoever you now control)
+    if (this.heldDone) { const bt = input[this.heldDone === 'shoot' ? 'shoot' : this.heldDone === 'pass' ? 'pass' : this.heldDone === 'through' ? 'through' : 'lob']; if (bt.down || bt.justReleased) { this.charge = null; if (!bt.down) this.heldDone = null; return; } this.heldDone = null; }
     // double tap (pass or through ball): the pass just asked for becomes a bounce pass (played with a hop over legs)
     if ((input.pass.justPressed || input.through.justPressed) && this.phase === 'play' && this.makeBounce(me, input.pass.justPressed ? 'pass' : 'through')) {
       if (input.pass.justPressed) this.swallowPass = true; else this.swallowThrough = true; this.charge = null; return;
@@ -1190,12 +1224,35 @@ export class Match {
   }
 
   /** A first-time pass or shot queued while the ball was on its way. */
-  queued: { agent: Agent; kind: KickKind; power: number; dir: V2; finesse?: boolean; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; at: number } | null = null;
+  queued: { agent: Agent; kind: KickKind; power: number; dir: V2; finesse?: boolean; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; at: number; settle?: boolean } | null = null;
   /** A queued action for a ball arriving at head height: the header (at goal, or on to a team-mate) it becomes. */
   headerIntent: { agent: Agent; q: NonNullable<Match['queued']>; until: number } | null = null;
   /** The release of a double-tapped pass is swallowed (the first tap's pass has become a bounce pass). */
   private swallowPass = false; private swallowThrough = false;
+  /** The player is holding a pass or shoot button as the ball comes to him: he's shaping to hit it first time. */
+  private firstHold: { agent: Agent; until: number } | null = null;
+  /** A held press that has been played first time: the button it was on, until it's let go. */
+  private heldDone: KickKind | null = null;
+  /** Where he can be standing to strike a ball that's on its way first time, towards `dir`: the first place on its path
+   *  he gets to (behind it, the way he'll hit it) by the time it does - or null, when it's going by out of his reach. */
+  private meetPoint(a: Agent, dir: V2): V2 | null {
+    for (const q of this.predicted()) {
+      if (q.t < 0.08 || q.y > 1.2) continue; if (q.t > 1.3) break;
+      const p = { x: q.x - dir.x * 0.42, z: q.z - dir.z * 0.42 };
+      const from = v2.add(a.pos, v2.scale(a.vel, Math.min(q.t, 0.3) * 0.5));
+      if (v2.dist(from, p) <= a.maxSpeed * 0.7 * q.t + 0.3) return p;
+    }
+    return null;
+  }
   private playQueued(me: Agent, q: NonNullable<Match['queued']>) {
+    // A ball going by out of his reach (played behind him, asked for too late) isn't swung at: he takes it down like
+    // any other pass, and what was asked for is played with his next touch instead.
+    const b = this.ball;
+    if (b.owner !== me && b.speed() > 3 && v2.dist(me.pos, { x: b.x, z: b.z }) > 1.0 && !this.meetPoint(me, q.dir)) {
+      this.queued = { ...q, at: this.time, settle: true }; this.firstHold = null; return;
+    }
+    // (if he had already shaped to control it, he hits it instead)
+    if (me.action && (me.action.type === 'trap' || me.action.type === 'touch') && !me.action.data?.done) me.action = null;
     // the receiver is picked now, from where everyone is at the moment of the strike
     const opts = q.kind === 'shoot' ? { finesse: q.finesse, chip: q.chip }
       : { targetAgent: this.pickPassTarget(me, q.dir, q.kind === 'through', q.kind === 'lob' || !!q.lofted, q.power) ?? undefined, driven: q.driven, lofted: q.lofted, bounce: q.bounce };
@@ -1274,15 +1331,20 @@ export class Match {
       if (a.action?.type === 'kick') continue;
       const held = mine && b.held;
       const throwing = a.throwHold; // (a throw-in: the full wind-up and heave)
-      const strike = throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13;
-      // where the ball and the player will be at the moment of the strike
-      const c = this.ballAt(strike);
+      const full = throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13;
       // (a taker stepping up to a placed ball strikes it from where he actually is, not where his run-up would carry him)
       const placed = mine && this.setPiece?.taker === a && b.speed() < 0.3;
-      const ap = placed ? v2.add(a.pos, v2.scale(a.vel, strike * 0.2)) : v2.add(a.pos, v2.scale(a.vel, strike * 0.6));
-      const r = v2.sub({ x: c.x, z: c.z }, ap);
-      const f = v2.dot(r, a.heading), lat = r.x * -a.heading.z + r.z * a.heading.x, d = v2.len(r);
-      const inReach = held || throwing || (f > -0.05 && f < 0.95 && Math.abs(lat) < 0.6 && c.y < (pk.kind === 'shoot' ? 1.25 : 1.0) && d < 1.0);
+      // where the ball and the player will be at the moment of the strike. A ball arriving first time that would be
+      // past him by the end of a full swing is met with a shorter one (a stab, a flick on) rather than missed.
+      let strike = full; let c = this.ballAt(strike); let f = 0, lat = 0, d = 0; let inReach = false;
+      for (const st of !mine && !held && !throwing && b.speed() > 3 ? [full, full * 0.7, 0.09] : [full]) {
+        strike = st; c = this.ballAt(st);
+        const ap = placed ? v2.add(a.pos, v2.scale(a.vel, st * 0.2)) : v2.add(a.pos, v2.scale(a.vel, st * 0.6));
+        const r = v2.sub({ x: c.x, z: c.z }, ap);
+        f = v2.dot(r, a.heading); lat = r.x * -a.heading.z + r.z * a.heading.x; d = v2.len(r);
+        inReach = held || throwing || (f > -0.05 && f < 0.95 && Math.abs(lat) < 0.6 && c.y < (pk.kind === 'shoot' ? 1.25 : 1.0) && d < 1.0);
+        if (inReach) break;
+      }
       if (inReach) {
         const side: Side = lat >= 0 ? 'R' : 'L'; // strike with the foot on the ball's side
         const relV = Math.hypot(b.vx - a.vel.x, b.vz - a.vel.z);
@@ -1290,8 +1352,20 @@ export class Match {
         a.startAction('kick', strike + 0.32, side === 'R' ? 1 : -1, { ...pk.opts, ...pk, strike, held, side, dir: pk.dir, contact: { x: c.x, y: c.y, z: c.z }, throwIn: throwing });
         a.intent.face = pk.dir;
       } else if (d < 4 && (!mine || this.setPiece?.taker === a || d > 1.0)) {
-        // step up to the ball (set pieces) or meet it (first-time strikes)
-        const to = v2.sub({ x: c.x - pk.dir.x * 0.45, z: c.z - pk.dir.z * 0.45 }, a.pos);
+        // step up to the ball (set pieces) or meet it (first-time strikes). A ball travelling across him isn't chased
+        // from behind: he gets to the first place on its path he can be standing when it arrives, behind it the way
+        // he's going to hit it.
+        let meet: V2 = { x: c.x - pk.dir.x * 0.45, z: c.z - pk.dir.z * 0.45 };
+        if (!mine && b.speed() > 3) {
+          const p = this.meetPoint(a, pk.dir);
+          if (p) meet = p;
+          else if (a === this.controlled && !this.autopilot && !pk.opts.clear && !this.setPiece) { // (see `playQueued`)
+            a.pendingKick = null; this.firstHold = null;
+            this.queued = { agent: a, kind: pk.kind, power: pk.power, dir: pk.dir, finesse: pk.opts.finesse, chip: pk.opts.chip, driven: pk.opts.driven, lofted: pk.opts.lofted, bounce: pk.opts.bounce, at: this.time, settle: true };
+            continue;
+          }
+        }
+        const to = v2.sub(meet, a.pos);
         a.intent.steer = v2.len(to) > 0.1 ? v2.scale(v2.norm(to), Math.min(1, v2.len(to) + 0.3)) : { x: 0, z: 0 };
         a.intent.face = pk.dir;
       }
@@ -2252,6 +2326,7 @@ export class Match {
         a.startAction('header', Math.max(0.3, plan.t * 2), 1, { contact, tc: plan.t, done: false, jump, intent: hi?.q ?? null, control: ctl && !hi && (b.lastTouchTeam === a.team || yours) });
         if (hi) { this.headerIntent = null; if (this.queued === hi.q) this.queued = null; }
       }
+      else if (this.firstHold?.agent === a && this.time < this.firstHold.until && a === this.controlled && !this.autopilot) { /* he's shaping to strike it first time: no touch to kill it */ }
       else a.startAction('trap', plan.t + 0.22, side === 'R' ? 1 : -1, { side, contact, tc: plan.t, part: plan.part, done: false, meant });
     }
   }
