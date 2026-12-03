@@ -105,7 +105,7 @@ class Viewer {
   private renderer: THREE.WebGLRenderer; private camera = new THREE.PerspectiveCamera(32, 1, 0.1, 2000); private controls: OrbitControls;
   private scene: THREE.Scene | null = null; private built: Built | null = null; private raf = 0; private last = 0; private t = 0;
   private wire = new THREE.MeshBasicMaterial({ color: 0x19f5a4, wireframe: true }); private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
-  paused = false; spin = false; private bgIndex = 0; private baseBg: THREE.Color | THREE.Texture | null = null;
+  paused = false; spin = false; private acc = 0; private bgIndex = 0; private baseBg: THREE.Color | THREE.Texture | null = null;
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); configure(this.renderer);
     this.controls = new OrbitControls(this.camera, canvas); this.controls.enableDamping = true; this.controls.dampingFactor = 0.08; this.controls.autoRotateSpeed = 1.6;
@@ -126,7 +126,8 @@ class Viewer {
   private loop = (now: number) => {
     this.raf = requestAnimationFrame(this.loop); const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
     if (!this.scene || !this.built) return;
-    if (!this.paused) { this.t += dt; try { this.built.update?.(dt, this.t, this.camera); } catch (e) { console.error(e); } }
+    // (fixed 1/60 steps, as the motion system expects, however slowly this machine draws)
+    if (!this.paused) { this.acc = Math.min(this.acc + dt, 0.1); try { while (this.acc >= 1 / 60) { this.acc -= 1 / 60; this.t += 1 / 60; this.built.update?.(1 / 60, this.t, this.camera); } } catch (e) { console.error(e); } }
     this.controls.autoRotate = this.spin; this.controls.update(); this.renderer.render(this.scene, this.camera);
   };
   reset() { this.camera.position.copy(this.home.pos); this.controls.target.copy(this.home.target); this.controls.update(); }
