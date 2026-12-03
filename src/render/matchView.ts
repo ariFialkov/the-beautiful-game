@@ -41,7 +41,7 @@ export function ballTexture(): THREE.CanvasTexture {
 
 export function makeBallMesh(radius = 0.11): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 14), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.55, metalness: 0, emissive: 0x000000 }));
-  m.castShadow = true;
+  m.name = 'ball'; m.castShadow = true;
   return m;
 }
 
@@ -58,7 +58,7 @@ export function spinBall(mesh: THREE.Object3D, axis: THREE.Vector3, rate: number
 /** Landing marker texture: a thin ring with four short ticks and a small centre dot, no outline (drawn once, large,
  *  so it stays crisp). */
 let reticleTex: THREE.CanvasTexture | null = null;
-function reticleTexture(): THREE.CanvasTexture {
+export function reticleTexture(): THREE.CanvasTexture {
   if (reticleTex) return reticleTex;
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
   g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineCap = 'round';
@@ -71,7 +71,7 @@ function reticleTexture(): THREE.CanvasTexture {
 
 /** A referee's card: rounded, glossy, with a thin white edge. */
 const cardTex: Record<string, THREE.CanvasTexture> = {};
-function cardTexture(kind: 'yellow' | 'red') {
+export function cardTexture(kind: 'yellow' | 'red') {
   if (cardTex[kind]) return cardTex[kind];
   const c = document.createElement('canvas'); c.width = 64; c.height = 88; const g = c.getContext('2d')!;
   g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect(2, 2, 60, 84, 7); g.fill();
@@ -86,7 +86,7 @@ function cardTexture(kind: 'yellow' | 'red') {
  *  of it, when he's booked. */
 const tagTex = new Map<string, THREE.CanvasTexture>();
 export function nameTagText(full: string) { const i = full.indexOf(' '); return i > 0 ? `${full[0]}. ${full.slice(i + 1)}` : full; }
-function nameTagTexture(text: string, booked: boolean) {
+export function nameTagTexture(text: string, booked: boolean) {
   const key = `${text}|${booked}`; const hit = tagTex.get(key); if (hit) return hit;
   const c = document.createElement('canvas'); c.width = 512; c.height = 64; const g = c.getContext('2d')!;
   // sleek: medium weight, a touch of tracking, no outline - just a soft shadow to lift it off the grass
@@ -104,7 +104,7 @@ function nameTagTexture(text: string, booked: boolean) {
 
 /** Free-kick aim marker: a bold gold ring and dot with a soft shadow, readable against the white net at 30 m. */
 let aimTex: THREE.CanvasTexture | null = null;
-function aimTexture(): THREE.CanvasTexture {
+export function aimTexture(): THREE.CanvasTexture {
   if (aimTex) return aimTex;
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
   g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 14;

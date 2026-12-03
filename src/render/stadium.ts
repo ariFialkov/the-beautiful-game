@@ -13,7 +13,7 @@ export class Stadium {
   private crowdBase: Float32Array | null = null;
   private crowdPhase: Float32Array | null = null;
   private excitement = 0;
-  readonly lights: THREE.Group = new THREE.Group();
+  readonly lights: THREE.Group = Object.assign(new THREE.Group(), { name: 'floodlights' });
   pitchMaterial!: THREE.MeshLambertMaterial;
   /** Natural grass (11-a-side; futsal is played on a court). */
   turf: Turf | null = null;
@@ -26,14 +26,14 @@ export class Stadium {
     const { length: L, width: W } = spec;
     // Pitch surface + surrounding grass apron
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshLambertMaterial({ color: night ? 0x1a2230 : 0x5c6670 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; this.group.add(ground);
+    ground.name = 'ground'; ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; this.group.add(ground);
     const apron = new THREE.Mesh(new THREE.PlaneGeometry(L + 30, W + 30), new THREE.MeshLambertMaterial({ color: spec.futsal ? 0x1c2a44 : 0x2a7a37 }));
-    apron.rotation.x = -Math.PI / 2; apron.position.y = -0.02; apron.receiveShadow = true;
+    apron.name = 'apron'; apron.rotation.x = -Math.PI / 2; apron.position.y = -0.02; apron.receiveShadow = true;
     this.group.add(apron);
     if (spec.futsal) {
       this.pitchMaterial = new THREE.MeshLambertMaterial({ map: pitchTexture(L, W, spec.futsal) });
       const pitch = new THREE.Mesh(new THREE.PlaneGeometry(L, W), this.pitchMaterial);
-      pitch.rotation.x = -Math.PI / 2; pitch.position.y = 0; pitch.receiveShadow = true;
+      pitch.name = 'court'; pitch.rotation.x = -Math.PI / 2; pitch.position.y = 0; pitch.receiveShadow = true;
       this.group.add(pitch);
     } else {
       this.turf = new Turf(spec, pitchTexture(L, W, false), weather, lowDetail ? 0 : 12);
@@ -49,21 +49,21 @@ export class Stadium {
 
   private buildGoal(side: number): THREE.Group {
     const { goalWidth: gw, goalHeight: gh, length: L } = this.spec;
-    const g = new THREE.Group();
+    const g = new THREE.Group(); g.name = 'goal';
     const depth = this.spec.futsal ? 1.0 : 2.2;
     const post = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const r = 0.06;
-    const mk = (geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, post); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = true; g.add(m); };
+    const mk = (name: string, geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, post); m.name = name; m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = true; g.add(m); };
     const postGeo = new THREE.CylinderGeometry(r, r, gh, 8), barGeo = new THREE.CylinderGeometry(r, r, gw + r * 2, 8), backGeo = new THREE.CylinderGeometry(r * 0.6, r * 0.6, depth, 6);
     const x = side * L / 2;
-    mk(postGeo, x, gh / 2, -gw / 2); mk(postGeo, x, gh / 2, gw / 2); mk(barGeo, x, gh, 0, Math.PI / 2);
-    mk(backGeo, x + side * depth / 2, gh - 0.3, -gw / 2, 0, Math.PI / 2); mk(backGeo, x + side * depth / 2, gh - 0.3, gw / 2, 0, Math.PI / 2);
-    mk(postGeo.clone().scale(0.6, (gh - 0.3) / gh, 0.6), x + side * depth, (gh - 0.3) / 2, -gw / 2); mk(postGeo.clone().scale(0.6, (gh - 0.3) / gh, 0.6), x + side * depth, (gh - 0.3) / 2, gw / 2);
+    mk('post', postGeo, x, gh / 2, -gw / 2); mk('post', postGeo, x, gh / 2, gw / 2); mk('crossbar', barGeo, x, gh, 0, Math.PI / 2);
+    mk('net-stay', backGeo, x + side * depth / 2, gh - 0.3, -gw / 2, 0, Math.PI / 2); mk('net-stay', backGeo, x + side * depth / 2, gh - 0.3, gw / 2, 0, Math.PI / 2);
+    mk('back-post', postGeo.clone().scale(0.6, (gh - 0.3) / gh, 0.6), x + side * depth, (gh - 0.3) / 2, -gw / 2); mk('back-post', postGeo.clone().scale(0.6, (gh - 0.3) / gh, 0.6), x + side * depth, (gh - 0.3) / 2, gw / 2);
     // Net: semi-transparent grid planes
     const net = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, wireframe: true, depthWrite: false });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(gw, gh - 0.3, Math.round(gw * 3), Math.round(gh * 3)), net); back.position.set(x + side * depth, (gh - 0.3) / 2, 0); back.rotation.y = Math.PI / 2; g.add(back);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(depth, gw, 4, Math.round(gw * 3)), net); top.position.set(x + side * depth / 2, gh - 0.15, 0); top.rotation.set(Math.PI / 2, 0, 0); g.add(top);
-    for (const z of [-1, 1]) { const sd = new THREE.Mesh(new THREE.PlaneGeometry(depth, gh - 0.15, 4, 6), net); sd.position.set(x + side * depth / 2, (gh - 0.15) / 2, z * gw / 2); g.add(sd); }
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(gw, gh - 0.3, Math.round(gw * 3), Math.round(gh * 3)), net); back.name = 'net-back'; back.position.set(x + side * depth, (gh - 0.3) / 2, 0); back.rotation.y = Math.PI / 2; g.add(back);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(depth, gw, 4, Math.round(gw * 3)), net); top.name = 'net-top'; top.position.set(x + side * depth / 2, gh - 0.15, 0); top.rotation.set(Math.PI / 2, 0, 0); g.add(top);
+    for (const z of [-1, 1]) { const sd = new THREE.Mesh(new THREE.PlaneGeometry(depth, gh - 0.15, 4, 6), net); sd.name = 'net-side'; sd.position.set(x + side * depth / 2, (gh - 0.15) / 2, z * gw / 2); g.add(sd); }
     return g;
   }
 
@@ -73,13 +73,13 @@ export class Stadium {
     const concrete = new THREE.MeshLambertMaterial({ color: this.night ? 0x4a5566 : 0x6b7684 });
     const tiers = this.spec.futsal ? 3 : 6; const tierH = 1.3, tierD = 1.6;
     const gap = this.spec.futsal ? 6 : 10;
-    const standGroup = new THREE.Group();
+    const standGroup = new THREE.Group(); standGroup.name = 'stands';
     const seatPositions: number[] = [];
     const addStand = (len: number, cx: number, cz: number, rotY: number) => {
-      const g = new THREE.Group();
+      const g = new THREE.Group(); g.name = 'stand';
       for (let t = 0; t < tiers; t++) {
         const step = new THREE.Mesh(new THREE.BoxGeometry(len, tierH, tierD), concrete);
-        step.position.set(0, tierH / 2 + t * tierH, t * tierD + tierD / 2);
+        step.name = 'tier'; step.position.set(0, tierH / 2 + t * tierH, t * tierD + tierD / 2);
         g.add(step);
         // seats
         const perRow = Math.floor(len / 0.6);
@@ -95,8 +95,8 @@ export class Stadium {
       // roof
       if (home.stadium.roof) {
         const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.4, tiers * tierD + 3), new THREE.MeshLambertMaterial({ color: 0x2a3340 }));
-        roof.position.set(0, tiers * tierH + 6, tiers * tierD / 2 + 0.5); g.add(roof);
-        for (const sx of [-1, 1]) { const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, tiers * tierH + 6, 0.6), concrete); pillar.position.set(sx * (len / 2 + 0.5), (tiers * tierH + 6) / 2, tiers * tierD + 1); g.add(pillar); }
+        roof.name = 'roof'; roof.position.set(0, tiers * tierH + 6, tiers * tierD / 2 + 0.5); g.add(roof);
+        for (const sx of [-1, 1]) { const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, tiers * tierH + 6, 0.6), concrete); pillar.name = 'roof-pillar'; pillar.position.set(sx * (len / 2 + 0.5), (tiers * tierH + 6) / 2, tiers * tierD + 1); g.add(pillar); }
       }
       g.position.set(cx, 0, cz); g.rotation.y = rotY;
       standGroup.add(g);
@@ -124,7 +124,7 @@ export class Stadium {
       crowd.setMatrixAt(i, m); crowd.setColorAt(i, color);
     }
     crowd.instanceMatrix.needsUpdate = true; if (crowd.instanceColor) crowd.instanceColor.needsUpdate = true;
-    this.crowd = crowd; this.crowdBase = base; this.crowdPhase = phase;
+    crowd.name = 'crowd'; this.crowd = crowd; this.crowdBase = base; this.crowdPhase = phase;
     this.group.add(crowd);
   }
 
@@ -137,7 +137,7 @@ export class Stadium {
       const own = textTexture(texts[k], colors[k][0], colors[k][1], 1024, 128);
       const led = rollerzBoard((['dark', 'light'] as const)[n % 2], len, h), alt = rollerzBoard('pink', len, h); this.ledScroll.add(led); this.ledScroll.add(alt);
       const mat = new THREE.MeshBasicMaterial({ map: own });
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(len, h), mat); m.position.set(x, h / 2 + 0.05, z); m.rotation.y = rotY; this.group.add(m);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(len, h), mat); m.name = 'ad-board'; m.position.set(x, h / 2 + 0.05, z); m.rotation.y = rotY; this.group.add(m);
       this.leds.push({ mat, own, led, alt, i: n++ });
     };
     const segs = 6; const segLen = (L + 4) / segs;
@@ -165,9 +165,9 @@ export class Stadium {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const h = this.spec.futsal ? 14 : 38;
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.6, h, 8), mast);
-      pole.position.set(sx * (L / 2 + 22), h / 2, sz * (W / 2 + 20)); this.lights.add(pole);
+      pole.name = 'floodlight-mast'; pole.position.set(sx * (L / 2 + 22), h / 2, sz * (W / 2 + 20)); this.lights.add(pole);
       const head = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 0.8), lamp);
-      head.position.set(sx * (L / 2 + 22), h + 1, sz * (W / 2 + 20)); head.lookAt(0, 0, 0); this.lights.add(head);
+      head.name = 'floodlight-head'; head.position.set(sx * (L / 2 + 22), h + 1, sz * (W / 2 + 20)); head.lookAt(0, 0, 0); this.lights.add(head);
     }
   }
 

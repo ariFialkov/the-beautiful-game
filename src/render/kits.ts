@@ -3,6 +3,9 @@ import type { Kit } from '@shared/teams';
 
 const cache = new Map<string, THREE.CanvasTexture>();
 
+/** Drop every cached kit, pitch and board texture (the asset catalog builds hundreds; a match never needs to). */
+export function clearKitTextures() { for (const t of cache.values()) t.dispose(); cache.clear(); }
+
 export function drawPattern(ctx: CanvasRenderingContext2D, kit: Kit, w: number, h: number) {
   ctx.fillStyle = kit.primary; ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = kit.secondary;
@@ -59,8 +62,10 @@ export function contrastColor(hex: string): string {
   return lum > 0.5 ? '#111111' : '#ffffff';
 }
 
+/** The goalkeeper shirt colours: each keeper gets the one furthest from both sides' outfield kits. */
+export const KEEPER_COLORS = ['#2bd34a', '#ff8c1a', '#f0e130', '#8e44ad', '#19f5a4'];
 export function keeperKit(home: Kit, away: Kit): Kit {
-  const options = ['#2bd34a', '#ff8c1a', '#f0e130', '#8e44ad', '#19f5a4'];
+  const options = KEEPER_COLORS;
   const dist = (a: string, b: string) => { const ca = new THREE.Color(a), cb = new THREE.Color(b); return Math.hypot(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b); };
   const best = options.map((o) => ({ o, d: Math.min(dist(o, home.primary), dist(o, away.primary), dist(o, home.secondary)) })).sort((a, b) => b.d - a.d)[0].o;
   return { primary: best, secondary: '#111111', shorts: '#111111', socks: best, pattern: 'solid' };

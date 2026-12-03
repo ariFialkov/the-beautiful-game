@@ -147,7 +147,7 @@ function injectVertex(shader: THREE.WebGLProgramParametersWithUniforms, shells: 
 }
 
 export class Turf {
-  readonly group = new THREE.Group();
+  readonly group = Object.assign(new THREE.Group(), { name: 'turf' });
   readonly base: THREE.MeshLambertMaterial;
   private shellMat: THREE.MeshLambertMaterial | null = null;
   private shells: THREE.InstancedMesh | null = null;
@@ -195,7 +195,7 @@ export class Turf {
     };
     this.base.customProgramCacheKey = () => `turf-base-${parallax}`;
     const geo = new THREE.PlaneGeometry(L, W, 1, 1); geo.rotateX(-Math.PI / 2);
-    const surf = new THREE.Mesh(geo, this.base); surf.receiveShadow = true; this.group.add(surf);
+    const surf = new THREE.Mesh(geo, this.base); surf.name = 'turf-surface'; surf.receiveShadow = true; this.group.add(surf);
     // the blades
     if (shellCount > 0) {
       const sm = new THREE.MeshLambertMaterial({ map });
@@ -228,7 +228,7 @@ export class Turf {
       const inst = new THREE.InstancedMesh(sg, sm, shellCount);
       const m4 = new THREE.Matrix4();
       for (let i = 0; i < shellCount; i++) inst.setMatrixAt(i, m4.makeTranslation(0, (this.shellH * (i + 1)) / shellCount, 0));
-      inst.instanceMatrix.needsUpdate = true; inst.receiveShadow = true; inst.frustumCulled = false;
+      inst.name = 'turf-blades'; inst.instanceMatrix.needsUpdate = true; inst.receiveShadow = true; inst.frustumCulled = false;
       this.shells = inst; this.group.add(inst);
     }
   }

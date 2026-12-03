@@ -10,6 +10,15 @@ The front end plays like a skill game: fluid player movement, dribbling, passing
 
 That build has no outcome server, so it runs the identical engine inside the browser ("DEMO" badge in the wallet): outcomes are still RTP-driven and provably fair, but the server seed, wallet and Ultimate Team club live in that browser's local storage, and the RTP can be changed from Settings without a token. Install it from the browser menu to get the full-screen PWA. For real deployments run the outcome server below.
 
+## Asset catalog
+
+**https://arifialkov.github.io/the-beautiful-game/asset-catalog/** — a reference page for anyone restyling the game: every 3D asset (players, kits, all 40 teams, the ball, the stadium and its parts, the pitch, in-world markers, weather and lighting), each with a picture, what it is made of, and what a reskin has to respect.
+
+- **Always current.** The game ships no model or image files, so the catalog has none either: each entry is built by the same code a match runs and rendered in the page. Triangle counts, draw calls, materials, textures (shown and downloadable), sizes in metres and lights are read off the live object.
+- **Search and filters.** Free-text search covers names, descriptions, facts, colours (`#19f5a4`), tags and file names (`turf.ts`); filter by category, type (mesh, instanced mesh, texture, sprite, particles, custom shader, rig, lights, animated) and where it is used (11-a-side, futsal, free kicks, menus). Sort by name, triangles or textures; switch to a table; export the lot as JSON or CSV. Filters live in the URL, so a view can be shared.
+- **Each asset opens in a viewer:** orbit, zoom, wireframe, backdrops, PNG capture, and the asset's own variants (team, kit, skin, hair, boots, height, pose and celebrations for players; day/night, detail level and weather for the venue). Below it: key facts, colour swatches, reskin notes (which sizes are gameplay and which are free), a parts table, and links to the exact lines that build it, with the code inline.
+- **Where it lives:** `asset-catalog/index.html` (the second page of the Vite build), `src/catalog/assets.ts` (the registry: add an entry here when the game gains an asset), `src/catalog/inspect.ts` (the measuring) and `src/catalog/main.ts` (the page). Run it locally with `npm run dev:client` and open `/asset-catalog/`.
+
 ## Quick start
 
 ```bash
@@ -257,6 +266,7 @@ src/render     Three.js: procedural humanoids + animation, kits, crests, stadium
 src/freekick   turn-based free-kick duel
 src/fut        Ultimate Team chemistry
 src/screens    home (highlight tape), kick off / futsal setup, live match, FUT hub, free kick, settings
+src/catalog    the asset catalog page (/asset-catalog/): asset registry, live inspector, viewer, search and filters
 tests/         unit tests + headless simulation tests
 public/        PWA manifest, service worker, icons
 ```

@@ -3,20 +3,27 @@ import type { Kit } from '@shared/teams';
 import type { PlayerCard } from '@shared/types';
 import { shirtWrapTexture } from './kits';
 import { B, BONES, Body, Pose, type Side } from '../game/skeleton';
+
+/** Bone names, by index (the scene graph carries them, for inspectors and the asset catalog). */
+export const BONE_NAMES = Object.entries(B).sort((a, b) => a[1] - b[1]).map(([k]) => k);
 import { Motion } from '../game/motion';
 import { Agent } from '../game/player';
 
-const SKIN = ['#f6d3b8', '#e8b48f', '#c98b5e', '#a66a3f', '#7a4a2b', '#4b2e1b'];
-const HAIR = ['#1a1310', '#3d2314', '#6b4a2a', '#b88a4a', '#e8d9b0'];
+/** The appearance palettes: skin tones and hair colours (a card's `look` indexes them), and boot colours. */
+export const SKIN = ['#f6d3b8', '#e8b48f', '#c98b5e', '#a66a3f', '#7a4a2b', '#4b2e1b'];
+export const HAIR = ['#1a1310', '#3d2314', '#6b4a2a', '#b88a4a', '#e8d9b0'];
+export const BOOTS = ['#111111', '#f2f2f2', '#ff4d6d', '#19f5a4', '#f7c948'];
 
 let highQuality = true;
 /** Lambert on low-end devices, physically based shading otherwise. */
 export function setHumanoidQuality(high: boolean) { highQuality = high; }
 const matCache = new Map<string, THREE.Material>();
+/** Drop the shared materials (the asset catalog builds hundreds of kits; a match never needs to). */
+export function clearHumanoidMaterials() { for (const m of matCache.values()) m.dispose(); matCache.clear(); }
 function mat(color: string, map?: THREE.Texture): THREE.Material {
   const key = `${highQuality}:${color}:${map?.uuid ?? ''}`;
   let m = matCache.get(key);
-  if (!m) { m = highQuality ? new THREE.MeshStandardMaterial({ color, map, roughness: 0.78, metalness: 0 }) : new THREE.MeshLambertMaterial({ color, map }); matCache.set(key, m); }
+  if (!m) { m = highQuality ? new THREE.MeshStandardMaterial({ color, map: map ?? null, roughness: 0.78, metalness: 0 }) : new THREE.MeshLambertMaterial({ color, map: map ?? null }); matCache.set(key, m); }
   return m;
 }
 const geo = {
@@ -52,55 +59,57 @@ export class Humanoid {
     const shirtPlain = mat('#ffffff', shirtWrapTexture(kit, kitKey, null, ''));
     const shirtNum = mat('#ffffff', shirtWrapTexture(kit, kitKey, card.number, card.shortName));
     const sleeve = mat(kit.primary); const shorts = mat(kit.shorts); const socks = mat(kit.socks);
-    const boot = mat(['#111111', '#f2f2f2', '#ff4d6d', '#19f5a4', '#f7c948'][(card.number + look.hair) % 5]);
+    const boot = mat(BOOTS[(card.number + look.hair) % 5]);
     const sole = mat('#222222'); const glove = mat(keeper ? '#f4f4f4' : SKIN[look.skin % SKIN.length]);
-    for (let i = 0; i < BONES; i++) { const g = new THREE.Group(); g.position.copy(this.body.offsets[i]); this.bones.push(g); }
+    for (let i = 0; i < BONES; i++) { const g = new THREE.Group(); g.name = BONE_NAMES[i]; g.position.copy(this.body.offsets[i]); this.bones.push(g); }
     const PARENT = [-1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 3, 10, 11, 12, 0, 14, 15, 16, 0, 18, 19, 20];
     this.root.add(this.bones[0]); for (let i = 1; i < BONES; i++) this.bones[PARENT[i]].add(this.bones[i]);
-    const add = (bone: number, m: THREE.Object3D) => { m.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); this.bones[bone].add(m); };
+    const add = (bone: number, m: THREE.Object3D, name: string) => { m.name = name; m.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); this.bones[bone].add(m); };
     const torso = (rt: number, rb: number, hgt: number, y: number, depth: number, m: THREE.Material) => { const o = new THREE.Mesh(cyl(rt * h * b, rb * h * b, hgt * h), m); o.position.y = y * h; o.scale.z = depth; return o; };
     // hips / shorts
-    add(B.pelvis, (() => { const o = new THREE.Mesh(geo.capsule, shorts); o.scale.set(0.125 * h * b, 0.09 * h * b, 0.1 * h); o.rotation.z = Math.PI / 2; o.position.y = -0.03 * h; return o; })());
+    add(B.pelvis, (() => { const o = new THREE.Mesh(geo.capsule, shorts); o.scale.set(0.125 * h * b, 0.09 * h * b, 0.1 * h); o.rotation.z = Math.PI / 2; o.position.y = -0.03 * h; return o; })(), 'shorts-hips');
     // torso in three overlapping sections so the spine can bend
-    add(B.spine1, torso(0.14, 0.13, 0.17, 0.07, 0.74, shirtPlain));
-    add(B.spine2, torso(0.155, 0.14, 0.16, 0.07, 0.72, shirtPlain));
-    add(B.chest, torso(0.18, 0.155, 0.22, 0.07, 0.68, shirtNum));
-    add(B.chest, (() => { const o = new THREE.Mesh(geo.sphere, sleeve); o.scale.set(0.17 * h * b, 0.05 * h, 0.1 * h); o.position.y = 0.18 * h; return o; })()); // shoulder line
+    add(B.spine1, torso(0.14, 0.13, 0.17, 0.07, 0.74, shirtPlain), 'shirt-waist');
+    add(B.spine2, torso(0.155, 0.14, 0.16, 0.07, 0.72, shirtPlain), 'shirt-ribs');
+    add(B.chest, torso(0.18, 0.155, 0.22, 0.07, 0.68, shirtNum), 'shirt-chest');
+    add(B.chest, (() => { const o = new THREE.Mesh(geo.sphere, sleeve); o.scale.set(0.17 * h * b, 0.05 * h, 0.1 * h); o.position.y = 0.18 * h; return o; })(), 'shoulder-line');
     // neck and head
-    add(B.neck, (() => { const o = new THREE.Mesh(cyl(0.05 * h, 0.058 * h, 0.12 * h), skin); o.position.y = 0.04 * h; return o; })());
+    add(B.neck, (() => { const o = new THREE.Mesh(cyl(0.05 * h, 0.058 * h, 0.12 * h), skin); o.position.y = 0.04 * h; return o; })(), 'neck');
     const head = new THREE.Group(); head.position.y = 0.11 * h;
-    const skull = new THREE.Mesh(geo.sphere, skin); skull.scale.set(0.098 * h, 0.12 * h, 0.108 * h); head.add(skull);
-    const nose = new THREE.Mesh(geo.sphere, skin); nose.scale.set(0.018 * h, 0.03 * h, 0.03 * h); nose.position.set(0, -0.005 * h, 0.105 * h); head.add(nose);
-    for (const s of [-1, 1]) { const ear = new THREE.Mesh(geo.sphere, skin); ear.scale.set(0.015 * h, 0.03 * h, 0.022 * h); ear.position.set(s * 0.098 * h, 0, -0.005 * h); head.add(ear); }
+    const skull = new THREE.Mesh(geo.sphere, skin); skull.name = 'skull'; skull.scale.set(0.098 * h, 0.12 * h, 0.108 * h); head.add(skull);
+    const nose = new THREE.Mesh(geo.sphere, skin); nose.name = 'nose'; nose.scale.set(0.018 * h, 0.03 * h, 0.03 * h); nose.position.set(0, -0.005 * h, 0.105 * h); head.add(nose);
+    for (const s of [-1, 1]) { const ear = new THREE.Mesh(geo.sphere, skin); ear.name = s < 0 ? 'ear-R' : 'ear-L'; ear.scale.set(0.015 * h, 0.03 * h, 0.022 * h); ear.position.set(s * 0.098 * h, 0, -0.005 * h); head.add(ear); }
     if (look.hair !== 0) {
       const hs = [0, 0.9, 1.05, 1.18, 1.0, 1.1][look.hair % 6];
-      const cap = new THREE.Mesh(geo.sphere, hair); cap.scale.set(0.104 * hs * h, (look.hair === 4 ? 0.05 : 0.085 * hs) * h, 0.115 * hs * h); cap.position.set(0, 0.045 * h, -0.012 * h); head.add(cap);
+      const cap = new THREE.Mesh(geo.sphere, hair); cap.name = 'hair'; cap.scale.set(0.104 * hs * h, (look.hair === 4 ? 0.05 : 0.085 * hs) * h, 0.115 * hs * h); cap.position.set(0, 0.045 * h, -0.012 * h); head.add(cap);
     }
-    add(B.head, head);
+    add(B.head, head, 'head');
     // arms
     for (const [arm, fore, hand] of [[B.armL, B.foreL, B.handL], [B.armR, B.foreR, B.handR]] as const) {
-      add(arm, (() => { const o = new THREE.Mesh(geo.sphere, sleeve); o.scale.setScalar(0.064 * h); return o; })());
-      add(arm, (() => { const o = new THREE.Mesh(cyl(0.064 * h, 0.056 * h, 0.15 * h), keeper ? sleeve : sleeve); o.position.y = -0.07 * h; return o; })());
-      add(arm, capsule(0.046 * h, 0.17 * h, keeper ? sleeve : skin, -0.19 * h));
-      add(fore, capsule(0.041 * h, 0.18 * h, keeper ? sleeve : skin, -0.12 * h, (o) => { o.scale.x = 1.08; }));
-      add(hand, (() => { const o = new THREE.Mesh(geo.sphere, glove); o.scale.set(0.045 * h * (keeper ? 1.35 : 1), 0.07 * h * (keeper ? 1.25 : 1), 0.028 * h * (keeper ? 1.4 : 1)); o.position.y = -0.055 * h; return o; })());
+      const sd = arm === B.armL ? 'L' : 'R';
+      add(arm, (() => { const o = new THREE.Mesh(geo.sphere, sleeve); o.scale.setScalar(0.064 * h); return o; })(), `shoulder-${sd}`);
+      add(arm, (() => { const o = new THREE.Mesh(cyl(0.064 * h, 0.056 * h, 0.15 * h), keeper ? sleeve : sleeve); o.position.y = -0.07 * h; return o; })(), `sleeve-${sd}`);
+      add(arm, capsule(0.046 * h, 0.17 * h, keeper ? sleeve : skin, -0.19 * h), `upper-arm-${sd}`);
+      add(fore, capsule(0.041 * h, 0.18 * h, keeper ? sleeve : skin, -0.12 * h, (o) => { o.scale.x = 1.08; }), `forearm-${sd}`);
+      add(hand, (() => { const o = new THREE.Mesh(geo.sphere, glove); o.scale.set(0.045 * h * (keeper ? 1.35 : 1), 0.07 * h * (keeper ? 1.25 : 1), 0.028 * h * (keeper ? 1.4 : 1)); o.position.y = -0.055 * h; return o; })(), keeper ? `glove-${sd}` : `hand-${sd}`);
     }
     // legs
     for (const [thigh, shin, foot] of [[B.thighL, B.shinL, B.footL], [B.thighR, B.shinR, B.footR]] as const) {
-      add(thigh, (() => { const o = new THREE.Mesh(cyl(0.098 * h * b, 0.088 * h * b, 0.22 * h), shorts); o.position.y = -0.08 * h; return o; })());
-      add(thigh, capsule(0.075 * h * b, 0.24 * h, skin, -0.3 * h));
-      add(shin, capsule(0.058 * h, 0.06 * h, skin, -0.02 * h));
-      add(shin, (() => { const o = new THREE.Mesh(cyl(0.062 * h, 0.046 * h, 0.34 * h), socks); o.position.y = -0.22 * h; o.scale.z = 1.1; return o; })());
+      const sd = thigh === B.thighL ? 'L' : 'R';
+      add(thigh, (() => { const o = new THREE.Mesh(cyl(0.098 * h * b, 0.088 * h * b, 0.22 * h), shorts); o.position.y = -0.08 * h; return o; })(), `shorts-leg-${sd}`);
+      add(thigh, capsule(0.075 * h * b, 0.24 * h, skin, -0.3 * h), `thigh-${sd}`);
+      add(shin, capsule(0.058 * h, 0.06 * h, skin, -0.02 * h), `knee-${sd}`);
+      add(shin, (() => { const o = new THREE.Mesh(cyl(0.062 * h, 0.046 * h, 0.34 * h), socks); o.position.y = -0.22 * h; o.scale.z = 1.1; return o; })(), `sock-${sd}`);
       add(foot, (() => { const g = new THREE.Group();
-        const upper = new THREE.Mesh(geo.capsule, boot); upper.scale.set(0.045 * h, 0.085 * h, 0.04 * h); upper.rotation.x = Math.PI / 2; upper.position.set(0, -0.035 * h, 0.05 * h); g.add(upper);
-        const s = new THREE.Mesh(geo.capsule, sole); s.scale.set(0.047 * h, 0.092 * h, 0.015 * h); s.rotation.x = Math.PI / 2; s.position.set(0, -0.07 * h, 0.05 * h); g.add(s);
-        return g; })());
+        const upper = new THREE.Mesh(geo.capsule, boot); upper.name = 'boot-upper'; upper.scale.set(0.045 * h, 0.085 * h, 0.04 * h); upper.rotation.x = Math.PI / 2; upper.position.set(0, -0.035 * h, 0.05 * h); g.add(upper);
+        const s = new THREE.Mesh(geo.capsule, sole); s.name = 'boot-sole'; s.scale.set(0.047 * h, 0.092 * h, 0.015 * h); s.rotation.x = Math.PI / 2; s.position.set(0, -0.07 * h, 0.05 * h); g.add(s);
+        return g; })(), `boot-${sd}`);
     }
     // blob shadow and selection ring live on the root (not on the bones)
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false }));
-    this.shadow.rotation.x = -Math.PI / 2; this.shadow.position.y = 0.033; // (above the grass tips) this.shadow.scale.set(0.42, 0.42, 1); this.root.add(this.shadow);
+    this.shadow.name = 'blob-shadow'; this.shadow.rotation.x = -Math.PI / 2; this.shadow.position.y = 0.033; this.shadow.scale.set(0.42, 0.42, 1); this.root.add(this.shadow); // (just above the grass tips)
     this.selectRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.7, 28), new THREE.MeshBasicMaterial({ color: 0x19f5a4, transparent: true, opacity: 0.9, depthWrite: false }));
-    this.selectRing.rotation.x = -Math.PI / 2; this.selectRing.position.y = 0.037; this.selectRing.visible = false; this.root.add(this.selectRing);
+    this.selectRing.name = 'select-ring'; this.selectRing.rotation.x = -Math.PI / 2; this.selectRing.position.y = 0.037; this.selectRing.visible = false; this.root.add(this.selectRing);
     // the rest pose until the first update
     this.applyPose(new Pose().copy((() => { const p = new Pose(); p.pelvis.copy(this.body.offsets[B.pelvis]); return p; })()));
   }
