@@ -195,8 +195,8 @@ function setPieceDecision(m: Match, team: TeamState, a: Agent, skill: number): b
       break;
     }
     case 'throw': {
-      const target = bestTeammate(m, team, a, (t) => !t.isGK && v2.dist(t.pos, a.pos) < 20, (t) => restartScore(m, team, a, t, opp) - v2.dist(t.pos, a.pos) * 0.05);
-      if (target) { m.startKick(a, v2.dist(target.pos, a.pos) > 9 && !m.pitch.futsal ? 'lob' : 'pass', 0.6, v2.norm(v2.sub(target.pos, a.pos)), { targetAgent: target, botSkill: skill }); return true; }
+      const target = bestTeammate(m, team, a, (t) => !t.isGK && v2.dist(t.pos, a.pos) < m.throwRange(a), (t) => restartScore(m, team, a, t, opp) - v2.dist(t.pos, a.pos) * 0.05);
+      if (target) { m.startKick(a, v2.dist(target.pos, a.pos) > 16 && !m.pitch.futsal ? 'lob' : 'pass', 0.6, v2.norm(v2.sub(target.pos, a.pos)), { targetAgent: target, botSkill: skill }); return true; }
       break;
     }
     case 'kickoff': {
@@ -615,6 +615,8 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
     // a corner: everyone to his part in it (the box, the posts, his man), until the box breaks up after the delivery
     let corner = false;
     if (a !== chaser) { const cs = m.cornerSpot(a); if (cs) { t = cs.t; sprint = cs.sprint; fixed = true; corner = true; a.ai.mode = m.corner?.marks.has(a) ? 'mark' : 'shape'; } }
+    // a throw-in: the men who offer themselves go to their spots (short up the line, inside, behind, and one further in)
+    if (!corner && a !== chaser) { const ts = m.throwSpot(a); if (ts) { t = ts; sprint = v2.dist(a.pos, ts) > 5; fixed = true; a.ai.mode = 'support'; } }
     // a shooting free kick: the forwards and midfielders gather on the edge of the six-yard box for the rebound
     if (m.freeKick?.direct && m.freeKick.team === team.index && a !== m.freeKick.taker && a.home.x > -0.3) { const gx = team.attackDir * (m.pitch.length / 2 - (futsal ? 4 : 9)); t = { x: gx, z: a.home.z * (futsal ? 3 : 7) }; }
     targets.set(a, { t, sprint, fixed, arrive, corner });

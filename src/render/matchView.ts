@@ -114,6 +114,29 @@ export function aimTexture(): THREE.CanvasTexture {
   aimTex = new THREE.CanvasTexture(c); aimTex.anisotropy = 4; aimTex.premultiplyAlpha = true; return aimTex;
 }
 
+/** Set-piece target marker (where a corner is aimed; who a throw-in is for): a filled gold disc with a heavy ring and
+ *  a centre dot, drawn on the grass - bold enough to read from the low corner camera 50 m away, and gold so it can't
+ *  be mistaken for the white landing marker. */
+let targetTex: THREE.CanvasTexture | null = null;
+export function targetTexture(): THREE.CanvasTexture {
+  if (targetTex) return targetTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(255, 210, 63, 0.38)'; g.beginPath(); g.arc(128, 128, 104, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 30; g.beginPath(); g.arc(128, 128, 104, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = '#fff3c4'; g.beginPath(); g.arc(128, 128, 26, 0, Math.PI * 2); g.fill();
+  targetTex = new THREE.CanvasTexture(c); targetTex.anisotropy = 8; targetTex.premultiplyAlpha = true; return targetTex;
+}
+/** The pointer that floats over the set-piece target (a gold chevron, the same size on screen at any distance). */
+let pointerTex: THREE.CanvasTexture | null = null;
+export function pointerTexture(): THREE.CanvasTexture {
+  if (pointerTex) return pointerTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!;
+  g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 8; g.shadowOffsetY = 2;
+  g.fillStyle = '#ffd23f'; g.beginPath(); g.moveTo(18, 26); g.lineTo(110, 26); g.lineTo(64, 104); g.closePath(); g.fill();
+  g.shadowColor = 'transparent'; g.fillStyle = '#fff3c4'; g.beginPath(); g.moveTo(44, 38); g.lineTo(84, 38); g.lineTo(64, 72); g.closePath(); g.fill();
+  pointerTex = new THREE.CanvasTexture(c); pointerTex.colorSpace = THREE.SRGBColorSpace; return pointerTex;
+}
+
 /** Pack a drawn pose (with its place on the pitch) into a flat array, and back. */
 function packPose(x: number, z: number, ang: number, p: Pose): Float32Array {
   const n = p.q.length; const out = new Float32Array(6 + n * 4);
@@ -151,6 +174,10 @@ export class MatchView {
   private replay: { frames: MatchView['rec']; tau: number; t1: number; goalT: number; side: number; shot: number; onEnd: () => void } | null = null;
   private poseA = new Pose(); private poseB = new Pose();
   /** Free kicks: the aim marker on the goal, and whether the third-person free-kick camera is on. */
+  /** The set-piece target on the grass: the corner's landing spot, or the man a throw-in is going to. */
+  private targetMark: THREE.Mesh; private targetAlpha = 0; private targetPointer: THREE.Sprite;
+  /** The corner camera (behind the flag, looking across the box): the corner it's on, and when it was delivered. */
+  private cornerCam: { plan: object; taker: Agent; cam: THREE.Vector3; look: THREE.Vector3; struck: number } | null = null;
   private aimMark: THREE.Mesh; private fkCam: object | null = null; private fkSide = 0; private penFk: { src: object; fk: any } | null = null;
 
   /** Booked players carry a small yellow card over their head; a card being shown pops up over the offender. */
@@ -200,6 +227,12 @@ export class MatchView {
     this.aimMark = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: aimTexture(), transparent: true, premultipliedAlpha: true, opacity: 0.95, depthWrite: false, depthTest: false }));
     this.aimMark.renderOrder = 3; this.aimMark.visible = false; this.aimMark.scale.set(1.1, 1.1, 1);
     this.scene.add(this.aimMark);
+    this.targetMark = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: targetTexture(), transparent: true, premultipliedAlpha: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+    this.targetMark.name = 'target-mark'; this.targetMark.rotation.x = -Math.PI / 2; this.targetMark.position.y = 0.04; this.targetMark.renderOrder = 2; this.targetMark.visible = false;
+    this.scene.add(this.targetMark);
+    this.targetPointer = new THREE.Sprite(new THREE.SpriteMaterial({ map: pointerTexture(), transparent: true, depthTest: false, sizeAttenuation: false, opacity: 0 }));
+    this.targetPointer.name = 'target-pointer'; this.targetPointer.center.set(0.5, 0.2); this.targetPointer.scale.set(0.045, 0.045, 1); this.targetPointer.renderOrder = 4; this.targetPointer.visible = false;
+    this.scene.add(this.targetPointer);
     this.rig = new CameraRig(stage.camera, match.pitch.length, match.pitch.width);
     this.rig.heightMul = state.settings.cameraHeight;
     this.rig.setFixed(new THREE.Vector3(0, 12, -(match.pitch.width / 2 + 9)), new THREE.Vector3(0, 0.4, -3));
@@ -207,7 +240,8 @@ export class MatchView {
       if (e.type === 'goal') this.stadium.cheer(1); if (e.type === 'post' || e.type === 'save') this.stadium.cheer(0.5);
       if (e.type === 'foul' && e.card) this.showCard(e.by, e.card);
       // a corner: the players are placed in the box straight away, so cut to it (as a broadcast does)
-      if (e.type === 'setpiece' && e.kind === 'corner' && !this.replay) { const b = match.ball; this.rig.snapBroadcast(new THREE.Vector3(b.x * 0.9, 0.1, b.z * 0.55)); }
+      // (with nobody playing - the highlights tape - the match camera frames the box; a human gets the corner camera)
+      if (e.type === 'setpiece' && e.kind === 'corner' && !this.replay) this.rig.snapBroadcast(this.cornerFocus());
     });
   }
 
@@ -311,11 +345,13 @@ export class MatchView {
     const sh = Math.max(0.3, 1 - (by - b.radius) * 0.25); this.ballShadow.scale.set(sh, sh, 1);
     (this.ballShadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * sh;
     this.updateReticle(dt);
+    this.updateTarget(dt, time);
     this.updateCards(dt);
     this.updateTags();
 
     // Camera: ball-driven broadcast framing, biased toward the direction of play of the team in possession.
-    const target = new THREE.Vector3(bx, by, bz);
+    // (a corner waiting to be taken: the box is the picture, not the ball on the quadrant)
+    const target = m.corner && m.setPiece?.kind === 'corner' ? this.cornerFocus() : new THREE.Vector3(bx, by, bz);
     const owner = b.owner;
     const playDir = owner ? m.teams[owner.team].attackDir * (owner.isGK ? 0.4 : 1) : 0;
     const lead = new THREE.Vector3(playDir, 0, 0);
@@ -330,6 +366,7 @@ export class MatchView {
       this.rig.moveTo(dt, cam, sp.setY(0.95), 0.6, 0.9);
     } else if (this.cinematic) this.rig.cinematic(dt, target, new THREE.Vector3(b.vx, 0, b.vz).normalize(), time);
     else if (this.freeKickCamera(dt, target)) { /* third person behind the free-kick taker */ }
+    else if (this.cornerCamera(dt, new THREE.Vector3(bx, by, bz))) { /* behind the corner flag, looking across the box */ }
     else { this.rig.endDir = m.teams[m.humanTeam ?? 0].attackDir; this.rig.update(dt, target, lead, time); this.mapBasis = groundBasis(this.stage.camera); }
     // controls follow the camera so left/right/up/down always match the screen
     m.controlBasis = groundBasis(this.stage.camera);
@@ -347,7 +384,7 @@ export class MatchView {
     const t0 = Math.max(frames[0].t, goalT - 6);
     const gf = frames.reduce((a, f) => (Math.abs(f.t - goalT) < Math.abs(a.t - goalT) ? f : a));
     this.replay = { frames, tau: t0, t1: frames[frames.length - 1].t, goalT, side: Math.sign(gf.ball[0]) || 1, shot: -1, onEnd };
-    this.reticle.visible = false; this.aimMark.visible = false;
+    this.reticle.visible = false; this.aimMark.visible = false; this.targetMark.visible = false; this.targetPointer.visible = false; this.cornerCam = null;
     for (const tg of this.tags) tg.sprite.visible = false; if (this.bar) this.bar.bg.visible = this.bar.fill.visible = false; if (this.shown) this.shown.sprite.visible = false;
     return true;
   }
@@ -378,7 +415,7 @@ export class MatchView {
     const sp = Math.hypot(B.ball[0] - A.ball[0], B.ball[1] - A.ball[1], B.ball[2] - A.ball[2]) / Math.max(1e-3, B.t - A.t);
     if (sp > 0.3) spinBall(this.ball, this.spinAxis.set(B.ball[2] - A.ball[2], 0, -(B.ball[0] - A.ball[0])).normalize(), (sp * rate) / m.ball.radius, dt);
     this.ball.position.set(bx, by, bz); this.ballShadow.position.set(bx, 0.034, bz);
-    this.reticle.visible = false; this.aimMark.visible = false;
+    this.reticle.visible = false; this.aimMark.visible = false; this.targetMark.visible = false; this.targetPointer.visible = false;
     // cameras: side-on and low, following the ball; then behind the goal for the finish
     const L = m.pitch.length, W = m.pitch.width; const sc = m.pitch.futsal ? 0.55 : 1;
     const ball = new THREE.Vector3(bx, by, bz);
@@ -429,6 +466,61 @@ export class MatchView {
       this.aimMark.lookAt(this.stage.camera.position);
     }
     return true;
+  }
+
+  /** The middle of the picture at a corner: the near half of the penalty area (so the goal, the box and the taker's
+   *  side of it are all in shot). */
+  private cornerFocus(): THREE.Vector3 {
+    const m = this.match; const b = m.ball; const { length: L, width: W, futsal } = m.pitch;
+    return new THREE.Vector3(Math.sign(b.x || 1) * (L / 2 - (futsal ? 5 : 10)), 0.1, Math.sign(b.z || 1) * W * (futsal ? 0.12 : 0.16));
+  }
+  /** The corner camera (FIFA style), for a corner you take or defend: it cuts to a high seat behind the corner flag,
+   *  looking across the goalmouth with the whole box in shot - the taker in the foreground, the marker for where the
+   *  cross will land in the middle. It stays on the delivery until someone gets to the ball, then blends back to the
+   *  match camera. Returns false when the match camera should run. */
+  private cornerCamera(dt: number, ball: THREE.Vector3): boolean {
+    const m = this.match; const c = m.corner; const sp = m.setPiece;
+    const pending = c && sp?.kind === 'corner' && m.humanTeam !== null && (m.phase === 'restart' || m.phase === 'play') ? c : null;
+    if (pending && this.cornerCam?.plan !== pending) {
+      const { length: L, width: W, futsal } = m.pitch; const k = futsal ? 0.42 : 1;
+      const dx = Math.sign(sp!.pos.x) || 1, dz = Math.sign(sp!.pos.z) || 1; const gx = dx * L / 2;
+      // (in the gap behind the touchline - over the front rows on the big pitch - and a little infield of the goal line)
+      const cam = new THREE.Vector3(gx - dx * 3.5 * k, futsal ? 4.2 : 7, dz * (W / 2 + (futsal ? 5.5 : 14)));
+      const look = new THREE.Vector3(gx - dx * 10.5 * k, 0.5, dz * W * 0.08);
+      this.cornerCam = { plan: pending, taker: pending.taker, cam, look, struck: -1 };
+      this.rig.cutTo(cam, look);
+    }
+    const cc = this.cornerCam; if (!cc) return false;
+    const look = cc.look.clone();
+    if (pending) {
+      // lean a little toward where it's being aimed (the marker never leaves the picture)
+      if (m.controlled === pending.taker && !m.autopilot) { look.x += (pending.aim.x - pending.home.x) * 0.25; look.z += (pending.aim.z - pending.home.z) * 0.12; }
+    } else {
+      // delivered: stay with it until someone gets to the ball (or it has plainly gone elsewhere)
+      if (cc.struck < 0) cc.struck = m.time;
+      const b = m.ball; const met = b.lastTouch !== cc.taker && m.time - b.lastTouchTime > 0.35;
+      if (m.phase !== 'play' || met || m.time - cc.struck > 3 || this.cinematic) { this.cornerCam = null; this.rig.softBlend(1.4); return false; }
+      look.lerp(ball, 0.4);
+    }
+    this.rig.moveTo(dt, cc.cam, look, pending ? 0.3 : 0.45, m.pitch.futsal ? 0.95 : 0.7);
+    return true;
+  }
+  /** The gold set-piece target on the grass. At a corner you're taking: where the cross will land (it follows the
+   *  stick and springs back to the penalty spot). At your throw-in: under the team-mate it's going to. */
+  private updateTarget(dt: number, time: number) {
+    const m = this.match; const me = m.controlled; const sp = m.setPiece; const al = m.alpha;
+    let at: { x: number; z: number } | null = null; let size = 2.2; let high = 2.35;
+    if (sp && me && sp.taker === me && !m.autopilot && m.humanTeam !== null && (m.phase === 'restart' || m.phase === 'play') && !this.cinematic) {
+      if (sp.kind === 'corner' && m.corner?.taker === me) { at = m.corner.aim; size = m.pitch.futsal ? 2.2 : 3.4; }
+      else if (sp.kind === 'throw' && m.throwPlan?.target) { const t = m.throwPlan.target; at = { x: t.prevPos.x + (t.pos.x - t.prevPos.x) * al, z: t.prevPos.z + (t.pos.z - t.prevPos.z) * al }; size = 2.0; high = 2.25; }
+    }
+    const want = at ? 1 : 0; this.targetAlpha += (want - this.targetAlpha) * Math.min(1, dt * (want ? 14 : 9));
+    if (at) {
+      const s = size * (1 + 0.06 * Math.sin(time * 6)); this.targetMark.position.set(at.x, 0.04, at.z); this.targetMark.scale.set(s, s, 1);
+      this.targetPointer.position.set(at.x, high + 0.12 * Math.sin(time * 5), at.z); // (bobbing over the spot, clear of the heads)
+    }
+    (this.targetMark.material as THREE.MeshBasicMaterial).opacity = this.targetAlpha * 0.95; this.targetMark.visible = this.targetAlpha > 0.02;
+    this.targetPointer.material.opacity = this.targetAlpha; this.targetPointer.visible = this.targetAlpha > 0.02;
   }
 
   /** Where (and how soon) a ball in the air will land, from a full simulation of its flight; the marker glides to

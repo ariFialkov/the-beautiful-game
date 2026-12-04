@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Kit, type KitPattern, type Team } from '@shared/teams';
 import type { PlayerCard } from '@shared/types';
 import { Humanoid, juggleBallHeight, setHumanoidQuality, BONE_NAMES, SKIN, HAIR, BOOTS } from '../render/humanoid';
-import { makeBallMesh, reticleTexture, cardTexture, nameTagTexture, aimTexture, nameTagText } from '../render/matchView';
+import { makeBallMesh, reticleTexture, cardTexture, nameTagTexture, aimTexture, nameTagText, targetTexture, pointerTexture } from '../render/matchView';
 import { Stadium } from '../render/stadium';
 import { Turf } from '../render/turf';
 import { pitchTexture, keeperKit, shirtWrapTexture, KEEPER_COLORS } from '../render/kits';
@@ -140,6 +140,8 @@ const SRC = {
   cards: { file: 'src/render/matchView.ts', find: 'export function cardTexture', label: 'Card texture', lines: 11 },
   tags: { file: 'src/render/matchView.ts', find: 'export function nameTagTexture', label: 'Name tag texture', lines: 16 },
   aim: { file: 'src/render/matchView.ts', find: 'export function aimTexture', label: 'Aim marker texture', lines: 10 },
+  target: { file: 'src/render/matchView.ts', find: 'export function targetTexture', label: 'Set-piece target and pointer textures', lines: 18 },
+  targetUse: { file: 'src/render/matchView.ts', find: 'private updateTarget', label: 'Where the target is placed (corners, throw-ins)', lines: 40 },
   view: { file: 'src/render/matchView.ts', find: 'constructor(private stage: Stage, public match: Match, night: boolean)', label: 'Match scene set-up (weather tints, markers)', lines: 40 },
   weather: { file: 'src/render/weather.ts', find: 'export class WeatherFx', label: 'Rain and snow', lines: 26 },
   lighting: { file: 'src/render/scene.ts', find: 'export function makeLighting', label: 'Match lighting', lines: 22 },
@@ -446,6 +448,12 @@ export function buildCatalog(): AssetDef[] {
       const a = flat(aimTexture(), 1.1, 1.1, { transparent: true, premultipliedAlpha: true, opacity: 0.95, depthWrite: false }); a.name = 'aim-mark (match)'; a.position.set(-0.75, 0.9, 0); g.add(a);
       const r = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 24), new THREE.MeshBasicMaterial({ color: 0x19f5a4, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide })); r.name = 'aim-ring (Free Kick mode)'; r.position.set(0.9, 0.9, 0); g.add(r);
       return { object: g, env: 'own', floor: false, view: [0, 0, 1], zoom: 0.8 }; }));
+  list.push(marker('set-piece-target', 'Set-piece target and pointer', 'A gold disc on the grass with a chevron floating over it: where your corner will land, or who your throw-in is for.', ['Taking a corner, the disc is the landing point of the cross: the stick moves it around the box and it springs back to the penalty spot. Taking a throw-in, it sits under the team-mate the throw is for. The pointer is drawn at a fixed size on screen, so it stays readable from the low camera behind the corner flag where the disc is seen almost edge-on.'],
+    [['Disc', 'Plane 1 × 1 m, scaled to 3.4 m (corner), 2.2 m (futsal corner) or 2.0 m (throw-in)'], ['Disc texture', '256 × 256 px: translucent gold fill, a bold gold ring and a pale centre dot'], ['Pointer', 'Sprite, 128 × 128 px gold chevron, constant screen size (no size attenuation)'], ['Pointer height', '2.35 m over the corner target · 2.25 m over a throw-in receiver'], ['Height', '4 cm above the pitch, polygon offset −3, no depth write'], ['Hidden', 'in replays and whenever you are not the taker']],
+    ['Keep the disc filled, not just an outline: from the corner camera it is viewed at a grazing angle and a thin ring disappears.', 'The pointer has to read against crowd, grass and kits alike; the dark edge around the gold is doing that work.'], [SRC.target, SRC.targetUse], ['target', 'corner', 'throw-in', 'cross', 'set piece', 'pointer'], ['11-a-side', 'futsal'], ['mesh', 'texture'],
+    () => { const g = new THREE.Group(); patch(g, 2.6); const m = flat(targetTexture(), 3.4, 3.4, { transparent: true, premultipliedAlpha: true, opacity: 0.95, depthWrite: false }); m.name = 'target-mark'; m.rotation.x = -Math.PI / 2; m.position.y = 0.04; g.add(m);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: pointerTexture(), transparent: true, depthWrite: false })); sp.name = 'target-pointer'; sp.scale.setScalar(0.9); sp.position.y = 2.35; g.add(sp);
+      return { object: g, env: 'studio', floor: false, view: [0.2, 0.55, 1], zoom: 0.8 }; }));
   list.push(marker('selection-and-shadows', 'Selection ring and blob shadows', 'The ring under the player you control, and the flat shadows used under players and the ball.', ['The ring is green for the player you control and gold when the game is steering him for you. Blob shadows replace real shadow maps on low quality; the ball always has one, so its height reads even in mid-air.'],
     [['Selection ring', 'RingGeometry r 0.55–0.70 m, 28 segments, 90% opacity'], ['Ring colours', 'you #19f5a4 · assisted #f7c948'], ['Player shadow', 'Circle r 0.42 m, black 32%'], ['Ball shadow', 'Circle r 0.12 m, black 35%'], ['Heights', '3.3–3.7 cm above the pitch, no depth write']],
     ['Flat colours and primitives: restyle as textured quads (a soft radial shadow, a patterned ring) with the same radii so they still sit under the feet.'], [{ file: 'src/render/humanoid.ts', find: '// blob shadow and selection ring', label: 'Player shadow and ring', lines: 5 }, { file: 'src/render/matchView.ts', find: 'this.ballShadow = new THREE.Mesh', label: 'Ball shadow', lines: 3 }], ['cursor', 'controlled player', 'shadow', 'ring'], ['11-a-side', 'futsal', 'free kicks'], ['mesh'],

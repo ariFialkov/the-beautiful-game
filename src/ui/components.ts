@@ -125,6 +125,21 @@ export function freeKickHint(direct: boolean): string {
     : `WASD ${aim} · U / O curl · Hold L for power, release to strike · K pass · J cross · I through`;
 }
 
+/** Taking a corner: the marker, the cross, the short option. */
+export function cornerHint(): string {
+  const l = input.buttonLabels();
+  return input.lastSource === 'gamepad' ? `Stick moves the target (springs back to the spot) · ${l.lob} Cross: tap floated, hold driven · ${l.switch} call a man short · ${l.pass} Pass to him`
+    : input.lastSource === 'touch' ? 'Drag to move the target (it springs back to the spot) · Cross: tap floated, hold driven · Short calls a man over · Pass rolls it to him'
+    : 'WASD moves the target (springs back to the spot) · J cross: tap floated, hold driven · U call a man short · K pass to him';
+}
+/** Taking a throw-in: who it's for, the throw, the long throw. */
+export function throwHint(): string {
+  const l = input.buttonLabels();
+  return input.lastSource === 'gamepad' ? `Stick picks who it's for (marked in gold) · ${l.pass} Throw to feet (hold: the further man) · ${l.lob} Long throw`
+    : input.lastSource === 'touch' ? "Drag to pick who it's for (marked in gold) · Throw to feet (hold: the further man) · Long for the long throw"
+    : "WASD picks who it's for (marked in gold) · K throw to feet (hold: the further man) · J long throw";
+}
+
 /** A settings toggle that cycles through options on click (works with the focus/gamepad navigation). */
 export function cycleToggle<T extends string>(label: string, options: Array<{ id: T; label: string }>, get: () => T, set: (v: T) => void): HTMLButtonElement {
   const b = document.createElement('button'); b.className = 'toggle'; b.setAttribute('data-focus', '');

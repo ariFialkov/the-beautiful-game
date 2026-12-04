@@ -23,6 +23,8 @@ export class TouchControls {
   private labels = {
     attack: { shoot: 'Shoot', pass: 'Pass', through: 'Through', lob: 'Cross' },
     defend: { shoot: 'Tackle', pass: 'Press', through: 'Switch', lob: 'Slide' },
+    corner: { shoot: 'Cross', pass: 'Pass', through: 'Short', lob: 'Cross' },
+    throw: { shoot: 'Long', pass: 'Throw', through: 'Throw', lob: 'Long' },
   };
 
   constructor(private parent: HTMLElement) {
@@ -120,7 +122,13 @@ export class TouchControls {
   }
   setDefending(d: boolean) {
     if (d === this.defending) return; this.defending = d; this.el.classList.toggle('defending', d);
-    const labels = d ? this.labels.defend : this.labels.attack;
+    this.relabel();
+  }
+  /** Your corner or throw-in: the buttons are named for what they do there (Cross / Pass / Short; Throw / Long). */
+  private setPiece: 'corner' | 'throw' | null = null;
+  setSetPiece(k: 'corner' | 'throw' | null) { if (k === this.setPiece) return; this.setPiece = k; this.relabel(); }
+  private relabel() {
+    const labels = this.setPiece ? this.labels[this.setPiece] : this.defending ? this.labels.defend : this.labels.attack;
     for (const [k, v] of Object.entries(labels)) { const s = this.buttons[k]?.querySelector('span'); if (s) s.textContent = v; }
   }
   show(on: boolean) { this.el.classList.toggle('on', on); this.parent.classList.toggle('touch-ui', on); }

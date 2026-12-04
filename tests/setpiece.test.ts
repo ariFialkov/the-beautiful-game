@@ -236,3 +236,165 @@ test('your side heads a cross only when you press: control moves to the man meet
   assert.equal(mate.action?.type, 'header');
   assert.equal(mate.action!.data.control, true, 'no press: cushioned, not headed at goal');
 });
+
+// ---------------------------------------------------------------- corners and throw-ins you take yourself
+/** Nothing pressed, but a hand on the controller (so the side isn't handed to the auto-pilot while we wait). */
+const idle = (o: Record<string, any> = {}) => pad({ sprint: btn(true), ...o });
+/** A corner to the home side (the human's), on the side `zs`. The camera is the corner camera: behind the flag, looking
+ *  across the box - so the stick's "up" is across the goalmouth, away from the taker. */
+function corner(m: Match, zs: number) {
+  const at = m.teams[0].attackDir;
+  (m as any).restart('corner', 0, { x: at * 52.1, z: zs * 33.6 });
+  m.controlBasis = { right: { x: zs * 1, z: 0 }, forward: { x: 0, z: -zs } };
+  for (let i = 0; i < 60 * 6 && !(m.phase === 'play' && m.ball.owner === m.corner!.taker); i++) m.update(1 / 60, idle());
+  return m.corner!;
+}
+/** Hold a button for `hold` s and let go; returns after the release frame. */
+function press(m: Match, button: string, hold: number, move = { x: 0, y: 0 }, extra: Record<string, any> = {}) {
+  const n = Math.max(1, Math.round(hold * 60));
+  for (let i = 0; i < n; i++) m.update(1 / 60, pad({ move, [button]: btn(true, i === 0), ...extra }));
+  m.update(1 / 60, pad({ move, [button]: btn(false, false, true), ...extra }));
+}
+
+test('corner: the marker starts on the penalty spot, follows the stick anywhere in the box and springs back when it is let go', () => {
+  for (const zs of [1, -1]) {
+    const m = match(0); const c = corner(m, zs); const at = m.teams[0].attackDir; const spot = { x: at * (52.5 - 11), z: 0 };
+    assert.ok(v2.dist(c.aim, spot) < 0.05, 'it starts on the penalty spot');
+    for (let i = 0; i < 45; i++) m.update(1 / 60, pad({ move: { x: 0, y: 1 } }));
+    assert.ok(c.aim.z * -zs > 13 && Math.abs(c.aim.x - spot.x) < 0.5, `stick up: out to the far post (${c.aim.x.toFixed(1)}, ${c.aim.z.toFixed(1)})`);
+    for (let i = 0; i < 45; i++) m.update(1 / 60, pad({ move: { x: 0, y: -0.5 } }));
+    assert.ok(Math.abs(c.aim.z * zs - 7.5) < 0.6, `half a push toward the taker: half way to the near side (${c.aim.z.toFixed(1)})`);
+    for (let i = 0; i < 45; i++) m.update(1 / 60, pad({ move: { x: 1, y: 0 } }));
+    assert.ok(Math.abs(c.aim.x - spot.x) > 8 && Math.abs(c.aim.z) < 0.5, 'and along the box, toward the goal line or the edge of the area');
+    assert.ok(Math.abs(c.aim.x) < 52.5 && Math.abs(c.aim.z) < 34, 'never off the pitch');
+    for (let i = 0; i < 60; i++) m.update(1 / 60, idle());
+    assert.ok(v2.dist(c.aim, spot) < 0.25, `let go: back on the penalty spot (${v2.dist(c.aim, spot).toFixed(2)} m off)`);
+    assert.equal(m.corner?.taker, m.controlled, 'he waits over the ball while you aim');
+    assert.ok(m.setPiece, 'nothing is played until you ask');
+  }
+});
+
+test('corner: the longer cross is held the flatter it is driven, and it comes down on the marker', () => {
+  const fly = (hold: number, stick: { x: number; y: number }) => {
+    const m = match(0); const c = corner(m, 1); const tk = c.taker;
+    for (let i = 0; i < 40; i++) m.update(1 / 60, pad({ move: stick }));
+    press(m, 'lob', hold, stick); const aim = { ...c.aim };
+    // its flight until someone gets to it: how high it went, and how close it came to the marker (and how high, and when)
+    let apex = 0, at: { y: number; off: number; t: number } | null = null; let t0 = -1;
+    for (let i = 0; i < 60 * 5; i++) {
+      m.update(1 / 60, pad()); const b = m.ball;
+      if (t0 < 0 && !b.owner && b.lastTouch === tk && b.speed() > 5) t0 = m.time;
+      if (t0 < 0) continue;
+      if (b.lastTouch !== tk || b.owner) break;
+      apex = Math.max(apex, b.y); const off = Math.hypot(b.x - aim.x, b.z - aim.z);
+      if (!at || off < at.off) at = { y: b.y, off, t: m.time - t0 };
+    }
+    assert.ok(t0 > 0 && at, 'the corner was taken');
+    return { apex, at: at! };
+  };
+  // (aimed at the edge of the area on the taker's side, where nobody is standing to get in its way)
+  const stick = { x: 0, y: -1 };
+  const tap = fly(0.1, stick), mid = fly(0.4, stick), full = fly(0.7, stick);
+  console.log(`  corner apex: tap ${tap.apex.toFixed(1)} m, half ${mid.apex.toFixed(1)} m, full ${full.apex.toFixed(1)} m; nearest the marker: ${[tap, mid, full].map((r) => `${r.at.off.toFixed(1)} m off at ${r.at.y.toFixed(1)} m after ${r.at.t.toFixed(1)} s`).join(' | ')}`);
+  assert.ok(tap.apex > mid.apex + 0.6 && mid.apex > full.apex + 0.6, `a tap floats it, a hold drives it: ${tap.apex.toFixed(1)} > ${mid.apex.toFixed(1)} > ${full.apex.toFixed(1)}`);
+  for (const r of [tap, mid, full]) { assert.ok(r.at.off < 2.5, `it comes down on the marker (${r.at.off.toFixed(1)} m off)`); assert.ok(r.at.y > 0.3 && r.at.y < 3, `at a height to be attacked (${r.at.y.toFixed(1)} m)`); }
+  assert.ok(full.at.t < tap.at.t - 0.3, `and the driven one gets there sooner (${full.at.t.toFixed(1)} s against ${tap.at.t.toFixed(1)} s)`);
+});
+
+test('corner: the runner nearest the marker attacks it and is yours the moment it is struck', () => {
+  const m = match(0); const c = corner(m, -1);
+  press(m, 'lob', 0.3); const aim = { ...c.aim };
+  let who: typeof c.taker | null = null;
+  for (let i = 0; i < 40 && !who; i++) { m.update(1 / 60, pad()); if (m.controlled !== c.taker && !m.ball.owner) who = m.controlled; }
+  assert.ok(who, 'control passes to the man it is meant for');
+  assert.ok(c.runs.has(who!), 'one of the men making a run');
+  assert.ok(v2.dist(c.runs.get(who!)!.to, aim) < 0.01, 'whose run now ends on the marker');
+});
+
+test('corner: LB / L1 calls the short man out to the ball (unmarked), and pass rolls it to his feet; again sends him back', () => {
+  for (const zs of [1, -1]) {
+    const m = match(0); const c = corner(m, zs); const sm = c.short!; assert.ok(sm, 'there is a short option');
+    const d0 = v2.dist(sm.pos, c.taker.pos); assert.ok(d0 > 9, `he starts out of the way (${d0.toFixed(1)} m)`);
+    m.update(1 / 60, pad({ loft: btn(true, true) })); assert.equal(c.called, true);
+    for (let i = 0; i < 150; i++) m.update(1 / 60, idle());
+    const d1 = v2.dist(sm.pos, c.taker.pos); assert.ok(d1 > 3 && d1 < 6.5, `he comes short (${d1.toFixed(1)} m from the taker)`);
+    let near = 99; for (const o of m.teams[1].agents) near = Math.min(near, v2.dist(o.pos, sm.pos));
+    assert.ok(near > 3, `and nobody can come with him: the defenders stay 9 m from the ball (nearest ${near.toFixed(1)} m)`);
+    assert.ok(m.setPiece && c.taker === m.controlled, 'the corner is still yours to take');
+    // sent back, then called again
+    m.update(1 / 60, pad({ loft: btn(true, true) })); assert.equal(c.called, false);
+    for (let i = 0; i < 150; i++) m.update(1 / 60, idle());
+    assert.ok(v2.dist(sm.pos, c.taker.pos) > 9, 'sent back, he goes');
+    m.update(1 / 60, pad({ through: btn(true, true) })); assert.equal(c.called, true, 'the through button calls him too (the touch "Short" button)');
+    for (let i = 0; i < 150; i++) m.update(1 / 60, idle());
+    // the ground pass
+    press(m, 'pass', 0.1); let top = 0; let got = false;
+    for (let i = 0; i < 120 && !got; i++) { m.update(1 / 60, pad()); if (!m.ball.owner) top = Math.max(top, m.ball.y); got = m.ball.owner === sm; }
+    assert.ok(got, 'the pass reaches him'); assert.ok(top < 0.5, `along the ground (${top.toFixed(2)} m)`);
+    assert.equal(m.controlled, sm, 'and he is yours');
+  }
+});
+
+/** A throw-in to the home side (the human's), with the broadcast camera's stick axes. Waits for the men who come to
+ *  offer themselves. */
+function throwIn(m: Match, x: number, zs: number) {
+  m.phase = 'play'; m.setPiece = null; for (let i = 0; i < 90; i++) m.update(1 / 60, idle());
+  (m as any).restart('throw', 0, { x, z: zs * 34 });
+  m.controlBasis = { right: { x: 1, z: 0 }, forward: { x: 0, z: 1 } };
+  const tk = m.setPiece!.taker;
+  for (let i = 0; i < 60 * 9; i++) { m.update(1 / 60, idle()); if (m.phase === 'play' && m.ball.owner === tk && [...m.throwPlan!.offers].every(([a, s]) => v2.dist(a.pos, s) < 1.5)) break; }
+  return tk;
+}
+
+test('throw-in: team-mates come to offer themselves, and the throw goes up and out to the man picked - never down into the turf', () => {
+  let n = 0, reached = 0;
+  for (const [x, zs] of [[10, 1], [-25, -1], [30, 1]] as const) for (const [button, hold] of [['pass', 0.1], ['pass', 0.45], ['lob', 0.6]] as const) {
+    const m = match(0); const tk = throwIn(m, x, zs);
+    const close = m.teams[0].agents.filter((a) => a !== tk && v2.dist(a.pos, tk.pos) < 13).length;
+    assert.ok(close >= 2, `at least two come short for it (${close})`);
+    press(m, button, hold); const to = m.throwPlan?.target ?? null; assert.ok(to, 'somebody is picked');
+    const d0 = v2.dist(to!.pos, tk.pos); assert.ok(d0 <= m.throwRange(tk) + 1.5, `within a throw (${d0.toFixed(1)} m)`);
+    let rel: { y: number; ang: number; sp: number; yaw: number; want: number; face: number } | null = null; let apex = 0; let got: typeof tk | null = null;
+    for (let i = 0; i < 60 * 5 && !got; i++) {
+      m.update(1 / 60, pad()); const b = m.ball;
+      if (!rel && !b.owner && b.lastTouch === tk && !tk.throwHold) rel = { y: b.y, ang: Math.atan2(b.vy, Math.hypot(b.vx, b.vz)), sp: Math.hypot(b.vx, b.vy, b.vz), yaw: Math.atan2(b.vz, b.vx), want: Math.atan2(to!.pos.z - tk.pos.z, to!.pos.x - tk.pos.x), face: Math.atan2(tk.heading.z, tk.heading.x) };
+      if (rel) { apex = Math.max(apex, b.y); if (b.owner) got = b.owner; }
+    }
+    assert.ok(rel, 'it is thrown');
+    assert.ok(rel!.y > 1.75, `let go above the head (${rel!.y.toFixed(2)} m)`);
+    assert.ok(rel!.ang > 0.2, `on an upward arc (${(rel!.ang * 180 / Math.PI).toFixed(0)} degrees)`);
+    assert.ok(rel!.sp < 17.5, `no harder than a man can throw (${rel!.sp.toFixed(1)} m/s)`);
+    assert.ok(apex > rel!.y + 0.3, 'it rises out of his hands');
+    let dy = Math.abs(rel!.yaw - rel!.want); if (dy > Math.PI) dy = 2 * Math.PI - dy;
+    assert.ok(dy < 0.35, `toward the man it's for (${(dy * 180 / Math.PI).toFixed(0)} degrees off)`);
+    let df = Math.abs(rel!.face - rel!.yaw); if (df > Math.PI) df = 2 * Math.PI - df;
+    assert.ok(df < 0.5, `and he is facing the way he throws it (${(df * 180 / Math.PI).toFixed(0)} degrees)`);
+    n++; if (got && got.team === 0) reached++;
+  }
+  console.log(`  throw-ins: ${reached}/${n} reached a team-mate`);
+  assert.ok(reached >= n * 0.6, `${reached}/${n} reached a team-mate`);
+});
+
+test('throw-in: the stick picks who it is for, holding the button picks the further man, and off the pitch is not an option', () => {
+  const m = match(0); const tk = throwIn(m, 10, 1); const plan = m.throwPlan!;
+  // each way along the line and straight infield: the man picked is the one that way
+  const picked = new Set<unknown>();
+  for (const stick of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: -1 }]) {
+    for (let i = 0; i < 10; i++) m.update(1 / 60, pad({ move: stick }));
+    const t = plan.target; if (!t) continue; picked.add(t);
+    const w = m.stickToWorld(stick.x, stick.y); const to = v2.norm(v2.sub(t.pos, tk.pos));
+    assert.ok(v2.dot(to, w) > 0.05, `the stick at (${stick.x}, ${stick.y}) picks a man that way`);
+    assert.ok(v2.dot(tk.heading, to) > 0.9, 'and the thrower turns to him');
+  }
+  assert.ok(picked.size >= 2, 'different directions pick different men');
+  // pointing off the pitch slides along the line instead
+  for (let i = 0; i < 10; i++) m.update(1 / 60, pad({ move: { x: 0.3, y: 1 } }));
+  if (plan.target) assert.ok(plan.target.pos.z < tk.pos.z, 'nobody out of play is picked');
+  // stick let go: the best option on; holding pass prefers a man further off
+  for (let i = 0; i < 10; i++) m.update(1 / 60, idle());
+  const near = plan.target!; assert.ok(near, 'with the stick let go the best option is picked');
+  for (let i = 0; i < 40; i++) m.update(1 / 60, pad({ lob: btn(true, i === 0) }));
+  const far = plan.target!; assert.ok(plan.long, 'cross held: the long throw');
+  assert.ok(v2.dist(far.pos, tk.pos) >= v2.dist(near.pos, tk.pos) - 0.5, 'and it looks for a man further off');
+  assert.ok(m.setPiece, 'nothing is thrown until the button is let go');
+});

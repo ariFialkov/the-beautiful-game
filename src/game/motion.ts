@@ -306,9 +306,10 @@ export class Motion {
           const ts = d.strike ?? 0.42; const wind = ease(t / (ts * 0.55)); const heave = t < ts * 0.55 ? 0 : ease((t - ts * 0.55) / (ts * 0.45)); const follow = t > ts ? ease((t - ts) / 0.25) : 0;
           for (const s of ['L', 'R'] as Side[]) {
             const ar = T.arm[s]; ar.z = sideSign(s) * 0.3; ar.y = 0; ar.ik = null; ar.ikW = 0;
-            ar.x = lerp(lerp(-2.75, -3.0, wind), -1.6, heave) + 0.6 * follow; ar.elbow = lerp(lerp(1.95, 2.35, wind), 0.3, heave);
+            // (let go with the arms still up over the head, then they come on through and down)
+            ar.x = lerp(lerp(-2.75, -3.0, wind), -2.3, heave) + 1.25 * follow; ar.elbow = lerp(lerp(1.95, 2.35, wind), 0.35, heave);
           }
-          T.sPitch += lerp(lerp(-0.08, -0.45, wind), 0.3, heave) - 0.1 * follow; T.pPitch += lerp(-0.12 * wind, 0.1, heave);
+          T.sPitch += lerp(lerp(-0.08, -0.45, wind), 0.14, heave) + 0.2 * follow; T.pPitch += lerp(-0.12 * wind, 0.06, heave) + 0.05 * follow;
           T.pelvis.y -= 0.04 * h * wind; // (knees give a little in the wind-up)
           break;
         }

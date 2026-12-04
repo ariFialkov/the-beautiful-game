@@ -4,7 +4,7 @@ import { app } from '../main';
 import { state, fmt, isTouchDevice } from '../app/state';
 import { api } from '../app/api';
 import { audio } from '../app/audio';
-import { el, button, controllerHint, freeKickHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
+import { el, button, controllerHint, freeKickHint, cornerHint, throwHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
 import { teamTactics } from '../game/tactics';
 import { CAM_STYLES } from '../render/camera';
 import { crestSvg } from '../ui/crest';
@@ -111,6 +111,7 @@ export class MatchScreen implements Screen {
           else this.showToast(e.penalty ? 'Penalty!' : `Foul by ${e.by.card.shortName}`);
           audio.whistle(); if (e.penalty) this.showBanner('PENALTY', 1.8); break;
         case 'setpiece': if (e.kind === 'freekick') { if (match.freeKick?.taker !== match.controlled) this.showToast(`Free kick · ${match.teams[e.team].setup.short}`); } else if (e.kind === 'penalty') this.showToast(`Penalty · ${match.teams[e.team].setup.short}`); break;
+        case 'cornerCall': this.showToast(e.called ? `${e.agent.card.shortName} comes short` : `${e.agent.card.shortName} goes back`); break;
         case 'penaltyTiming': if (match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'kickoff':
           // after a goal: the instant replay (skippable), then the restart
@@ -190,8 +191,12 @@ export class MatchScreen implements Screen {
       const tm = m.penaltyTiming(); const bar = penPanel.querySelector('.pen-timing') as HTMLElement; bar.style.visibility = tm ? 'visible' : 'hidden';
       if (tm) { (bar.querySelector('i') as HTMLElement).style.left = `${tm.progress * 100}%`; const g = bar.querySelector('.green') as HTMLElement; g.style.left = `${tm.green[0] * 100}%`; g.style.width = `${(tm.green[1] - tm.green[0]) * 100}%`; }
     }
-    this.touch?.setDefending(!(m.controlled?.hasBall) && !fk);
-    const hint = this.hud.querySelector('.controls-hint')!; const txt = m.autopilot ? 'AUTO-PILOT · touch the controls to take over' : fk ? freeKickHint(fk.direct) : controllerHint(); if (hint.textContent !== txt) hint.textContent = txt;
+    // your corner or throw-in: the buttons say what they do there, and the hint line explains the marker
+    const mine = !!m.setPiece && m.setPiece.taker === m.controlled && !m.autopilot && (m.phase === 'restart' || m.phase === 'play');
+    const sp = mine && m.setPiece!.kind === 'corner' && m.corner?.taker === m.controlled ? 'corner' as const : mine && m.setPiece!.kind === 'throw' && !m.pitch.futsal ? 'throw' as const : null;
+    this.touch?.setSetPiece(sp);
+    this.touch?.setDefending(!(m.controlled?.hasBall) && !fk && !sp);
+    const hint = this.hud.querySelector('.controls-hint')!; const txt = m.autopilot ? 'AUTO-PILOT · touch the controls to take over' : fk ? freeKickHint(fk.direct) : sp === 'corner' ? cornerHint() : sp === 'throw' ? throwHint() : controllerHint(); if (hint.textContent !== txt) hint.textContent = txt;
     if (this.bannerTimer > 0) { this.bannerTimer -= dt; if (this.bannerTimer <= 0) this.banner.classList.remove('show'); }
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) this.toast.classList.remove('show'); }
   }

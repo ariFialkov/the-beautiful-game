@@ -57,6 +57,9 @@ export interface CornerPlan {
   runs: Map<Agent, { from: V2; to: V2 }>; zonal: Map<Agent, V2>; marks: Map<Agent, Agent>;
   /** The short option, if one goes out to the taker. */
   short: Agent | null; edge: Agent | null;
+  /** Taking it yourself: where the cross is to land (`aim`, moved with the stick, springing back to `home` - the
+   *  penalty spot), and whether the short man (`shortFrom`: where he waits) has been called to the ball. */
+  aim: V2; home: V2; called: boolean; shortFrom: V2 | null;
   /** When a bot takes it; when the runs start; until when the box holds its shape after the delivery. */
   aiAt: number; runAt: number; until: number;
 }
@@ -64,7 +67,7 @@ export type MatchEvent =
   | { type: 'goal'; team: number; scorer: Agent | null; forced?: boolean; ownGoal?: Agent }
   | { type: 'post'; bar: boolean } | { type: 'save'; keeper: Agent; caught: boolean } | { type: 'kickoff'; half: number } | { type: 'halftime' } | { type: 'fulltime' } | { type: 'overtime'; size: number }
   | { type: 'out'; kind: 'throw' | 'corner' | 'goalkick' } | { type: 'kick'; kind: KickKind; power: number; agent: Agent }
-  | { type: 'tackle'; success: boolean; agent: Agent } | { type: 'switch'; agent: Agent } | { type: 'touch'; agent: Agent; heavy: boolean }
+  | { type: 'tackle'; success: boolean; agent: Agent } | { type: 'switch'; agent: Agent } | { type: 'cornerCall'; agent: Agent; called: boolean } | { type: 'touch'; agent: Agent; heavy: boolean }
   | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor' } | { type: 'offside'; agent: Agent }
   | { type: 'addedTime'; half: number; minutes: number } | { type: 'extratime' } | { type: 'shootout'; first: number }
   | { type: 'shootoutKick'; team: number; scored: boolean; taker: Agent } | { type: 'shootoutEnd'; winner: number; home: number; away: number };
@@ -287,7 +290,8 @@ export class Match {
       }
     }
     this.setPiece = { kind, team: teamIdx, taker, pos, walk: walk ? { spot, face: into } : undefined };
-    this.corner = null;
+    this.corner = null; this.throwPlan = null;
+    if (kind === 'throw') this.setupThrow(teamIdx, pos, taker);
     if (kind === 'freekick') this.setupFreeKick(teamIdx, pos, taker);
     this.penalty = null;
     if (kind === 'penalty') {
@@ -301,6 +305,84 @@ export class Match {
     else if (this.humanTeam !== null && this.humanTeam !== teamIdx) this.setControlled(this.closestToBall(this.humanTeam));
     if (kind === 'corner') this.setupCorner(teamIdx, pos, taker);
     this.emit({ type: 'setpiece', kind, team: teamIdx });
+  }
+
+  /* ------------------------------ throw-ins ------------------------------ */
+  /** A throw-in, taken properly: team-mates come to offer themselves - one up the line, one inside, one behind the
+   *  ball, and one further infield for the long one. `target` is who the human's throw is going to (he is marked on
+   *  the pitch), `long` whether it's being wound up as a long throw. */
+  throwPlan: { team: number; taker: Agent; offers: Map<Agent, V2>; target: Agent | null; long: boolean } | null = null;
+  private setupThrow(teamIdx: number, pos: V2, taker: Agent) {
+    const t = this.teams[teamIdx]; const { length: L, width: W, futsal } = this.pitch; const k = futsal ? 0.5 : 1;
+    const up = t.attackDir; const inz = -Math.sign(pos.z) || 1;
+    const lim = (p: V2): V2 => ({ x: Math.max(-L / 2 + 2, Math.min(L / 2 - 2, p.x)), z: Math.max(-W / 2 + 1.5, Math.min(W / 2 - 1.5, p.z)) });
+    const spots = [lim({ x: pos.x + up * 9 * k, z: pos.z + inz * 3 * k }), lim({ x: pos.x + up * 2 * k, z: pos.z + inz * 9 * k }), lim({ x: pos.x - up * 9 * k, z: pos.z + inz * 3.5 * k }), lim({ x: pos.x + up * 8 * k, z: pos.z + inz * 17 * k })];
+    const pool = t.agents.filter((a) => !a.isGK && a !== taker && !a.sentOff && !this.benched.includes(a));
+    const offers = new Map<Agent, V2>();
+    // (the three short options always come - whoever is nearest each spot; the deeper one only if a man is in the area)
+    spots.forEach((s, i) => { const c = pool.filter((a) => !offers.has(a) && (i < 3 || v2.dist(a.pos, s) < 34 * k)).sort((p, q) => v2.dist(p.pos, s) - v2.dist(q.pos, s))[0]; if (c) offers.set(c, s); });
+    this.throwPlan = { team: teamIdx, taker, offers, target: null, long: false };
+  }
+  /** Where a team-mate offers himself for a throw-in (null when there isn't one on, or he has no part in it). */
+  throwSpot(a: Agent): V2 | null {
+    const p = this.throwPlan; if (!p) return null;
+    if (this.setPiece?.kind !== 'throw' || this.setPiece.taker !== p.taker) { this.throwPlan = null; return null; }
+    return p.offers.get(a) ?? null;
+  }
+  /** How far he can throw it: 17 m for a slight player, 25 m for a big man with a long throw. */
+  throwRange(a: Agent): number { return this.pitch.futsal ? 12 : 17 + 8 * (a.card.attrs.physical / 99); }
+  /** Who a throw-in goes to: a team-mate within reach, the nearest to where the stick points (`dir` null: the best
+   *  option on). `power` (how long the button has been held) prefers the nearer or the further man on that line. */
+  pickThrowTarget(a: Agent, dir: V2 | null, long: boolean, power?: number): Agent | null {
+    const t = this.teams[a.team]; const opp = this.opponentsOf(a.team).agents; const R = this.throwRange(a) + 1.5;
+    const cands: Array<{ m: Agent; ang: number; s: number }> = [];
+    for (const m of t.agents) {
+      if (m === a || m.sentOff || this.benched.includes(m)) continue;
+      const d = v2.sub(m.pos, a.pos); const dist = v2.len(d); if (dist < 2.5 || dist > R) continue;
+      const ang = dir ? Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.scale(d, 1 / dist), dir)))) : 0;
+      if (dir && ang > 1.5) continue;
+      if (m.isGK && (!dir || ang > 0.35)) continue; // (back to the keeper only when you aim at him)
+      let marked = 6; for (const o of opp) marked = Math.min(marked, v2.dist(o.pos, m.pos));
+      const want = power === undefined ? null : long ? 12 + (R - 12) * power : 4 + 14 * power;
+      const s = -ang * 2 + marked * 0.09 - (want === null ? dist * (long ? -0.02 : 0.035) : Math.abs(dist - want) * 0.07)
+        + (dir ? 0 : (m.pos.x - a.pos.x) * t.attackDir * 0.012) + (this.throwPlan?.offers.has(m) ? 0.25 : 0);
+      cands.push({ m, ang, s });
+    }
+    if (!cands.length) return null;
+    const a0 = Math.min(...cands.map((c) => c.ang)); const win = this.coarseAim && a === this.controlled ? 0.4 : 0.22;
+    let best: { m: Agent; ang: number; s: number } | null = null; for (const c of cands) { if (c.ang > a0 + win) continue; if (!best || c.s > best.s) best = c; }
+    return best ? best.m : null;
+  }
+  /** Taking a throw-in yourself: the stick turns him and picks who it's for (the nearest man that way; let go of it
+   *  and it's the best option on), and that man is marked. Pass (or through) throws it to his feet - held longer, to a
+   *  man further off on the same line. Cross or shoot is the long throw, hurled high and as far as he can that way. */
+  private throwInput(input: InputManager, dt: number, me: Agent, move: V2) {
+    const sp = this.setPiece!; const plan = this.throwPlan ?? (this.throwPlan = { team: me.team, taker: me, offers: new Map(), target: null, long: false });
+    me.intent.move = { x: 0, z: 0 }; me.intent.sprint = false; this.stick = { x: 0, z: 0 };
+    // (winding up: it's going where it was asked to, and he faces that way through the throw)
+    if (me.pendingKick || me.action?.type === 'kick') {
+      // (a man on the move is thrown to where he'll be: the thrower turns with him as he winds up)
+      const tg = plan.target; const lead = tg ? v2.add(tg.pos, v2.scale(tg.vel, Math.min(1.5, v2.dist(tg.pos, me.pos) / 11) * 0.9)) : null;
+      const dk = lead ? v2.norm(v2.sub(lead, me.pos)) : me.pendingKick?.dir ?? me.action?.data?.dir; if (dk) me.intent.face = dk; this.charge = null; return;
+    }
+    // the stick: never off the pitch (pointing out of play slides along the line)
+    const inz = -Math.sign(sp.pos.z) || 1;
+    let dir: V2 | null = v2.len(move) > 0.25 ? v2.norm(move) : null;
+    if (dir && dir.z * inz < 0.1) dir = v2.norm({ x: Math.sign(dir.x) || this.teams[me.team].attackDir, z: inz * 0.1 });
+    for (const k of ['pass', 'through', 'lob', 'shoot'] as const) if (input[k].down) { if (!this.charge || this.charge.kind !== k) this.charge = { kind: k, t: 0 }; else this.charge.t += dt; }
+    const c = this.charge; const p = c ? Math.min(1, c.t / (c.kind === 'pass' ? 0.5 : c.kind === 'through' ? 0.6 : c.kind === 'lob' ? 0.7 : 0.9)) : 0; // (as the power bar shows it)
+    const long = !!c && (c.kind === 'lob' || c.kind === 'shoot');
+    const target = this.pickThrowTarget(me, dir, long, c || dir ? p : undefined);
+    plan.target = target; plan.long = long;
+    const to = target ? v2.sub(target.pos, me.pos) : dir;
+    if (to && v2.len(to) > 0.1) me.intent.face = v2.norm(to); // he turns to whoever it's for
+    const rel = input.pass.justReleased ? 'pass' : input.through.justReleased ? 'through' : input.lob.justReleased ? 'lob' : input.shoot.justReleased ? 'shoot' : null;
+    if (rel && this.phase === 'play' && this.ball.owner === me && !me.busy() && !me.pendingKick) {
+      const lng = rel === 'lob' || rel === 'shoot'; const tg = this.pickThrowTarget(me, dir, lng, p);
+      const d = tg ? v2.norm(v2.sub(tg.pos, me.pos)) : dir ?? { x: 0, z: inz };
+      this.startKick(me, lng ? 'lob' : 'pass', p, d, { targetAgent: tg ?? undefined }); plan.target = tg; plan.long = lng;
+    }
+    if (rel || (!input.pass.down && !input.through.down && !input.lob.down && !input.shoot.down)) this.charge = null;
   }
 
   /* ------------------------------ corners ------------------------------ */
@@ -355,7 +437,9 @@ export class Match {
     const k = opp.agents.find((a) => a.isGK); if (k && v2.dist(k.pos, at(0.9, -s * 0.5)) > 9) place(k, at(0.9, -s * 0.5), ball); // (the keeper: in the middle of his goal, a step off the line, toward the far post where the corner is heading)
     const now = this.time;
     const human = this.humanTeam === teamIdx;
-    this.corner = { team: teamIdx, near: s, taker, runs, zonal, marks, short: shortMan, edge, aiAt: now + 2.2, runAt: human ? Infinity : now + 1.75, until: Infinity };
+    const home = at(futsal ? 6 : 11, 0); // (the penalty spot)
+    this.corner = { team: teamIdx, near: s, taker, runs, zonal, marks, short: shortMan, edge, aiAt: now + 2.2, runAt: human ? Infinity : now + 1.75, until: Infinity,
+      aim: { ...home }, home, called: false, shortFrom: shortMan ? { ...shortMan.pos } : null };
     // defending it yourself: you start on the man marking their most dangerous runner (in the middle)
     if (this.humanTeam === opp.index) { const mid = [...runs.keys()][1] ?? [...runs.keys()][0]; const mk = [...marks.entries()].find(([, r]) => r === mid)?.[0]; if (mk) this.setControlled(mk); }
   }
@@ -367,11 +451,61 @@ export class Match {
     const gx = this.teams[c.team].attackDir * this.pitch.length / 2; const goal = { x: gx, z: 0 };
     const run = c.runs.get(a);
     if (run) { const go = this.time >= c.runAt || (!!this.charge && c.taker === this.controlled) || c.taker.pendingKick !== null; return { t: go ? run.to : run.from, sprint: go }; }
-    if (a === c.edge) return { t: a.pos, sprint: false };
+    // the man who comes short: out to the taker when he's called, and back to his place when he's sent away again
+    const sm = c.short ?? c.edge;
+    if (a === sm && this.setPiece && (c.called || c.shortFrom)) {
+      const ball = { x: this.ball.x, z: this.ball.z }; const from = c.shortFrom ?? a.pos;
+      if (c.called) { const u = v2.norm(v2.sub(from, ball)); return { t: v2.add(ball, v2.scale(u, this.pitch.futsal ? 3 : 4.5)), sprint: true }; }
+      if (a === c.short) return { t: from, sprint: false };
+    }
+    if (a === c.edge) return { t: a === sm && c.shortFrom ? c.shortFrom : a.pos, sprint: false };
     const z = c.zonal.get(a); if (z) return { t: z, sprint: false };
     const man = c.marks.get(a);
     if (man) { const p = v2.add(man.pos, v2.scale(v2.norm(v2.sub(goal, man.pos)), man === c.short ? 0 : 0.9)); return { t: man === c.short ? v2.add(this.setPiece ? { x: this.ball.x, z: this.ball.z } : man.pos, v2.scale(v2.norm(v2.sub(man.pos, { x: this.ball.x, z: this.ball.z })), this.setPiece ? 9.4 : 1.5)) : p, sprint: this.time >= c.runAt }; }
     return null;
+  }
+
+  /** Taking a corner yourself (FIFA style). The stick moves the marker where the cross is to land - anywhere in the
+   *  box, and it springs back to the penalty spot when the stick is let go. Cross (or shoot): the longer it's held,
+   *  the flatter and harder it's driven in (a tap floats it), exactly as with a cross in open play; the runner
+   *  nearest the marker attacks it, and he's yours as it's struck. LB / L1 (or through) calls the short man out to
+   *  the ball - again to send him back - and pass rolls it to him along the ground. */
+  private cornerInput(input: InputManager, dt: number, me: Agent) {
+    const c = this.corner!; const { length: L, width: W, futsal } = this.pitch;
+    me.intent.move = { x: 0, z: 0 }; me.intent.sprint = false; this.stick = { x: 0, z: 0 };
+    if (me.pendingKick || me.action?.type === 'kick') { this.charge = null; return; } // (on his way to strike it)
+    // the marker: pulled out to where the stick points, back to the spot when it's let go
+    const st = this.stickToWorld(input.move.x, input.move.y);
+    const rx = futsal ? 4.5 : 9.5, rz = futsal ? 7 : 15;
+    const want = { x: Math.max(-L / 2 + 1.5, Math.min(L / 2 - 1.5, c.home.x + st.x * rx)), z: Math.max(-W / 2 + 4, Math.min(W / 2 - 4, c.home.z + st.z * rz)) };
+    const off = v2.sub(want, c.aim); const ol = v2.len(off);
+    // (keys are all-or-nothing, so on a keyboard it walks out at a steady pace - hold a direction and cross when it's
+    // where you want it; a stick places it by how far it's pushed)
+    if (this.coarseAim && v2.len(st) > 0.2) { const step = (futsal ? 6 : 11) * dt; c.aim = ol <= step ? want : v2.add(c.aim, v2.scale(off, step / ol)); }
+    else { const k = 1 - Math.exp(-dt * 6); c.aim = v2.add(c.aim, v2.scale(off, k)); }
+    me.intent.face = v2.norm(v2.sub(c.aim, me.pos));
+    const sm = c.short ?? c.edge;
+    if ((input.loft?.justPressed || input.through.justPressed) && sm) { if (!c.shortFrom) c.shortFrom = { ...sm.pos }; c.called = !c.called; this.emit({ type: 'cornerCall', agent: sm, called: c.called }); }
+    for (const b of ['lob', 'shoot', 'pass'] as const) if (input[b].down) { if (!this.charge || this.charge.kind !== b) this.charge = { kind: b, t: 0 }; else this.charge.t += dt; }
+    const ch = this.charge; const live = this.phase === 'play' && this.ball.owner === me && !me.busy();
+    const rel = input.lob.justReleased ? 'lob' : input.shoot.justReleased ? 'shoot' : input.pass.justReleased ? 'pass' : null;
+    if (rel && live) {
+      if (rel === 'pass') {
+        // along the ground to the short man (or, with nobody short, whoever is best placed toward the marker)
+        const to = sm ?? this.pickPassTarget(me, v2.norm(v2.sub(c.aim, me.pos)), false, false);
+        if (to) this.startKick(me, 'pass', Math.min(1, Math.max(0.2, ch?.t ?? 0.2) / 0.5), v2.norm(v2.sub(to.pos, me.pos)), { targetAgent: to });
+      } else {
+        const p = Math.min(1, Math.max(0.15, ch?.t ?? 0.15) / (rel === 'shoot' ? 0.9 : 0.7)); const aim = { ...c.aim };
+        // whoever is making the run nearest the marker attacks it (the others keep to their own runs); with no run
+        // near it, the team-mate closest to where it's going
+        let who: Agent | null = null; let bd = futsal ? 5 : 8;
+        for (const [r, run] of c.runs) { const d = Math.min(v2.dist(run.to, aim), v2.dist(r.pos, aim)); if (d < bd) { bd = d; who = r; } }
+        if (who) c.runs.get(who)!.to = aim;
+        else { let nd = Infinity; for (const m of this.teams[c.team].agents) { if (m === me || m.isGK) continue; const d = v2.dist(m.pos, aim); if (d < nd) { nd = d; who = m; } } }
+        this.startKick(me, 'lob', p, v2.norm(v2.sub(aim, me.pos)), { targetAgent: who ?? undefined, deliver: aim });
+      }
+    }
+    if (rel || (!input.lob.down && !input.shoot.down && !input.pass.down)) this.charge = null;
   }
 
   setControlled(a: Agent | null) {
@@ -920,7 +1054,7 @@ export class Match {
     const move = this.stickToWorld(input.move.x, input.move.y);
     const active = v2.len(move) > 0.1 || input.sprint.down || input.pass.down || input.shoot.down || input.through.down || input.lob.down || input.switch.down || !!input.loft?.down || input.slide.down;
     this.idleTime = active ? 0 : this.idleTime + dt;
-    this.autopilot = this.idleTime > (this.freeKick?.taker === me ? 20 : 2.0); // a free kick can be lined up at leisure
+    this.autopilot = this.idleTime > (this.freeKick?.taker === me ? 20 : this.setPiece?.taker === me && this.setPiece.kind === 'corner' ? 12 : this.setPiece?.taker === me && this.setPiece.kind === 'throw' ? 6 : 2.0); // a free kick can be lined up at leisure (and a corner or a throw gets a moment)
     if (this.autopilot) { this.charge = null; this.shotTap = null; return; }
     if (this.shotTap && this.time - this.shotTap.at > 0.6) this.shotTap = null;
     me.intent.move = move; me.intent.sprint = input.sprint.down; me.intent.face = null; me.intent.jockey = false; this.stick = move;
@@ -931,6 +1065,8 @@ export class Match {
     if (this.freeKick?.taker === me) { this.freeKickInput(input, dt); return; }
     if (this.penalty) { if (this.penaltyInput(input, dt, me)) return; }
     if (this.shootout) { me.intent.move = { x: 0, z: 0 }; return; } // (in a shootout you take your kicks and pick your keeper's dive; nothing else)
+    if (this.setPiece?.kind === 'throw' && this.setPiece.taker === me && !this.pitch.futsal) { this.throwInput(input, dt, me, move); return; }
+    if (this.setPiece?.kind === 'corner' && this.setPiece.taker === me && this.corner?.taker === me) { this.cornerInput(input, dt, me); return; }
     const b = this.ball; const bp = { x: b.x, z: b.z };
     // Receive assist: a pass is on its way to you. With the stick neutral, or still held the way the pass was aimed,
     // you come to meet it; a new direction on the stick takes over.
@@ -1707,8 +1843,9 @@ export class Match {
       const through = kind === 'through';
       const loftThrough = through && !!d.lofted; // LB + through: over the top
       const lofted = kind === 'lob' || throwIn || (d.held && kind !== 'pass') || loftThrough;
-      const range = this.passRange(a);
-      const target: Agent | null = d.targetAgent ?? (d.clear ? null : this.pickPassTarget(a, dir0, through, lofted));
+      const range = this.passRange(a); const rangeKick = range;
+      const longThrow = throwIn && kind === 'lob'; const reach = throwIn ? this.throwRange(a) : 0;
+      const target: Agent | null = d.targetAgent ?? (d.clear ? null : throwIn ? this.pickThrowTarget(a, dir0, longThrow) : this.pickPassTarget(a, dir0, through, lofted));
       d.inAir = lofted;
       d.passTarget = target;
       let aim: V2; let tFlight = 1;
@@ -1745,10 +1882,10 @@ export class Match {
         }
         if (d.deliver) aim = d.deliver; // (a corner: into the zone he's attacking, not where he is now)
         target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
-      } else aim = v2.add(a.pos, v2.scale(dir0, d.clear ? 45 : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 18 + d.power * (range - 18) : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
+      } else aim = v2.add(a.pos, v2.scale(dir0, throwIn ? (longThrow ? reach * (0.75 + 0.25 * d.power) : human ? 6 + 10 * d.power : 8) : d.clear ? 45 : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 18 + d.power * (range - 18) : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
       const lim = { x: this.pitch.length / 2 + 2, z: this.pitch.width / 2 + 2 };
       // nobody can hit it further than his range: a ball asked to go beyond it comes down at full stretch, short
-      const inRange = (p: V2): V2 => { if (d.clear || d.punt || throwIn || d.keeperThrow) return p; const dd = v2.dist(p, { x: from.x, z: from.z }); return dd > range ? v2.add({ x: from.x, z: from.z }, v2.scale(v2.sub(p, { x: from.x, z: from.z }), range / dd)) : p; };
+      const inRange = (p: V2): V2 => { if (d.clear || d.punt || d.keeperThrow) return p; const range = throwIn ? reach : rangeKick; const dd = v2.dist(p, { x: from.x, z: from.z }); return dd > range ? v2.add({ x: from.x, z: from.z }, v2.scale(v2.sub(p, { x: from.x, z: from.z }), range / dd)) : p; };
       aim = inRange(aim);
       aim = { x: Math.max(-lim.x, Math.min(lim.x, aim.x)), z: Math.max(-lim.z, Math.min(lim.z, aim.z)) };
       const dist = Math.max(2, v2.dist(aim, { x: from.x, z: from.z }));
@@ -1760,18 +1897,32 @@ export class Match {
         // (a long ball is hit flatter: a 50 m pass is a raking diagonal that's there in two and a half seconds, not a
         // balloon - the tap/hold shape still shows, within that)
         const longK = Math.max(0, Math.min(1, (dist - 24) / 26));
-        let theta = throwIn ? 0.45 : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.5 - 0.1 * longK : crossIntoBox ? 0.66 - 0.38 * d.power : (0.78 - 0.42 * d.power) * (1 - longK) + (0.5 - 0.14 * d.power) * longK;
-        const yT = crossIntoBox ? 1.3 : throwIn || d.clear ? BALL_R : 0.35; d.cross = !!crossIntoBox; // (to feet: it lands there, not bounces there)
+        let theta = throwIn ? (longThrow ? 0.62 : Math.max(0.3, Math.min(0.55, 0.24 + dist * 0.017))) : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.5 - 0.1 * longK : crossIntoBox ? 0.66 - 0.38 * d.power : (0.78 - 0.42 * d.power) * (1 - longK) + (0.5 - 0.14 * d.power) * longK;
+        const yT = crossIntoBox ? 1.3 : throwIn ? 0.3 : d.clear ? BALL_R : 0.35; d.cross = !!crossIntoBox; // (to feet: it lands there, not bounces there)
         // the landing spot follows the stick a little (within a couple of metres of the team-mate)
         const nudge = (p: V2) => { if (!human || !target || loftThrough) return p; const dd = v2.dist(p, { x: from.x, z: from.z }); const sp = v2.add({ x: from.x, z: from.z }, v2.scale(dir0, dd)); const off = v2.scale(v2.sub(sp, p), 0.2); const l = v2.len(off); return l > 2.2 ? v2.add(p, v2.scale(off, 2.2 / l)) : v2.add(p, off); };
         const solve = (p: V2) => {
           const dd = Math.max(2, v2.dist(p, { x: from.x, z: from.z })); const spin = throwIn ? 0 : -18 + 12 * d.power;
           const vac = Math.sqrt((G * dd) / Math.sin(2 * theta));
-          if (throwIn || d.clear) return solveKick(from, { x: p.x, y: yT, z: p.z }, Math.min(throwIn ? 15 : 33, Math.max(9, vac * 1.15)), 0, spin, this.surface, theta);
+          if (throwIn) {
+            // a throw: lobbed up and out of the hands on an arc that drops it at him (a short one tossed, a long one
+            // hurled high) - never harder than he can throw, so one asked to go too far comes down short
+            const s = this.shapedKick(from, { x: p.x, y: yT, z: p.z }, theta, -3); const sp = Math.hypot(s.v.x, s.v.y, s.v.z);
+            const vmax = this.pitch.futsal ? 12 : 13.5 + 3.5 * (a.card.attrs.physical / 99);
+            return sp > vmax ? { ...s, v: { x: s.v.x * vmax / sp, y: s.v.y * vmax / sp, z: s.v.z * vmax / sp } } : s;
+          }
+          if (d.clear) return solveKick(from, { x: p.x, y: yT, z: p.z }, Math.min(33, Math.max(9, vac * 1.15)), 0, spin, this.surface, theta);
           return this.shapedKick(from, { x: p.x, y: yT, z: p.z }, theta, spin);
         };
         let sol = solve(aim);
-        if (target && !throwIn && !loftThrough) {
+        if (target && throwIn) {
+          // a throw to a man on the move: to where he'll be when it gets there (its real time in the air, not a guess)
+          for (let it = 0; it < 2; it++) {
+            const q = inRange(v2.add(target.pos, v2.scale(target.vel, Math.min(sol.time, 2) * 0.9)));
+            aim = { x: Math.max(-lim.x + 3, Math.min(lim.x - 3, q.x)), z: Math.max(-lim.z + 3, Math.min(lim.z - 3, q.z)) }; sol = solve(aim);
+          }
+          tFlight = sol.time; target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
+        } else if (target && !throwIn && !loftThrough) {
           // re-lead the receiver with the real flight time of this trajectory
           // aimed where he is, with a little allowance for where he's going (his run then adjusts to it: he waits for a
           // good ball and comes to a loose one) - not thrown far ahead of a runner who may check his stride
@@ -1852,7 +2003,7 @@ export class Match {
     // the human takes over the intended receiver straight away (FIFA-style pass switching)
     if (human && kind !== 'shoot' && d.passTarget && this.humanTeam === a.team) {
       this.setControlled(d.passTarget);
-      this.passAssist = { passer: a, receiver: d.passTarget, aim: dir0, until: this.time + 8 /* lives until someone touches it or it stops */, lofted: !!d.inAir && !throwIn, spot: d.spot ?? null, run: d.run ?? null };
+      this.passAssist = { passer: a, receiver: d.passTarget, aim: dir0, until: this.time + 8 /* lives until someone touches it or it stops */, lofted: !!d.inAir && (!throwIn || kind === 'lob'), spot: d.spot ?? null, run: d.run ?? null };
     }
     a.hasBall = false; a.cooldown = 0.3; a.pendingKick = null;
     const fk = this.freeKick;
@@ -1863,7 +2014,7 @@ export class Match {
     }
     // (no offside from a throw-in, goal kick or corner)
     this.markOffside(a, kind, throwIn || (this.setPiece?.taker === a && (this.setPiece.kind === 'goalkick' || this.setPiece.kind === 'corner' || this.setPiece.kind === 'throw')));
-    if (this.setPiece?.taker === a) this.setPiece = null;
+    if (this.setPiece?.taker === a) { this.setPiece = null; this.throwPlan = null; }
     // a corner delivered: the runs go in now, and the box holds its shape a moment for the knock-down
     if (this.corner && this.corner.taker === a && this.corner.until === Infinity) { this.corner.until = this.time + 2.6; this.corner.runAt = Math.min(this.corner.runAt, this.time); }
     if (this.penalty && this.penalty.taker === a) {
