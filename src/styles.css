@@ -126,11 +126,18 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: 0.02em; margin: 0
 .paytable td:last-child { text-align: right; font-weight: 800; color: var(--gold); }
 .paytable tr.loss td:last-child { color: var(--muted); }
 .error { color: var(--danger); font-size: 13px; font-weight: 700; }
-.pays summary { cursor: pointer; list-style: none; }
-.pays summary::-webkit-details-marker { display: none; }
-.pays summary::after { content: ' ▾'; }
-.pays[open] summary::after { content: ' ▴'; }
-.pays .paytable { margin-top: 6px; }
+.pays-line { display: flex; flex-direction: column; gap: 6px; }
+.pays-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 14px; }
+.pays-main b { color: var(--gold); }
+.pays-main .to-win { margin-left: auto; font-weight: 800; color: var(--gold); font-size: 16px; }
+.standing { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 7px; border-radius: 4px; background: rgba(255,255,255,0.1); }
+.standing.favourite { background: rgba(25, 245, 164, 0.16); color: var(--accent); }
+.standing.underdog { background: rgba(247, 201, 72, 0.16); color: var(--gold); }
+.settle-status { min-height: 1.2em; }
+.round-ref { font-family: ui-monospace, Menlo, monospace; font-size: 10px; opacity: 0.6; word-break: break-all; text-align: center; }
+.platform-gate { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(4, 9, 20, 0.86); backdrop-filter: blur(6px); }
+.platform-gate .panel { max-width: 420px; text-align: center; }
+.platform-note { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 900; max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 10px; background: rgba(10, 18, 34, 0.94); border: 1px solid var(--line); font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
 /* setup's side column: the matchup, then the stake and Play, then the conditions - Play in reach without scrolling */
 .setup-layout .side-pane > .versus { order: 1; } .setup-layout .side-pane > .panel:last-child { order: 2; } .setup-layout .side-pane > .panel:not(.versus):not(:last-child) { order: 3; }
 

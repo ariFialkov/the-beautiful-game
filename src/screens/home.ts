@@ -9,7 +9,6 @@ import { crestSvg } from '../ui/crest';
 import { pickKits } from './setup';
 import { focus } from '../ui/focus';
 import { randomSurface } from '../game/surface';
-import { state } from '../app/state';
 
 /** Main menu over a cinematic league-highlights tape (an AI vs AI match with cuts and a broadcast filter). */
 export class HomeScreen implements Screen {
@@ -45,7 +44,7 @@ export class HomeScreen implements Screen {
       c.addEventListener('click', go); menu.appendChild(c);
     });
     screen.appendChild(menu);
-    const foot = el('div', 'home-footer small muted', state.local ? `Demo build: the outcome engine runs in your browser (credits reset if you clear site data) · Gamepad, keyboard & touch supported` : `Works offline as an app · Gamepad, keyboard & touch supported · Outcomes are provably fair`);
+    const foot = el('div', 'home-footer small muted', `Gamepad, keyboard & touch supported · Every round is played and paid by the platform's game server`);
     screen.appendChild(foot);
     root.appendChild(screen);
     focus.setRoot(screen); focus.onBack = null;

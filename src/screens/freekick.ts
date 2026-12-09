@@ -1,8 +1,10 @@
 import type { Screen } from '../app/router';
-import type { FreeKickScript, SettleRoundResponse } from '@shared/types';
+import type { FreeKickScript } from '@shared/types';
+import { scriptFor, standingFor, type Standing } from '@shared/pickone';
 import { app } from '../main';
-import { state, fmt, isTouchDevice } from '../app/state';
-import { api } from '../app/api';
+import { state, isTouchDevice } from '../app/state';
+import { rounds, money, testOutcome } from '../app/platform';
+import type { OpenRound } from '../app/rounds';
 import { audio } from '../app/audio';
 import { el, button, topbar, betPanel, teamPicker } from '../ui/components';
 import { Showcase } from '../render/showcase';
@@ -27,8 +29,10 @@ export class FreeKickScreen implements Screen {
   private game: FreeKickGame | null = null;
   private showcase: Showcase | null = null;
   private hud: HTMLElement | null = null;
-  private round: any = null; private stake = 0;
+  private round: OpenRound | null = null; private script: FreeKickScript | null = null;
+  private off: (() => void) | null = null;
   private ended = false;
+  private refreshBet: () => void = () => {};
 
   mount(root: HTMLElement) {
     this.root = root;
@@ -38,20 +42,28 @@ export class FreeKickScreen implements Screen {
     screen.appendChild(topbar('Free Kick', () => app.router.go('home')));
     const layout = el('div', 'setup-layout');
     const teams = el('div', 'teams-pane col'); teams.appendChild(el('div', 'label', 'Your team'));
-    teams.appendChild(teamPicker(state.homeTeamId, (id) => { state.homeTeamId = id; if (state.awayTeamId === id) state.awayTeamId = TEAMS.find((t) => t.id !== id)!.id; state.saveTeams(); this.updateShowcase(); }));
+    teams.appendChild(teamPicker(state.homeTeamId, (id) => { state.homeTeamId = id; if (state.awayTeamId === id) state.awayTeamId = TEAMS.find((t) => t.id !== id)!.id; state.saveTeams(); this.refreshBet(); this.updateShowcase(); }));
     const sidePane = el('div', 'side-pane');
     const info = el('div', 'panel col');
     info.innerHTML = `<div class="label">How it works</div><p class="small muted">A random free-kick situation is set up. You shoot first; a rival from <b>${TEAM_BY_ID[state.awayTeamId].name}</b> answers. Score when they miss and you win the duel. Both score or both miss and it goes again.</p><p class="small muted">Aim with WASD, the stick or a drag · hold Shoot (L, ○ or the Shoot button) for power · curl with U / O, L1 / R1 or the curl buttons.</p>`;
     sidePane.appendChild(info);
-    const bet = betPanel('freekick', async (stake) => {
-      bet.setError(''); bet.setBusy(true);
-      try {
-        const opp = state.awayTeamId === state.homeTeamId ? TEAMS.find((t) => t.id !== state.homeTeamId)!.id : state.awayTeamId;
-        const r = await api.startRound('freekick', stake, state.homeTeamId, opp);
-        state.setWallet(r.wallet); this.round = r; this.stake = stake;
-        this.startDuel(r.script as FreeKickScript, state.homeTeamId, opp);
-      } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }
-    }, 'Take the kick');
+    const rival = () => (state.awayTeamId === state.homeTeamId ? TEAMS.find((t) => t.id !== state.homeTeamId)!.id : state.awayTeamId);
+    // (the price follows the two sides, as in a match: a stronger rival is a longer price)
+    const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[rival()].rating);
+    const bet = betPanel({
+      standing, draws: false, startLabel: 'Take the kick',
+      onStart: async (stake, st) => {
+        bet.setError(''); bet.setBusy(true);
+        try {
+          const opp = rival();
+          const round = await rounds.play('freekick', stake, st, testOutcome(st));
+          this.round = round; this.script = scriptFor('freekick', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st) as FreeKickScript;
+          this.startDuel(this.script, state.homeTeamId, opp);
+        } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }
+      },
+    });
+    this.refreshBet = bet.refresh;
+    let was = rounds.status; this.off = state.subscribe(() => { if (rounds.status !== was) { was = rounds.status; bet.refresh(); } });
     sidePane.appendChild(bet.el);
     layout.append(teams, sidePane); screen.appendChild(layout); root.appendChild(screen);
     focus.setRoot(screen); focus.onBack = () => app.router.go('home');
@@ -70,7 +82,7 @@ export class FreeKickScreen implements Screen {
     this.game = game;
     input.menuMode = false; audio.unlock(); audio.startCrowd(); audio.crowdLevel(0.12);
     const hud = el('div', 'hud fk-hud'); this.hud = hud;
-    hud.innerHTML = `<div class="stake-tag">STAKE <b>${fmt(this.stake)}</b> · FREE KICK</div>
+    hud.innerHTML = `<div class="stake-tag">STAKE <b>${money(this.round!.stake)}</b> · WIN PAYS <b>${money(this.round!.toWin)}</b> · FREE KICK</div>
       <div class="duel"><span>${crestSvg(home, 20)} YOU</span><span class="pips you"></span><span class="muted">·</span><span class="pips them"></span><span>RIVAL ${crestSvg(away, 20)}</span></div>
       <div class="reticle"></div><div class="banner"></div><div class="toast"></div><div class="power"><i></i></div><div class="controls-hint"></div>
       <div class="aimpad"></div>
@@ -95,7 +107,7 @@ export class FreeKickScreen implements Screen {
     }
     if (!touch) { (hud.querySelector('.curl') as HTMLElement).style.display = 'none'; shoot.style.display = 'none'; }
     const banner = hud.querySelector<HTMLElement>('.banner')!; const toast = hud.querySelector<HTMLElement>('.toast')!; const power = hud.querySelector<HTMLElement>('.power')!; const reticle = hud.querySelector<HTMLElement>('.reticle')!;
-    let bannerT = 0, toastT = 0;
+    let bannerT = 0, toastT = 0; let shownLead: number | null = null;
     const showBanner = (h: string, s: number) => { banner.innerHTML = h; banner.classList.add('show'); bannerT = s; };
     const showToast = (t: string) => { toast.textContent = t; toast.classList.add('show'); toastT = 2; };
     const pips = () => {
@@ -121,19 +133,20 @@ export class FreeKickScreen implements Screen {
       const cur = hud.querySelector('.curl')!; cur.querySelectorAll('.tbtn').forEach((b, i) => (b as HTMLElement).style.opacity = (i === 0 ? game.curl < -0.2 : game.curl > 0.2) ? '1' : '0.6');
       if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) banner.classList.remove('show'); }
       if (toastT > 0) { toastT -= dt; if (toastT <= 0) toast.classList.remove('show'); }
+      // how the duel stands, told to the platform whenever it changes (ahead: the round would pay)
+      if (!this.ended && this.round) { const lead = game.results.filter((r) => r.player).length - game.results.filter((r) => r.bot).length; if (lead !== shownLead) { shownLead = lead; rounds.show(this.round.roundId, lead > 0, lead); } }
       if (input.pause.justPressed) this.finish(true);
     });
   }
 
-  private async finish(early: boolean) {
-    if (this.ended) return; this.ended = true; input.menuMode = true; audio.stopCrowd();
-    const script = this.round.script as FreeKickScript;
-    let settle: SettleRoundResponse | null = null; let error = '';
-    try { settle = await api.settle(this.round.roundId); state.setWallet(settle.wallet); } catch (e: any) { error = e.message; }
-    const won = (settle?.multiplier ?? script.multiplier) > 0;
+  private finish(early: boolean) {
+    if (this.ended || !this.round || !this.script) return; this.ended = true; input.menuMode = true; audio.stopCrowd();
     const g = this.game!;
-    const detail = early ? 'Settled early at the scheduled result' : `${g.results.filter((r) => r.player).length} – ${g.results.filter((r) => r.bot).length} after ${g.results.length} round${g.results.length === 1 ? '' : 's'}`;
-    showResults(this.root, { title: won ? 'Duel won' : 'Duel lost', detail, stake: this.stake, multiplier: settle?.multiplier ?? script.multiplier, settle, round: this.round, error, onAgain: () => app.router.go('freekick', undefined, true) });
+    const you = g.results.filter((r) => r.player).length, them = g.results.filter((r) => r.bot).length;
+    // What the game shows: the duel as it ended (or, leaving early, the result it was heading to).
+    const won = early ? this.script.tier === 'win' : g.won === true;
+    const detail = early ? 'Settled early at the scheduled result' : `${you} – ${them} after ${g.results.length} round${g.results.length === 1 ? '' : 's'}`;
+    showResults(this.root, { title: won ? 'Duel won' : 'Duel lost', detail, round: this.round, won, score: early ? (won ? 1 : -1) : you - them, again: () => app.router.go('freekick', undefined, true) });
   }
-  unmount() { input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); }
+  unmount() { this.off?.(); this.off = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); }
 }

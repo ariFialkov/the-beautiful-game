@@ -1,30 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPaytable, expectedReturn, pickTier } from '../shared/paytable';
 import { generateMatchScript, generateFreeKickScript } from '../shared/script';
 import { Rng } from '../shared/rng';
 import { TEAMS, rosterOf, startingXI } from '../shared/teams';
-import type { GameMode, MatchTier } from '../shared/types';
-
-const MODES: GameMode[] = ['kickoff', 'futsal', 'fut', 'freekick'];
-
-test('paytables hit the configured RTP exactly', () => {
-  for (const mode of MODES) for (const rtp of [0.85, 0.9, 0.96, 0.98]) {
-    const pt = buildPaytable(mode, rtp);
-    assert.ok(Math.abs(expectedReturn(pt) - rtp) < 1e-9, `${mode} ${rtp}`);
-    const total = pt.entries.reduce((s, e) => s + e.probability, 0);
-    assert.ok(Math.abs(total - 1) < 1e-9);
-    for (const e of pt.entries) assert.ok(e.probability >= 0);
-  }
-});
-
-test('empirical RTP from tier sampling converges', () => {
-  const pt = buildPaytable('kickoff', 0.96);
-  const rng = new Rng('rtp-sim');
-  let sum = 0; const n = 200000;
-  for (let i = 0; i < n; i++) sum += pickTier(pt, rng.next()).multiplier;
-  assert.ok(Math.abs(sum / n - 0.96) < 0.01, `empirical ${sum / n}`);
-});
+import type { MatchTier } from '../shared/types';
 
 test('match scripts always end with the tier result', () => {
   const tiers: MatchTier[] = ['loss', 'draw', 'win', 'otwin'];

@@ -13,7 +13,7 @@
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "useDefineForClassFields": true,
-    "types": ["vite/client"],
+    "types": ["vite/client", "@rollerz/sdk", "@rollerz/ragency"],
     "paths": {"@shared/*": ["./shared/*"]}
   },
   "include": ["src", "shared"]

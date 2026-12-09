@@ -2,7 +2,9 @@ import type { Screen } from '../app/router';
 import type { FutClub, PlayerCard, PackType } from '@shared/types';
 import { app } from '../main';
 import { state, fmt } from '../app/state';
-import { api } from '../app/api';
+import { rounds, club as theClub, testOutcome } from '../app/platform';
+import { PACKS, squadAverage } from '@shared/club';
+import { scriptFor, standingFor, botStrengthFor, type Standing } from '@shared/pickone';
 import { audio } from '../app/audio';
 import { el, button, topbar, betPanel, cardMini } from '../ui/components';
 import { Showcase } from '../render/showcase';
@@ -24,6 +26,9 @@ export class FutScreen implements Screen {
   private body!: HTMLElement;
   private root!: HTMLElement;
   private saveTimer = 0;
+  private rival: PlayerCard[] | null = null;
+  private off: (() => void) | null = null;
+  private refreshBet: () => void = () => {};
 
   async mount(root: HTMLElement) {
     this.root = root;
@@ -38,9 +43,8 @@ export class FutScreen implements Screen {
     this.body = el('div', 'fut-layout'); screen.appendChild(this.body);
     root.appendChild(screen);
     focus.setRoot(screen); focus.onBack = () => app.router.go('home');
-    this.body.innerHTML = `<div class="panel">Loading your club…</div>`;
-    try { const r = await api.club(); this.club = r.club; state.setWallet(r.wallet); this.index(); this.render(); this.updateShowcase(); }
-    catch (e: any) { this.body.innerHTML = `<div class="panel error">${e.message ?? 'Could not load your club'}. The outcome server must be running.</div>`; }
+    this.club = theClub().club; this.index(); this.render(); this.updateShowcase();
+    let was = rounds.status; this.off = state.subscribe(() => { if (rounds.status !== was) { was = rounds.status; this.refreshBet(); } });
   }
   private index() { this.cards.clear(); for (const id of this.club!.cards) { const c = playerById(id); if (c) this.cards.set(id, c); } }
   private squadCards(): PlayerCard[] { return Object.values(this.club!.squad).filter((x): x is string => !!x).map((id) => this.cards.get(id)!).filter(Boolean); }
@@ -114,16 +118,16 @@ export class FutScreen implements Screen {
   }
 
   private renderPacks(right: HTMLElement) {
-    const cfg = state.config; const p = el('div', 'panel col');
-    p.innerHTML = `<div class="label">Store</div><p class="small muted">Packs are bought with credits from your wallet and add players to your club permanently.</p>`;
+    const p = el('div', 'panel col');
+    p.innerHTML = `<div class="row"><div class="label grow">Store</div><div class="small">Club coins <b>${fmt(theClub().coins)}</b></div></div><p class="small muted">Packs are bought with club coins, which every finished match earns. They are the club's own currency: they are not your balance, cannot be bought or cashed out, and never change what a match pays.</p>`;
     const grid = el('div', 'pack-grid');
     for (const t of ['bronze', 'silver', 'gold', 'elite'] as PackType[]) {
-      const pk = cfg?.packs[t]; const b = el('button', `pack ${t}`); b.setAttribute('data-focus', '');
-      b.innerHTML = `<div class="box"></div><div style="font-weight:800">${pk?.label ?? t}</div><div class="price">${pk ? fmt(pk.price) : '—'} CR</div><div class="small muted">${{ bronze: '3 players · up to 72', silver: '4 players · 64–80', gold: '5 players · 74–92', elite: '5 players · 80+' }[t]}</div>`;
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        try { const r = await api.openPack(t); state.setWallet(r.wallet); this.club = r.club; this.index(); audio.goal(); this.reveal(r.cards); this.updateShowcase(); }
-        catch (e: any) { p.appendChild(el('div', 'error', e.message)); } finally { b.disabled = false; }
+      const pk = PACKS[t]; const b = el('button', `pack ${t}`); b.setAttribute('data-focus', '');
+      b.innerHTML = `<div class="box"></div><div style="font-weight:800">${pk.label}</div><div class="price">${fmt(pk.price)} coins</div><div class="small muted">${{ bronze: '3 players · up to 72', silver: '4 players · 64–80', gold: '5 players · 74–92', elite: '5 players · 80+' }[t]}</div>`;
+      if (theClub().coins < pk.price) b.disabled = true;
+      b.addEventListener('click', () => {
+        try { const cards = theClub().openPack(t); this.club = theClub().club; this.index(); audio.goal(); this.reveal(cards); this.updateShowcase(); }
+        catch (e: any) { p.appendChild(el('div', 'error', e.message)); }
       });
       grid.appendChild(b);
     }
@@ -148,22 +152,32 @@ export class FutScreen implements Screen {
     p.innerHTML = `<div class="label">Rivals</div><p class="small muted">Your squad faces a rival Ultimate Team of similar quality. Chemistry ${chem.team}/100 · Rating ${chem.rating}.</p>`;
     right.appendChild(p);
     if (missing) { right.appendChild(el('div', 'panel error', 'Fill every slot in your XI first.')); return; }
-    const bet = betPanel('fut', async (stake) => {
-      bet.setError(''); bet.setBusy(true);
-      try {
-        const squad = SLOTS_433.map((s) => this.cards.get(club.squad[s.id]!)!);
-        const best = squad.slice().sort((a, b) => b.rating - a.rating)[0];
-        const opp = await api.opponent(String(Date.now()));
-        const oppBest = opp.squad.slice().sort((a, b) => b.rating - a.rating)[0];
-        const r = await api.startRound('fut', stake, best.teamId, oppBest.teamId);
-        state.setWallet(r.wallet);
-        app.router.go('match', { mode: 'fut', round: r, stake, homeTeamId: best.teamId, awayTeamId: oppBest.teamId === best.teamId ? Object.keys(TEAM_BY_ID).find((k) => k !== best.teamId) : oppBest.teamId, homeSquad: squad, awaySquad: opp.squad, clubName: club.clubName, homeKit: FUT_HOME_KIT, awayKit: FUT_AWAY_KIT, chemistry: chem.team, surface: resolveSurface(false) });
-      } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }
-    }, 'Play match');
+    const squad = SLOTS_433.map((s) => this.cards.get(club.squad[s.id]!)!);
+    // The rival is drawn when you open this tab, so the price you see is the price of the match you start.
+    const rival = this.rival ?? (this.rival = theClub().opponentSquad(String(Date.now())));
+    const mine = squadAverage(squad), theirs = squadAverage(rival);
+    const standing = (): Standing => standingFor(mine, theirs);
+    p.appendChild(el('div', 'small muted', `Rival squad rating ${Math.round(theirs)} · yours ${Math.round(mine)}`));
+    const bet = betPanel({
+      standing, draws: true, startLabel: 'Play match',
+      onStart: async (stake, st) => {
+        bet.setError(''); bet.setBusy(true);
+        try {
+          const best = squad.slice().sort((a, b) => b.rating - a.rating)[0];
+          const oppBest = rival.slice().sort((a, b) => b.rating - a.rating)[0];
+          const round = await rounds.play('fut', stake, st, testOutcome(st));
+          const script = scriptFor('fut', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st, botStrengthFor(mine, theirs));
+          this.rival = null;
+          app.router.go('match', { mode: 'fut', round, script, homeTeamId: best.teamId, awayTeamId: oppBest.teamId === best.teamId ? Object.keys(TEAM_BY_ID).find((k) => k !== best.teamId) : oppBest.teamId, homeSquad: squad, awaySquad: rival, clubName: club.clubName, homeKit: FUT_HOME_KIT, awayKit: FUT_AWAY_KIT, chemistry: chem.team, surface: resolveSurface(false) });
+        } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }
+      },
+    });
+    this.refreshBet = bet.refresh;
     right.appendChild(conditionsPanel());
     right.appendChild(bet.el);
   }
 
-  private queueSave() { clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => { api.saveSquad(this.club!.squad, this.club!.clubName).catch((e) => console.warn(e)); }, 400); }
-  unmount() { clearTimeout(this.saveTimer); if (this.club) api.saveSquad(this.club.squad, this.club.clubName).catch(() => {}); app.stage.setScene(null, null); }
+  private save() { try { theClub().saveSquad(this.club!.squad, this.club!.clubName); this.rival = null; } catch (e) { console.warn(e); } }
+  private queueSave() { clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => this.save(), 400); }
+  unmount() { this.off?.(); this.off = null; clearTimeout(this.saveTimer); if (this.club) this.save(); app.stage.setScene(null, null); }
 }

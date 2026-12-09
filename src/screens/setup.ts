@@ -3,7 +3,10 @@ import type { Screen } from '../app/router';
 import type { GameMode } from '@shared/types';
 import { app } from '../main';
 import { state } from '../app/state';
-import { api } from '../app/api';
+import { rounds, testOutcome } from '../app/platform';
+import type { OpenRound } from '../app/rounds';
+import { botStrengthFor, scriptFor, standingFor, type Standing } from '@shared/pickone';
+import type { RoundScript } from '@shared/types';
 import { el, button, topbar, teamPicker, betPanel, tacticsPanel } from '../ui/components';
 import { teamTactics, TACTIC_OPTIONS, formationById } from '../game/tactics';
 import { crestSvg } from '../ui/crest';
@@ -44,6 +47,8 @@ export function pickKits(home: Team, away: Team): [Kit, Kit] { return [home.home
 /** Team selection + stake for Kick Off and Futsal. */
 export class SetupScreen implements Screen {
   private showcase: Showcase | null = null;
+  private refreshBet: () => void = () => {};
+  private off: (() => void) | null = null;
   constructor(private mode: 'kickoff' | 'futsal') {}
 
   mount(root: HTMLElement) {
@@ -66,7 +71,7 @@ export class SetupScreen implements Screen {
       pickerHolder.innerHTML = '';
       if (picking === 'tactics') { const pn = el('div', 'panel'); pn.appendChild(tacticsPanel(futsal, () => state.tacticsFor(futsal), (t) => state.saveTactics(futsal, t))); pickerHolder.appendChild(pn); return; }
       const sel = picking === 'home' ? state.homeTeamId : state.awayTeamId;
-      pickerHolder.appendChild(teamPicker(sel, (id) => { if (picking === 'home') state.homeTeamId = id; else state.awayTeamId = id; if (state.homeTeamId === state.awayTeamId) state.awayTeamId = Object.keys(TEAM_BY_ID).find((k) => k !== id)!; state.saveTeams(); renderVersus(); this.updateShowcase(); }, picking === 'home' ? state.awayTeamId : state.homeTeamId));
+      pickerHolder.appendChild(teamPicker(sel, (id) => { if (picking === 'home') state.homeTeamId = id; else state.awayTeamId = id; if (state.homeTeamId === state.awayTeamId) state.awayTeamId = Object.keys(TEAM_BY_ID).find((k) => k !== id)!; state.saveTeams(); renderVersus(); this.refreshBet(); this.updateShowcase(); }, picking === 'home' ? state.awayTeamId : state.homeTeamId));
     };
     renderTabs(); renderPicker();
     teamsPane.append(tabs, pickerHolder);
@@ -77,14 +82,21 @@ export class SetupScreen implements Screen {
     };
     const oppTactics = (a: Team) => { const t = teamTactics(a.id, a.rating, futsal); const lab = (k: keyof typeof TACTIC_OPTIONS, v: string) => TACTIC_OPTIONS[k].find((o) => o.id === v)?.label ?? v; return `${formationById(t.formation, futsal).label} · ${lab('pressing', t.pressing)} · ${lab('buildUp', t.buildUp)}`; };
     renderVersus();
-    const bet = betPanel(this.mode, async (stake) => {
-      bet.setError(''); bet.setBusy(true);
-      try {
-        const r = await api.startRound(this.mode, stake, state.homeTeamId, state.awayTeamId);
-        state.setWallet(r.wallet);
-        app.router.go('match', { mode: this.mode, round: r, stake, homeTeamId: state.homeTeamId, awayTeamId: state.awayTeamId, surface: resolveSurface(this.mode === 'futsal') });
-      } catch (e: any) { bet.setError(e.message ?? 'Could not start the round'); bet.setBusy(false); }
-    }, this.mode === 'futsal' ? 'Play Futsal' : 'Kick Off');
+    // The price follows the matchup: back the favourites and a win pays less, back the underdogs and it pays more.
+    const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[state.awayTeamId].rating);
+    const bet = betPanel({
+      standing, draws: this.mode !== 'futsal', startLabel: this.mode === 'futsal' ? 'Play Futsal' : 'Kick Off',
+      onStart: async (stake, st) => {
+        bet.setError(''); bet.setBusy(true);
+        try {
+          const home = TEAM_BY_ID[state.homeTeamId], away = TEAM_BY_ID[state.awayTeamId];
+          const round = await rounds.play(this.mode, stake, st, testOutcome(st));
+          const script = scriptFor(this.mode, { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st, botStrengthFor(home.rating, away.rating));
+          app.router.go('match', { mode: this.mode, round, script, homeTeamId: home.id, awayTeamId: away.id, surface: resolveSurface(this.mode === 'futsal') });
+        } catch (e: any) { bet.setError(e.message ?? 'Could not start the round'); bet.setBusy(false); }
+      },
+    });
+    this.refreshBet = bet.refresh;
     side.append(versus);
     if (this.mode !== 'futsal') side.append(conditionsPanel());
     side.append(bet.el);
@@ -92,6 +104,8 @@ export class SetupScreen implements Screen {
     screen.appendChild(layout);
     root.appendChild(screen);
     focus.setRoot(screen); focus.onBack = () => app.router.go('home');
+    // (the session opening, or the balance changing, changes what can be played)
+    let was = rounds.status; this.off = state.subscribe(() => { if (rounds.status !== was) { was = rounds.status; this.refreshBet(); } });
     this.updateShowcase();
   }
   private updateShowcase() {
@@ -100,7 +114,7 @@ export class SetupScreen implements Screen {
     const xi = startingXI(rosterOf(t.id)).slice(1).sort((a, b) => b.rating - a.rating).slice(0, 3);
     this.showcase.setPlayers(xi.map((card) => ({ card, kit: t.home, kitKey: `${t.id}:h` })));
   }
-  unmount() { app.stage.setScene(null, null); this.showcase = null; }
+  unmount() { this.off?.(); this.off = null; app.stage.setScene(null, null); this.showcase = null; }
 }
 
-export type MatchParams = { mode: GameMode; round: any; stake: number; homeTeamId?: string; awayTeamId?: string; homeSquad?: any[]; awaySquad?: any[]; clubName?: string; homeKit?: Kit; awayKit?: Kit; chemistry?: number; surface?: SurfaceId };
+export type MatchParams = { mode: GameMode; round: OpenRound; script: RoundScript; homeTeamId?: string; awayTeamId?: string; homeSquad?: any[]; awaySquad?: any[]; clubName?: string; homeKit?: Kit; awayKit?: Kit; chemistry?: number; surface?: SurfaceId };

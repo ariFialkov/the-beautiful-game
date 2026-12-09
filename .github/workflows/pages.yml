@@ -25,11 +25,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Build static client (in-browser outcome engine)
-        run: npm run build:client
+      - name: Build (rounds are played on the Rollerz testing environment unless VITE_ROLLERZ_URL says otherwise)
+        run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
-          VITE_LOCAL_ENGINE: 'true'
       - uses: actions/configure-pages@v5
         with:
           enablement: true

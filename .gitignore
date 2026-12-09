@@ -1,7 +1,5 @@
 node_modules
 dist
-dist-server
-server/data/*.json
 .DS_Store
 *.log
 .scratch

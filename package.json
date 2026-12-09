@@ -3,27 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The Beautiful Game - a 3D football betting game (PWA) with a deterministic RTP-driven outcome engine.",
+  "description": "The Beautiful Game - a 3D football betting game (PWA) whose rounds are played and paid by the Rollerz platform (Pick One engine).",
   "scripts": {
-    "dev": "concurrently -k -n server,client \"npm run dev:server\" \"npm run dev:client\"",
-    "dev:client": "vite",
-    "dev:server": "tsx watch server/index.ts",
-    "build": "npm run build:client && npm run build:server",
-    "build:client": "tsc --noEmit -p tsconfig.json && vite build",
-    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --outfile=dist-server/index.js --packages=external",
-    "start": "node dist-server/index.js",
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:client": "npm run build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@rollerz/framework": "^0.2.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@rollerz/ragency": "^0.1.0",
+    "@rollerz/sdk": "^0.2.1",
+    "@rollerz/types": "^0.2.1",
     "@types/node": "^26.6.6",
     "@types/three": "^0.187.0",
-    "concurrently": "^10.0.7",
-    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.7"

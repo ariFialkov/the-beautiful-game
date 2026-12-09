@@ -2,11 +2,12 @@ import './styles.css';
 import { Router } from './app/router';
 import { Stage } from './render/scene';
 import { state } from './app/state';
-import { api } from './app/api';
+import { rounds, money, debug, openDevPanel } from './app/platform';
+import type { RoundError } from './app/rounds';
 import { audio } from './app/audio';
 import { input } from './input/input';
 import { focus } from './ui/focus';
-import { el } from './ui/components';
+import { el, button } from './ui/components';
 import { HomeScreen } from './screens/home';
 import { SetupScreen } from './screens/setup';
 import { MatchScreen } from './screens/match';
@@ -50,17 +51,10 @@ async function boot() {
   window.addEventListener('pointerdown', unlock, { once: true }); window.addEventListener('keydown', unlock, { once: true });
   audio.setEnabled(state.settings.sound);
 
-  // Outcome server config + wallet. On static hosting (or when the server is unreachable) the
-  // identical engine runs in the browser as a demo: outcomes are still RTP-driven and provably fair,
-  // but the seeds live on this device.
-  state.local = import.meta.env.VITE_LOCAL_ENGINE === 'true';
-  const load = async () => { const [cfg, w] = await Promise.all([api.config(), api.wallet()]); state.config = cfg; state.wallet = w.wallet; state.nextServerSeedHash = w.nextServerSeedHash; state.offline = false; };
-  try { await load(); }
-  catch (e) {
-    if (!state.local) { console.warn('[tbg] outcome server unreachable, switching to the in-browser engine', e); state.local = true; try { await load(); } catch (e2) { console.warn(e2); state.offline = true; } }
-    else { console.warn(e); state.offline = true; }
-  }
-  state.emit();
+  // The platform session: the balance, the prices and every round come from it. The menus open straight away;
+  // nothing can be played until it is connected (and if it can't be, the gate below says why).
+  gate(rootEl);
+  rounds.connect().then(() => { void openDevPanel(); }, () => { /* (shown by the gate) */ });
 
   // PWA service worker
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -69,10 +63,41 @@ async function boot() {
   }
   loading.remove();
   // Opt-in debug handle for automated browser checks: open the game with ?debug in the URL.
-  if (new URLSearchParams(location.search).has('debug')) { (window as any).__tbg = app; (window as any).__tbgInput = input; }
+  if (debug) { (window as any).__tbg = app; (window as any).__tbgInput = input; (window as any).__tbgRounds = rounds; }
   app.router.go('home');
-  // Keep the wallet fresh when returning to the app.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) api.wallet().then((w) => { state.wallet = w.wallet; state.nextServerSeedHash = w.nextServerSeedHash; state.offline = false; state.emit(); }).catch(() => {}); });
+  // Keep the balance fresh when returning to the game.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void rounds.refresh(); });
+}
+
+/** What the player sees when the platform can't be reached or the session is over: one overlay above everything,
+ *  with the one thing that can be done about it. A round found unfinished on open gets a one-time notice. */
+function gate(rootEl: HTMLElement) {
+  const box = el('div', 'platform-gate hidden'); rootEl.appendChild(box);
+  let shown: RoundError | null = null, noted = false;
+  const leave = (err: RoundError) => { if (err.lobbyUrl) window.open(err.lobbyUrl, err.exitTarget === 'parent' ? '_parent' : '_self'); };
+  const paint = () => {
+    const err = rounds.ended ?? (rounds.status === 'failed' ? rounds.failure : null);
+    if (err !== shown) {
+      shown = err; box.innerHTML = ''; box.classList.toggle('hidden', !err);
+      if (err) {
+        const panel = el('div', 'panel col');
+        panel.appendChild(el('div', 'label', rounds.ended ? 'Session ended' : 'Not connected'));
+        panel.appendChild(el('p', '', err.message));
+        const row = el('div', 'row');
+        if (!rounds.ended && err.trouble !== 'elsewhere' && err.trouble !== 'reload' && err.trouble !== 'unavailable') row.appendChild(button('Try again', 'primary', () => { rounds.connect().then(() => { void openDevPanel(); }, () => {}); }));
+        if (err.trouble === 'reload' || err.trouble === 'elsewhere' || (err.trouble === 'unavailable' && !rounds.ended)) row.appendChild(button('Reload', 'primary', () => location.reload()));
+        if (err.lobbyUrl) row.appendChild(button('Back to lobby', '', () => leave(err)));
+        if (row.childElementCount) panel.appendChild(row);
+        box.appendChild(panel);
+      }
+    }
+    if (rounds.recovered && !noted) {
+      noted = true; const r = rounds.recovered;
+      const note = el('div', 'platform-note', r.paid === null ? 'Your last round was finished for you.' : r.paid > 0 ? `Your last round was finished for you: it paid ${money(r.paid)}.` : 'Your last round was finished for you: it did not win.');
+      rootEl.appendChild(note); window.setTimeout(() => note.remove(), 8000);
+    }
+  };
+  state.subscribe(paint); paint();
 }
 
 boot();

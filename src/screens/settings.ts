@@ -1,10 +1,10 @@
 import type { Screen } from '../app/router';
-import type { GameMode } from '@shared/types';
 import { app } from '../main';
 import { state } from '../app/state';
-import { api } from '../app/api';
+import { rounds, money, history } from '../app/platform';
+import { STANDINGS, STANDING_LABEL } from '@shared/pickone';
 import { audio } from '../app/audio';
-import { el, button, topbar, cycleToggle, CONTROL_OPTIONS, keyboardDiagram } from '../ui/components';
+import { el, topbar, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, oddsText } from '../ui/components';
 import { CAM_STYLES } from '../render/camera';
 import { Showcase } from '../render/showcase';
 import { TEAM_BY_ID, rosterOf, startingXI } from '@shared/teams';
@@ -12,6 +12,7 @@ import { focus } from '../ui/focus';
 import { input } from '../input/input';
 
 export class SettingsScreen implements Screen {
+  private off: (() => void) | null = null;
   mount(root: HTMLElement) {
     const sc = new Showcase(app.stage, '#06b6d4');
     const t = TEAM_BY_ID[state.homeTeamId]; const xi = startingXI(rosterOf(t.id));
@@ -66,30 +67,27 @@ export class SettingsScreen implements Screen {
     const table = el('table', 'controls-table'); table.innerHTML = `<tr><td></td><td><b>Keyboard</b></td><td><b>Controller</b></td><td><b>Touch</b></td></tr>` + rows.map((r) => `<tr><td>${r[0]}</td><td><kbd>${r[1]}</kbd></td><td><kbd>${r[2]}</kbd></td><td>${r[3]}</td></tr>`).join('');
     ctl.appendChild(table); grid.appendChild(ctl);
 
-    const fair = el('div', 'panel col'); fair.appendChild(el('div', 'label', 'Provably fair'));
-    fair.innerHTML += `<p class="small muted">Every round's result is fixed before kick-off from a server seed (committed by its SHA-256 hash), your client seed and a nonce. The seed is revealed when the round settles so you can verify the HMAC.</p><div class="kv"><span class="k">Player</span><span class="v">${localStorage.getItem('tbg.playerId')}</span><span class="k">Next seed hash</span><span class="v">${state.nextServerSeedHash || '—'}</span></div>`;
-    const hist = el('div', 'col'); hist.innerHTML = `<div class="label">Recent rounds</div><div class="small muted">loading…</div>`;
+    // Where results come from, and what each price is: read from the platform session, nothing of the game's own.
+    const fair = el('div', 'panel col'); fair.appendChild(el('div', 'label', 'Fair play'));
+    fair.appendChild(el('p', 'small muted', 'Every round is played on the platform\'s game server: it takes the amount you play, decides the result and pays the win. The match you then play shows that result; nothing you do on the pitch, and nothing on this device, can change what a round pays. Your team\'s standing against its rival sets the price:'));
+    const prices = el('div', 'col');
+    const paint = () => {
+      prices.innerHTML = '';
+      if (!rounds.options.length) { prices.appendChild(el('div', 'small muted', rounds.status === 'connecting' || rounds.status === 'idle' ? 'Connecting to the platform…' : 'Not connected to the platform.')); return; }
+      for (const st of STANDINGS) { const pr = rounds.price(st)!; prices.appendChild(el('div', 'kv', `<span class="k">${STANDING_LABEL[st]}</span><span class="v">win pays ${oddsText(pr.odds)} · ${(pr.p * 100).toFixed(0)}% of rounds</span>`)); }
+      if (rounds.rtp !== null) prices.appendChild(el('div', 'kv', `<span class="k">Return to player</span><span class="v">${(rounds.rtp * 100).toFixed(2).replace(/\.?0+$/, '')}%</span>`));
+      prices.appendChild(el('div', 'kv', `<span class="k">Session</span><span class="v">${rounds.demo ? 'Demo play' : 'Real play'}</span>`));
+    };
+    paint(); fair.appendChild(prices);
+    const played = history();
+    const hist = el('div', 'col'); hist.innerHTML = `<div class="label">Recent rounds on this device</div>` + (played.length ? played.map((r) => `<div class="row small"><span class="grow">${r.mode} · ${oddsText(r.odds)} <span class="round-ref">${String(r.roundId).slice(0, 8)}</span></span><span>${money(r.stake)} → <b style="color:${r.paid > 0 ? 'var(--gold)' : 'var(--muted)'}">${money(r.paid)}</b></span></div>`).join('') : `<div class="small muted">No rounds yet.</div>`);
     fair.appendChild(hist);
-    api.history().then((h) => { hist.innerHTML = `<div class="label">Recent rounds</div>` + (h.rounds.length ? h.rounds.map((r) => `<div class="row small"><span class="grow">${r.mode} · ${r.tier}</span><span>${r.stake} → <b style="color:${r.payout > 0 ? 'var(--gold)' : 'var(--muted)'}">${r.payout}</b></span></div>`).join('') : '<div class="small muted">No rounds yet.</div>'); }).catch(() => { hist.innerHTML = '<div class="small error">Server unavailable.</div>'; });
     grid.appendChild(fair);
-
-    const admin = el('div', 'panel col'); admin.appendChild(el('div', 'label', 'Operator · RTP'));
-    admin.innerHTML += state.local ? `<p class="small muted">Demo mode: outcomes are generated on this device, so you can set the RTP freely here (no token needed).</p>` : `<p class="small muted">Set the return-to-player per mode. Requires the server's admin token (ADMIN_TOKEN env, default <kbd>change-me</kbd>).</p>`;
-    const tokenIn = el('input'); tokenIn.type = 'password'; tokenIn.placeholder = 'Admin token';
-    const modeSel = el('select'); modeSel.innerHTML = `<option value="all">All modes</option>` + (['kickoff', 'futsal', 'fut', 'freekick'] as GameMode[]).map((m) => `<option value="${m}">${m}</option>`).join('');
-    const rtpIn = el('input'); rtpIn.type = 'number'; rtpIn.step = '0.005'; rtpIn.min = '0.5'; rtpIn.max = '0.995'; rtpIn.placeholder = 'RTP e.g. 0.96';
-    const out = el('div', 'small');
-    const refresh = () => { if (!state.config) return; out.innerHTML = `Current RTP: ` + Object.entries(state.config.modes).map(([m, pt]) => `<b>${m}</b> ${(pt.rtp * 100).toFixed(1)}%`).join(' · '); };
-    refresh();
-    admin.append(tokenIn, modeSel, rtpIn, button('Apply RTP', 'gold', async () => {
-      try { await api.adminSetRtp(tokenIn.value, modeSel.value as GameMode | 'all', Number(rtpIn.value)); state.config = await api.config(); refresh(); out.innerHTML += ' <span style="color:var(--accent)">updated</span>'; }
-      catch (e: any) { out.innerHTML = `<span class="error">${e.message}</span>`; }
-    }), out);
-    grid.appendChild(admin);
+    let was = rounds.status; this.off = state.subscribe(() => { if (rounds.status !== was) { was = rounds.status; paint(); } });
 
     screen.appendChild(grid);
     root.appendChild(screen);
     focus.setRoot(screen); focus.onBack = () => app.router.back();
   }
-  unmount() { app.stage.setScene(null, null); }
+  unmount() { this.off?.(); this.off = null; app.stage.setScene(null, null); }
 }

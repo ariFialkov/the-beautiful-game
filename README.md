@@ -1,14 +1,14 @@
 # The Beautiful Game
 
-A 3D football game with real stakes, playable on desktop and mobile as an installable PWA. Four modes — **Kick Off**, **Ultimate Team**, **Free Kick** and **Futsal** — wrapped around a strictly deterministic, RTP-controlled outcome engine.
+A 3D football game with real stakes, playable on desktop and mobile as an installable PWA. Four modes — **Kick Off**, **Ultimate Team**, **Free Kick** and **Futsal** — wrapped around the Rollerz platform's **Pick One** math engine: every round is played, decided and paid by the platform's game server through the Rollerz SDK.
 
-The front end plays like a skill game: fluid player movement, dribbling, passing, shooting, tackling, keepers, 40 clubs in 15 leagues with full rosters, kits, crests and stadiums. The back end decides every round like a classic betting game *before kick-off*; the match is then paced toward that result by an in-game "director" that steers the bots.
+The front end plays like a skill game: fluid player movement, dribbling, passing, shooting, tackling, keepers, 40 clubs in 15 leagues with full rosters, kits, crests and stadiums. The platform decides every round like a classic betting game *before kick-off* (a yes or a no, at a price set by the matchup); the match is then paced toward that result by an in-game "director" that steers the bots.
 
 ## Play it now
 
 **https://arifialkov.github.io/the-beautiful-game/** — a static build deployed by GitHub Actions (`.github/workflows/pages.yml`) on every push.
 
-That build has no outcome server, so it runs the identical engine inside the browser ("DEMO" badge in the wallet): outcomes are still RTP-driven and provably fair, but the server seed, wallet and Ultimate Team club live in that browser's local storage, and the RTP can be changed from Settings without a token. Install it from the browser menu to get the full-screen PWA. For real deployments run the outcome server below.
+That build loads the SDK from the Rollerz **testing** environment (`https://test.rollerz.dev`). Opened directly, with no launch from a platform lobby, it runs as a demo session ("DEMO" badge beside the balance) with the testing environment's play balance. Install it from the browser menu to get the full-screen PWA.
 
 ## Asset catalog
 
@@ -23,44 +23,69 @@ That build has no outcome server, so it runs the identical engine inside the bro
 
 ```bash
 npm install
-npm run dev          # outcome server on :8787 + Vite client on :5173
+npm run dev          # Vite on :5173, rounds played on the Rollerz testing environment
 ```
 
-Open http://localhost:5173. For a production build served by the outcome server (single origin, PWA-installable):
+Open http://localhost:5173. There is no server of the game's own: the page talks to the platform through the SDK and nothing else. A production build is static files:
 
 ```bash
-npm run build
-npm start            # serves dist/ and /api on http://localhost:8787
+npm run build        # type-check, then build dist/
 ```
 
-Tests (RTP maths, script generation, rosters, and headless full-match simulations that assert the scripted score is reached without failsafes):
+Tests (the Pick One mapping, the round service against a stand-in platform, script generation, rosters, the club, and headless full-match simulations that assert the scripted result is reached without failsafes):
 
 ```bash
 npm test
 ```
 
-## Configuring RTP
+## Rounds, prices and payouts (Rollerz SDK, Pick One)
 
-RTP (return to player) is configurable per mode and can be changed at runtime.
+All the money and all the maths are the platform's. The game holds no balance, draws no result and has no fallback that could: if the SDK can't be reached, nothing can be played.
 
-| Method | How |
-| --- | --- |
-| Environment (startup) | `RTP=0.95 npm start` sets all modes; `RTP_FREEKICK=0.97` overrides one mode (`RTP_KICKOFF`, `RTP_FUTSAL`, `RTP_FUT`, `RTP_FREEKICK`) |
-| Admin API (runtime) | `POST /api/admin/rtp {"token": "<ADMIN_TOKEN>", "mode": "all" \| "<mode>", "rtp": 0.96}` |
-| In-app | Settings → *Operator · RTP* panel (needs the same token) |
+**The engine.** [Pick One](https://test.rollerz.dev/sdk/engines.html#pick-one) is a single-request engine: the game sends an amount and one option, the engine draws an option, and the round pays `amount × odds` when the option backed is the one drawn and nothing otherwise. The game plays its `weighted` preset (three options drawn 5 : 3 : 2). The page sends no multiplier and no probability: the price is the option it backs, and the options, their odds and the return to player are read from the session (`session.presets.weighted`), never written into the game.
 
-`ADMIN_TOKEN` defaults to `change-me`. Set it in production.
+**The matchup sets the price.** Your side's rating against its rival's picks the option (`shared/pickone.ts`):
 
-Paytables live in `shared/paytable.ts`. Each mode has a fixed *shape* of paying outcomes (for matches: Draw 1.00×, Win 2.20×, and in futsal a sudden-death win 1.60×; for free kicks: Win 1.92×). There's deliberately no "win by N goals" outcome: a margin the player has to score their own way to can't be delivered honestly (see **Results that need a goal** below). The solver scales the paying probabilities so the expected return equals the configured RTP; everything else is the losing outcome. `GET /api/config` exposes the live paytables and probabilities to the client, which shows them next to the stake selector.
+| Standing | When | Option | Chance | A win pays |
+| --- | --- | --- | --- | --- |
+| Favourites | your rating is 4 or more above theirs | `option1` | 50% | 1.90× |
+| Evenly matched | within 4 either way | `option2` | 30% | 3.17× |
+| Underdogs | 4 or more below | `option3` | 20% | 4.75× |
+
+(Figures as published by the testing environment: RTP 95% at every price. Kick Off, Futsal and Free Kick use the two teams' ratings; Ultimate Team uses the average rating of your XI and the rival XI, which is drawn up to 8 points either side of yours.) You are backing your side to win: a hit is a win, and anything else pays nothing. In 11-a-side a share of the rounds that don't pay are shown as a draw rather than a defeat (`DRAW_SHARE`; set it to 0 to show defeats only); futsal and free kicks have no draws.
+
+**A round** (`src/app/rounds.ts`, the only code that touches the SDK):
+
+1. **Open.** `init({ engineId: Engines.PICK_ONE })`, `openGame()`, then `setPreset('weighted')`. The balance, the currency format and the amounts on offer come from the session. A round left open by a reload (`session.resume`) is collected first and the player is told what it paid.
+2. **Play.** `play(amount, { choice })` takes the amount and returns the engine's answer. The result is checked before anything is shown (the option backed, the option drawn, a yes/no that agrees with them, the odds, the amount, a whole non-negative win consistent with the answer). A result that doesn't add up is never played out as a match: it is collected as it stands and the player is told.
+3. **The match.** A script for a win or a non-win is generated from the round's id (`scriptFor`) and the director steers the match to it. The script only decides how the result is told; it can't change what the round pays.
+4. **Report.** While the match runs, the game tells Ragency what the scoreline stands for (`updateWin`), and at the end reports the result it actually showed (`reportResult`, with the win as a whole amount: `round(amount × odds)`), worked out from the final score and not copied from the engine's answer. Ragency checks that against the engine.
+5. **Collect.** `collect(roundId)` pays the win and returns the new balance, which is the only thing the game ever displays as the balance. If collect fails the round stays on screen with *Try again* (a repeated collect is safe, and nothing is reported twice). Leaving a match early settles the round at its result.
+
+**Errors.** Session-ending codes (`SESSION_EXPIRED`, `PLAYER_UNAUTHORIZED`, `SERVER_UNAUTHORIZED`, `LAUNCH_CREDENTIAL_MISSING`, a close requested by the platform) stop the game with a way back to the lobby (`lobbyUrl` / `exitTarget`). A play that got no answer (`CLIENT_TIMEOUT`, `RECOVER_REQUIRED`) is never sent again: the player reloads and the round is recovered on open. Connection failures can be retried. The platform's mute message mutes the game.
+
+**Environment.** The SDK and Ragency are loaded by script tags in `index.html` from `VITE_ROLLERZ_URL` (`.env`: the testing environment, `https://test.rollerz.dev`, which is also what a build uploaded to the beta platform must point at). For a released game, build against production:
+
+```bash
+VITE_ROLLERZ_URL=https://prod.rollerz.dev npm run build
+```
+
+Production refuses a page opened with no launch from the platform, and never offers test outcomes.
+
+**Test outcomes.** Open the game with `?debug` on the testing environment to get the SDK's and Ragency's console logging and the platform's test-outcome panel (force a win or a loss for the next round). The game only ever sends a test outcome in a debug run and only one the server itself listed (`getCheats()`), which production never does.
+
+**Ultimate Team packs** are bought with *club coins*: a currency of the game's own, kept with your club on the device (10,000 to start, 250 for every finished match). They are not the platform balance, can't be bought or cashed out, and cards never change what a round pays.
+
+Docs used: [API reference](https://test.rollerz.dev/sdk/api-reference.html), [game building guide](https://test.rollerz.dev/sdk/game-building-guide.html), [engines: Pick One](https://test.rollerz.dev/sdk/engines.html#pick-one), [types](https://test.rollerz.dev/sdk/types.html), [logging](https://test.rollerz.dev/sdk/logging.html), [framework](https://test.rollerz.dev/sdk/framework.html), [environments](https://test.rollerz.dev/sdk/environments-reference.html), [submitting a game](https://test.rollerz.dev/sdk/game-deployment.html). (The docs need a sign-in; the installed skill in `.claude/skills/rollerz-sdk` reads them with a token kept outside the repository.)
 
 ## How determinism works
 
-1. **Outcome first.** `POST /api/round/start` takes the stake, draws a uniform number from `HMAC_SHA256(serverSeed, clientSeed:nonce)`, maps it through the mode's paytable to a tier (loss / draw / win / big win, or win / loss for free kicks) and seeds a PRNG with the rest of the digest to generate a *script*. The stake is taken immediately and the payout is fixed. The server-seed hash is published before the round and the seed is revealed on settlement, so every round is provably fair.
+1. **Outcome first.** The platform's engine answers yes or no when the stake is played (see above); the game turns that into a tier (win, or for a no: a defeat, or in 11-a-side sometimes a draw; in futsal a quarter of wins come in sudden death) and seeds a PRNG with the round's id to generate a *script*. The payout is fixed by the platform before kick-off.
 2. **Match script.** For Kick Off, Futsal and Ultimate Team the script is a final score plus a timeline of goals (fraction of regulation time, side, style). Goal orders are chosen for drama: lead changes, the eventual winner trailing, late equalisers.
-   - **Futsal sudden death:** futsal has no draws. A futsal script can end level after regulation, followed by a golden goal at a set moment of the sudden-death overtime and for a set side. Every sudden-death win (its own tier, paying less than a win in normal time) and some defeats are decided this way. The golden goal is a real one, worked and finished against a keeper who is trying to save it, so it comes when the chance does: usually within a few seconds of its moment, now and then a good deal later (in 96 simulated sudden-death periods the latest was 24 s after it; if it hasn't come 45 s after, it goes to penalties). Down to one a side, a team is never left without its outfield player (a foul that would be a red card is a yellow), a player with nobody to give a kick-in, corner or free kick to plays on himself, and a keeper with nobody to give it to clears it.
+   - **Futsal sudden death:** futsal has no draws. A futsal script can end level after regulation, followed by a golden goal at a set moment of the sudden-death overtime and for a set side. Every sudden-death win (its own tier, paying the same as a win in normal time) and some defeats are decided this way. The golden goal is a real one, worked and finished against a keeper who is trying to save it, so it comes when the chance does: usually within a few seconds of its moment, now and then a good deal later (in 96 simulated sudden-death periods the latest was 24 s after it; if it hasn't come 45 s after, it goes to penalties). Down to one a side, a team is never left without its outfield player (a foul that would be a red card is a yellow), a player with nobody to give a kick-in, corner or free kick to plays on himself, and a keeper with nobody to give it to clears it.
    - **Overtime format:** it starts 3v3; with no goal after 15 s, it's 2v2; after another 15 s, 1v1 (each side keeps its keeper). The players who come off walk to the touchline, and the first goal ends it.
 3. **The director** (`src/game/director.ts`) enforces the *result* (win, draw or loss), not an exact scoreline. How the match gets there is a **scenario** picked at random for that result, so the run of play gives little away:
-   - **Defeats:** a late comeback (the player is given the chance to score first, and is helped to if they don't; the bots come back from about the hour), end-to-end then the bots pull away in the second half, an early blow, level for a long time then a sucker punch, the player leading at the break and the bots turning it round, goals traded early, or the server's own drama-ordered schedule. Many of these have the player scoring first.
+   - **Defeats:** a late comeback (the player is given the chance to score first, and is helped to if they don't; the bots come back from about the hour), end-to-end then the bots pull away in the second half, an early blow, level for a long time then a sucker punch, the player leading at the break and the bots turning it round, goals traded early, or the script's own drama-ordered schedule. Many of these have the player scoring first.
    - **Draws:** a late equaliser, trading blows, the player fighting back from a goal down, a tight game, or the schedule.
    - **Wins:** always with the player scoring first (the bots can't score before them, and can never pull level once they're ahead): an early lead seen out, two up and a nervy finish, or the schedule.
    - **Beats:** a scenario is a sequence of steps: a goal engineered for one side around a time (or only encouraged, for a "soft" one), free play where both sides may score as play allows, a wait for the player to score first, a hold, and finally a settle that paces the score to the scenario's margin with the goals spread out.
@@ -69,14 +94,14 @@ Paytables live in `shared/paytable.ts`. Each mode has a fixed *shape* of paying 
    - **Extra time and penalties:** a match that's level when the added time is up, with a result that needs a winner (a win or a defeat), goes to 30 minutes of extra time, with the push for the goal carrying on. A goal is never added to the score out of nowhere. Still level in the last minutes of extra time, both defences shut up shop (no late goals) and it goes to a penalty shootout: five each, then sudden death, at one end. You take your side's kicks and choose your keeper's dive for theirs. The outfield players take the kicks, best finisher first (in futsal everyone taken off during sudden death comes back on for it). The shootout goes the drawn way through the losing side's kicks only: in the first five it scores only while the side meant to win, scoring the rest of its own, would still finish ahead, and in sudden death its kicks are the ones kept out. A kick that's kept out is a real penalty: the keeper reads it and goes the right way, and if he couldn't get there it's struck wide or over. Every other kick is taken for real, so you can still save some of theirs and score some of yours. In simulation the drawn side won 16 forced shootouts out of 16, in 7 to 12 kicks. In futsal, level with a winner needed means sudden death, and a golden goal that won't come goes to penalties the same way. A result that's still a goal short and not level plays on a few minutes longer, as referees do, then goes to extra time to find it (and to penalties if that makes it level with a winner needed). The missing goals are only awarded if extra time can't settle it either, a last resort the own-goal fallback below has made practically unreachable.
    - **Results that need a goal:** a win (and a sudden-death win) needs the player's side to score, and so does a draw in which the bots took an early lead. That can't rest on the player scoring it themselves: someone who never shoots must still get the result they paid for, through play. So once such a goal is overdue (its window has passed), the defence starts to crack under the pressure. A defender's clearance or block in the box gets sliced toward his own net, or a defensive header loops back over his keeper. Each such touch in the box has a growing chance of heading goalwards, so the goal comes from play; the keeper plays it like any other ball coming at him (he is never frozen, and it is never the keeper who puts it in). It's credited as an own goal. The same applies the other way, through the player's AI team-mates (never the player you control), when the bots are owed a goal. In testing, players who never shoot got every win and sudden-death win with no goals awarded (24 matches across 11-a-side and futsal), and own goals are only used for goals the result needs, never to pad a margin.
    - **Auto-pilot:** if the human stalls, it takes over the controlled player.
-4. **Free Kick** is turn-based with the player kicking first. The server pre-computes a reactive decision tree per round (`FreeKickRoundPlan`): what the bot does if the player scores, what it does if the player misses, the bot's shot style and miss style, whether the opposing keeper is guaranteed to stop the player this round, and whether the player's shot is quietly steered in. Losing scripts let the bot miss early kicks for suspense but end on a round where the keeper is a wall; winning scripts end on a round where the player's shot goes in and the bot misses.
+4. **Free Kick** is turn-based with the player kicking first. The script holds a reactive decision tree per round (`FreeKickRoundPlan`): what the bot does if the player scores, what it does if the player misses, the bot's shot style and miss style, whether the opposing keeper is guaranteed to stop the player this round, and whether the player's shot is quietly steered in. Losing scripts let the bot miss early kicks for suspense but end on a round where the keeper is a wall; winning scripts end on a round where the player's shot goes in and the bot misses.
 
 The director never teleports the ball or moves it in the air. Everything happens through play:
 - **Making a goal:** the side being pushed plays a quick, clean passing game. It moves the ball through the lines into a team-mate with space in a shooting position (a cut-back, a ball into the box, a through ball in behind), and a player in a real shooting spot takes it on with a touch and a strike. The defenders on the other side read those passes a beat late, mistime tackles and lose runners, and the keeper is a touch slower to react and to get across. He still reads every shot and dives at the ball; he is never sent the wrong way. He looks for a finish that really beats the keeper: of the four corners (low or just under the bar) the one that, from the keeper's reaction time, dive speed and reach, leaves him furthest from the ball. With none on (too far out, too tight an angle, the keeper well placed) he works closer or squarer for it instead of hitting it, and he doesn't shoot from near the byline, where there's no goal to see. The shot is aimed at that corner and struck cleanly, with room inside the post for the angle it's coming from; that's decided at the strike, and the flight is pure physics. When the goal is overdue and the other side has the ball, that side has a go from distance rather than keep it. Pace is barely touched: at most a step (about 6%) either way, so nobody outruns the whole team (in testing, nobody exceeded 106% of his own top speed). Only once a goal is well overdue do own goals come into it (a defender's clearance or block, at the ball's own pace).
 - **Stopping a goal:** a side that may not score faces its opponents' keeper at its best, and doesn't take shots from close range in open play (it lays the ball back off instead; a penalty is always taken), since a goal that can't count can't be made to miss from a yard out without looking wrong. Every new strike (a touch, or the ball's line changing sharply off a post or a body) is checked once, the moment it happens. If it's heading in and the keeper couldn't comfortably save it, the strike itself goes slightly wrong: wide, over, or now and then onto the post. A bot about to walk the ball over the line shoots instead.
 - **Last resort:** a ball that still crosses the line is knocked back off it. This is rare: one in 36 scripted matches in the last simulated batch (none in eighteen 11-a-side matches, one in eighteen futsal matches: a shot from a yard out).
 
-Settling (`POST /api/round/settle`) only pays out the pre-computed amount; leaving a match early settles at the scripted result. Pending rounds are auto-settled when the next round starts.
+Settling reports the result shown and collects the round from the platform; leaving a match early settles at the scripted result. A round still open when the next one is started, or when the game is reopened, is collected first.
 
 ## Physics and conditions
 
@@ -266,9 +291,8 @@ Touch button labels switch between attacking and defending actions automatically
 ## Project layout
 
 ```
-shared/        data + logic shared by server and client (types, RNG, paytable, scripts, 40 teams, name pools + roster generator)
-server/        Node outcome server: provably-fair rounds, wallet, FUT club/packs, admin RTP, static PWA hosting
-src/app        client state, API client, router, audio
+shared/        pure data + logic (types, RNG, the Pick One mapping, scripts, the Ultimate Team club, 40 teams, name pools + roster generator)
+src/app        the platform round service (rounds.ts), platform wiring, state, router, audio
 src/input      keyboard / gamepad / touch → unified input
 src/game       simulation: pitch, ball physics, agents, bot AI, keeper AI, director, match rules
 src/render     Three.js: procedural humanoids + animation, kits, crests, stadium + crowd, cameras, match view
@@ -284,11 +308,11 @@ Everything visual is procedural (no external assets): kits are canvas textures, 
 
 ## Deploying
 
-- **Static (GitHub Pages / any CDN):** `BASE_PATH=/<repo>/ VITE_LOCAL_ENGINE=true npm run build:client` and publish `dist/`. The workflow does this automatically; Pages is enabled by the workflow itself (`actions/configure-pages` with `enablement: true`).
-- **With the outcome server:** `npm run build && npm start` serves the PWA and `/api` from one origin. To host the client elsewhere, build it with `VITE_API_BASE=https://your-server` so API calls go to the server.
+- The game is static files: `BASE_PATH=/<repo>/ npm run build` and publish `dist/` (add `VITE_ROLLERZ_URL=...` for production). The workflow does this automatically for GitHub Pages; Pages is enabled by the workflow itself (`actions/configure-pages` with `enablement: true`).
+- On the platform the game runs in the platform's frame, launched from its lobby; the SDK reads the launch from the page's address.
 
 ## Notes
 
 - Clubs, players and leagues are fictional.
-- Wallet credits are a demo currency held in `server/data/store.json`; there is no real-money handling or authentication. Player identity is a random id stored in the browser.
+- The balance is the platform's and is never stored by the game. Team choices, settings, your Ultimate Team club and a list of recent rounds are kept in the browser's local storage (the game works without it).
 - Quality auto-detects (touch devices run without real-time shadows); it can be forced in Settings.

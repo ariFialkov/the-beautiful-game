@@ -1,8 +1,10 @@
 import type { Screen } from '../app/router';
-import type { MatchScript, PlayerCard, SettleRoundResponse } from '@shared/types';
+import type { MatchScript, PlayerCard } from '@shared/types';
+import { matchWon } from '@shared/pickone';
 import { app } from '../main';
-import { state, fmt, isTouchDevice } from '../app/state';
-import { api } from '../app/api';
+import { state, isTouchDevice } from '../app/state';
+import { rounds, money } from '../app/platform';
+import { showResults } from '../ui/results';
 import { audio } from '../app/audio';
 import { el, button, controllerHint, freeKickHint, cornerHint, throwHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
 import { teamTactics } from '../game/tactics';
@@ -34,13 +36,14 @@ export class MatchScreen implements Screen {
   private bannerTimer = 0; private toastTimer = 0;
   private minimap!: Minimap; private mapH = -1;
   private paused = false;
-  private settled: SettleRoundResponse | null = null;
+  /** What the scoreline last stood for (your side ahead or not, and by how much), as last told to the platform. */
+  private shownLead: number | null = null;
   private ended = false;
 
   mount(root: HTMLElement, params?: Record<string, unknown>) {
     this.root = root; this.params = params as MatchParams;
     const p = this.params;
-    const script = p.round.script as MatchScript;
+    const script = p.script as MatchScript;
     const futsal = p.mode === 'futsal';
     const home: Team = TEAM_BY_ID[p.homeTeamId ?? 'lon-royals'], away: Team = TEAM_BY_ID[p.awayTeamId ?? 'mad-blancos'];
     const [hk, ak] = p.homeKit && p.awayKit ? [p.homeKit, p.awayKit] : pickKits(home, away);
@@ -64,7 +67,7 @@ export class MatchScreen implements Screen {
 
     const hud = el('div', 'hud'); this.hud = hud;
     hud.innerHTML = `
-      <div class="stake-tag">STAKE <b>${fmt(p.stake)}</b> · ${script.mode.toUpperCase()}</div>
+      <div class="stake-tag">STAKE <b>${money(p.round.stake)}</b> · WIN PAYS <b>${money(p.round.toWin)}</b> · ${script.mode.toUpperCase()}</div>
       <div class="scoreboard"><div class="team home" style="background:${hk.primary};color:${contrast(hk.primary)}">${crestSvg(home, 22)} <span>${match.teams[0].setup.short}</span><em class="reds"></em></div><div class="score"><span class="h">0</span><span>–</span><span class="a">0</span></div><div class="team away" style="background:${ak.primary};color:${contrast(ak.primary)}"><em class="reds"></em><span>${match.teams[1].setup.short}</span> ${crestSvg(away, 22)}</div><div class="clock">00:00</div><div class="added"></div></div><div class="shootout-tally"><div class="row h"><span>${match.teams[0].setup.short}</span><i></i></div><div class="row a"><span>${match.teams[1].setup.short}</span><i></i></div></div>
       <div class="banner"></div><div class="card-pop"><i></i><div><b></b><small></small></div></div><div class="toast"></div><div class="power"><i></i></div>
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
@@ -155,6 +158,13 @@ export class MatchScreen implements Screen {
     if (input.pause.justPressed && !this.ended) this.togglePause();
     if (!this.paused) m.update(dt, input);
     this.view.frame(dt, time);
+    // what the scoreline stands for right now, told to the platform whenever it changes (your side ahead: the round
+    // would pay; level or behind: it would not). A finished shootout decides a level game.
+    if (!this.ended) {
+      const pens = m.shootout?.done ? m.shootoutTally() : null;
+      const lead = m.teams[0].score - m.teams[1].score || (pens ? Math.sign(pens[0].scored - pens[1].scored) * 0.5 : 0);
+      if (lead !== this.shownLead) { this.shownLead = lead; rounds.show(this.params.round.roundId, lead > 0, m.teams[0].score - m.teams[1].score); }
+    }
     // HUD
     const sb = this.hud.querySelector('.scoreboard')!;
     sb.querySelector('.h')!.textContent = String(m.teams[0].score); sb.querySelector('.a')!.textContent = String(m.teams[1].score);
@@ -259,33 +269,27 @@ export class MatchScreen implements Screen {
     focus.setRoot(card); focus.onBack = () => this.togglePause();
   }
 
-  private async onFullTime(early = false) {
+  private onFullTime(early = false) {
     if (this.ended) return; this.ended = true;
     input.menuMode = true;
     const m = this.match; if (early) { m.setPaused(true); }
     audio.stopCrowd();
     const p = this.params;
-    let settle: SettleRoundResponse | null = null; let error = '';
-    try { settle = await api.settle(p.round.roundId); state.setWallet(settle.wallet); } catch (e: any) { error = e.message ?? 'Could not settle'; }
-    this.settled = settle;
-    const script = p.round.script as MatchScript;
+    const script = p.script as MatchScript;
+    // The result the game shows: the match as it ended on the pitch (or, leaving early, the result it was heading
+    // to). The win shown and reported follows from that scoreline, not from the round's answer.
     const final = early ? script.finalScore : { home: m.teams[0].score, away: m.teams[1].score };
-    const pens = !early && m.shootout?.done ? (() => { const t = m.shootoutTally(); return ` <small>(${t[0].scored}–${t[1].scored} pens)</small>`; })() : !early && m.extraTime ? ' <small>(a.e.t.)</small>' : '';
-    const won = settle ? settle.multiplier > 1 : script.multiplier > 1;
-    const draw = settle ? settle.multiplier === 1 : script.multiplier === 1;
-    const modal = el('div', 'modal'); const card = el('div', 'panel card col');
-    const payout = settle?.payout ?? p.stake * script.multiplier;
-    card.innerHTML = `<div class="result-hero"><h2>${won ? 'Victory' : draw ? 'Draw' : 'Defeat'}</h2><div class="score">${m.teams[0].setup.short} ${final.home} – ${final.away} ${m.teams[1].setup.short}${pens}</div>
-      <div class="big ${payout > 0 ? '' : 'lose'}">${payout > 0 ? `+${fmt(payout)}` : 'No return'}</div><div class="muted small">${(settle?.multiplier ?? script.multiplier).toFixed(2)}× on a ${fmt(p.stake)} stake${early ? ' · settled early at the scheduled result' : ''}</div>${error ? `<div class="error">${error}</div>` : ''}</div>`;
-    const fair = el('details', ''); fair.innerHTML = `<summary class="label" style="cursor:pointer">Provably fair</summary>`;
-    const kv = el('div', 'kv');
-    kv.innerHTML = `<span class="k">Round</span><span class="v">${p.round.roundId}</span><span class="k">Server seed hash</span><span class="v">${p.round.serverSeedHash}</span><span class="k">Server seed</span><span class="v">${settle?.serverSeed ?? '(revealed on settle)'}</span><span class="k">Client seed</span><span class="v">${p.round.clientSeed}</span><span class="k">Nonce</span><span class="v">${p.round.nonce}</span><span class="k">Verify</span><span class="v">sha256(serverSeed) = hash · u = HMAC_SHA256(serverSeed, clientSeed:nonce)[0:13] / 2^52 → paytable</span>`;
-    fair.appendChild(kv); card.appendChild(fair);
-    const row = el('div', 'row');
-    const again = button('Play again', 'primary', () => app.router.go(p.mode === 'fut' ? 'fut' : p.mode === 'futsal' ? 'futsal' : 'kickoff', undefined, true)); again.setAttribute('data-focus', 'default');
-    row.append(again, button('Home', '', () => app.router.go('home', undefined, true)));
-    card.appendChild(row); modal.appendChild(card); this.root.appendChild(modal);
-    focus.setRoot(card); focus.onBack = () => app.router.go('home', undefined, true);
+    const tally = !early && m.shootout?.done ? m.shootoutTally() : null;
+    const won = matchWon(final, tally ? { home: tally[0].scored, away: tally[1].scored } : null);
+    const draw = !won && final.home === final.away && !tally;
+    const pens = tally ? ` <small>(${tally[0].scored}–${tally[1].scored} pens)</small>` : !early && m.extraTime ? ' <small>(a.e.t.)</small>' : '';
+    showResults(this.root, {
+      title: won ? 'Victory' : draw ? 'Draw' : 'Defeat',
+      detail: `${m.teams[0].setup.short} ${final.home} – ${final.away} ${m.teams[1].setup.short}${pens}`,
+      round: p.round, won, score: final.home - final.away,
+      note: early ? 'settled early at the scheduled result' : draw ? 'a draw pays nothing' : undefined,
+      again: () => app.router.go(p.mode === 'fut' ? 'fut' : p.mode === 'futsal' ? 'futsal' : 'kickoff', undefined, true),
+    });
   }
 
   unmount() { input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }

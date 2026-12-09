@@ -4,15 +4,20 @@ class Audio {
   private master: GainNode | null = null;
   private crowd: { gain: GainNode; filter: BiquadFilterNode } | null = null;
   enabled = true;
+  /** What the player's own setting asks for, and whether the platform around the game has muted it. */
+  private wanted = true; private muted = false;
   private ensure() {
     if (this.ctx) return;
     const C = (window.AudioContext || (window as any).webkitAudioContext);
     if (!C) return;
     this.ctx = new C();
-    this.master = this.ctx.createGain(); this.master.gain.value = 0.6; this.master.connect(this.ctx.destination);
+    this.master = this.ctx.createGain(); this.master.gain.value = this.enabled ? 0.6 : 0; this.master.connect(this.ctx.destination);
   }
   unlock() { this.ensure(); this.ctx?.resume(); }
-  setEnabled(on: boolean) { this.enabled = on; if (this.master) this.master.gain.value = on ? 0.6 : 0; }
+  setEnabled(on: boolean) { this.wanted = on; this.apply(); }
+  /** The platform's mute button: silences the game whatever its own setting says. */
+  setMuted(muted: boolean) { this.muted = muted; this.apply(); }
+  private apply() { this.enabled = this.wanted && !this.muted; if (this.master) this.master.gain.value = this.enabled ? 0.6 : 0; }
 
   private noise(duration: number): AudioBufferSourceNode | null {
     if (!this.ctx) return null;

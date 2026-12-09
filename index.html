@@ -12,6 +12,10 @@
     <link rel="icon" href="%BASE_URL%icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/icon-192.png" />
     <title>The Beautiful Game</title>
+    <!-- Rollerz platform: the SDK (rounds, balance) and then the Ragency engine, both from the same environment.
+         VITE_ROLLERZ_URL picks it at build time (see .env): testing while building, production for release. -->
+    <script src="%VITE_ROLLERZ_URL%/sdk/sdk.global.js"></script>
+    <script src="%VITE_ROLLERZ_URL%/ragency/ragency.global.js"></script>
   </head>
   <body>
     <div id="app"></div>

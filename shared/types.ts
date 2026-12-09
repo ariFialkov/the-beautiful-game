@@ -1,20 +1,9 @@
-/** Shared API contracts between the outcome server and the game client. */
+/** Types shared by the game's modules: modes, the scripts a round is played out from, cards and clubs. */
 
 export type GameMode = 'kickoff' | 'futsal' | 'fut' | 'freekick';
 export type MatchTier = 'loss' | 'draw' | 'win' | 'otwin';
 export type FreeKickTier = 'loss' | 'win';
 export type Side = 'home' | 'away'; // home is always the human player's team
-
-export interface PaytableEntry { tier: string; label: string; multiplier: number; probability: number; }
-export interface ModePaytable { mode: GameMode; rtp: number; entries: PaytableEntry[]; }
-
-export interface ServerConfigPublic {
-  modes: Record<GameMode, ModePaytable>;
-  minStake: number;
-  maxStake: number;
-  stakes: number[];
-  packs: Record<PackType, { price: number; label: string }>;
-}
 
 export interface GoalEvent {
   /** Fraction of regulation time (0..1) at which the goal should happen. */
@@ -28,6 +17,7 @@ export interface MatchScript {
   kind: 'match';
   mode: 'kickoff' | 'futsal' | 'fut';
   tier: MatchTier;
+  /** What the round pays as a multiple of the amount played (0 for a round that pays nothing). For display only. */
   multiplier: number;
   finalScore: { home: number; away: number };
   events: GoalEvent[];
@@ -68,39 +58,6 @@ export interface FreeKickScript {
 }
 
 export type RoundScript = MatchScript | FreeKickScript;
-
-export interface StartRoundRequest {
-  playerId: string;
-  mode: GameMode;
-  stake: number;
-  clientSeed: string;
-  homeTeamId?: string;
-  awayTeamId?: string;
-}
-
-export interface StartRoundResponse {
-  roundId: string;
-  nonce: number;
-  serverSeedHash: string;
-  script: RoundScript;
-  wallet: Wallet;
-}
-
-export interface SettleRoundRequest { playerId: string; roundId: string; }
-export interface SettleRoundResponse {
-  roundId: string;
-  payout: number;
-  multiplier: number;
-  tier: string;
-  wallet: Wallet;
-  /** Revealed so the round can be verified: HMAC(serverSeed, `${clientSeed}:${nonce}`). */
-  serverSeed: string;
-  clientSeed: string;
-  nonce: number;
-  nextServerSeedHash: string;
-}
-
-export interface Wallet { playerId: string; balance: number; currency: string; }
 
 export type PackType = 'bronze' | 'silver' | 'gold' | 'elite';
 export type Position = 'GK' | 'CB' | 'LB' | 'RB' | 'CDM' | 'CM' | 'CAM' | 'LM' | 'RM' | 'LW' | 'RW' | 'ST';
