@@ -71,7 +71,7 @@ export class Director {
   readonly pref: number;
   /** The goal being engineered now (from a beat, the settle, or the safety layer). */
   private push: { side: 0 | 1; at: number; soft: boolean; from: number } | null = null;
-  /** Sudden death (futsal): the golden goal's side and time. */
+  /** Sudden death (futsal) or a scripted golden goal in extra time: the golden goal's side and time. */
   private ot: { side: 0 | 1; t: number } | null = null;
   private rng: Rng;
 
@@ -97,7 +97,7 @@ export class Director {
 
   /** The result is settled: the goal difference is in the tier's range (and the scenario's margin reached, or time is up). */
   get done(): boolean {
-    if (this.match.overtime) return false;
+    if (this.ot) return false;
     const D = this.D; if (D < this.lo || D > this.hi) return false;
     return (this.beat?.do === 'settle' && D === this.pref) || this.match.frac >= 1.04;
   }
@@ -105,13 +105,14 @@ export class Director {
   get pushing(): boolean { return !!this.push && this.match.frac >= this.push.at - this.win.before; }
   /** The goals the result still needs (the failsafe awards these if a match drags far past full time). */
   neededGoals(): Array<0 | 1> {
-    if (this.match.overtime) return this.ot ? [this.ot.side] : [];
+    if (this.ot) return [this.ot.side];
     const D = this.D; const out: Array<0 | 1> = [];
     for (let i = D; i > this.hi; i--) out.push(1);
     for (let i = D; i < this.lo; i++) out.push(0);
     return out;
   }
-  /** Sudden death begins: the golden goal belongs to `side`, due at `t` (fraction of regulation). */
+  /** Sudden death (or golden-goal extra time) begins: the golden goal belongs to `side`, due at `t` (fraction of regulation). */
+  get goldenGoalSide(): 0 | 1 | null { return this.ot ? this.ot.side : null; }
   startOvertime(side: 0 | 1, t: number) { this.ot = { side, t }; this.push = { side, at: t, soft: false, from: this.match.frac }; }
 
   /** Called by the match when a goal is scored and credited to `team`. */
@@ -162,7 +163,8 @@ export class Director {
     const mt = this.match;
     if (mt.shootout) return mt.shootoutAllows(team);
     if (this.locked) return false;
-    if (mt.overtime) return !!this.ot && team === this.ot.side && mt.frac >= this.ot.t - this.win.before;
+    // a golden goal: only its side may score, from its window on (in extra time your own side's goal may come early)
+    if (this.ot) return team === this.ot.side && (mt.frac >= this.ot.t - this.win.before || (!mt.overtime && this.human(team)));
     if (this.human(team)) return this.playerMayScore();
     const b = this.beat; const p = this.push; const f = mt.frac;
     if (b?.do === 'hold') return false;
@@ -183,7 +185,7 @@ export class Director {
       if (b.do === 'goal' && !this.feasible(b.side) && f > b.at - this.win.before) { this.bi++; continue; } // (overtaken by events)
       break;
     }
-    if (this.match.overtime) return;
+    if (this.ot) return;
     const D = this.D;
     // safety: goals the result needs that can't wait any longer
     const nb = Math.max(0, D - this.hi), nh = Math.max(0, this.lo - D);
@@ -245,9 +247,9 @@ export class Director {
         // the result never rests on the player scoring it himself
         // (only for a goal the result can't do without - never to pad a margin)
         const og = esc < 0.35 ? 0 : 0.25 + (esc - 0.35) * 0.9; // (a last resort: the build-up gets its chance first)
-        if (team === 0 && (mt.overtime || this.D < this.lo)) m.ownGoal[1] = og;
+        if (team === 0 && (this.ot || this.D < this.lo)) m.ownGoal[1] = og;
         // (and the same for the player's AI team-mates when the bots are owed one - never the player you control)
-        if (team === 1 && (mt.overtime || this.D > this.hi)) m.ownGoal[0] = og;
+        if (team === 1 && (this.ot || this.D > this.hi)) m.ownGoal[0] = og;
       }
     }
     m.botSkill = Math.max(0.1, Math.min(1, m.botSkill));

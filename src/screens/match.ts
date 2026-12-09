@@ -104,7 +104,7 @@ export class MatchScreen implements Screen {
         case 'post': this.showToast(e.bar ? 'Off the crossbar!' : 'Off the post!'); audio.post(); break;
         case 'save': this.showToast(e.caught ? `Held by ${e.keeper.card.shortName}` : `Parried by ${e.keeper.card.shortName}!`); audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0.15), 1500); break;
         case 'addedTime': this.showToast(`${e.minutes} minute${e.minutes === 1 ? '' : 's'} added`); break;
-        case 'extratime': this.showBanner('EXTRA TIME<small>30 minutes to settle it</small>', 2.6); audio.whistle(true); break;
+        case 'extratime': this.showBanner('EXTRA TIME<small>Golden goal · the next goal wins it</small>', 2.8); audio.whistle(true); break;
         case 'shootout': this.showBanner(`PENALTIES<small>${match.teams[e.first].setup.short} to kick first</small>`, 2.6); audio.whistle(true); break;
         case 'shootoutKick': this.showToast(e.scored ? `Scored · ${e.taker.card.shortName}` : `Missed · ${e.taker.card.shortName}`); if (e.scored) audio.goal(); else audio.crowdLevel(0.4); break;
         case 'shootoutEnd': this.showBanner(`${match.teams[e.winner].setup.short} WIN ON PENALTIES<small>${e.home} – ${e.away}</small>`, 3); break;
@@ -282,7 +282,7 @@ export class MatchScreen implements Screen {
     const tally = !early && m.shootout?.done ? m.shootoutTally() : null;
     const won = matchWon(final, tally ? { home: tally[0].scored, away: tally[1].scored } : null);
     const draw = !won && final.home === final.away && !tally;
-    const pens = tally ? ` <small>(${tally[0].scored}–${tally[1].scored} pens)</small>` : !early && m.extraTime ? ' <small>(a.e.t.)</small>' : '';
+    const pens = tally ? ` <small>(${tally[0].scored}–${tally[1].scored} pens)</small>` : !early && m.extraTime ? ' <small>(golden goal, a.e.t.)</small>' : '';
     showResults(this.root, {
       title: won ? 'Victory' : draw ? 'Draw' : 'Defeat',
       detail: `${m.teams[0].setup.short} ${final.home} – ${final.away} ${m.teams[1].setup.short}${pens}`,

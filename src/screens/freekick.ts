@@ -51,13 +51,13 @@ export class FreeKickScreen implements Screen {
     // (the price follows the two sides, as in a match: a stronger rival is a longer price)
     const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[rival()].rating);
     const bet = betPanel({
-      standing, draws: false, startLabel: 'Take the kick',
+      standing, startLabel: 'Take the kick',
       onStart: async (stake, st) => {
         bet.setError(''); bet.setBusy(true);
         try {
           const opp = rival();
           const round = await rounds.play('freekick', stake, st, testOutcome(st));
-          this.round = round; this.script = scriptFor('freekick', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st) as FreeKickScript;
+          this.round = round; this.script = scriptFor('freekick', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }) as FreeKickScript;
           this.startDuel(this.script, state.homeTeamId, opp);
         } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }
       },

@@ -72,7 +72,10 @@ test('the drawn result is still played out whatever the tactics', () => {
     const m = make({ script, tactics: combos[i] });
     while (!m.ended && m.time < 60 * 20) m.update(1 / 60);
     const d = m.director!; const D = m.teams[0].score - m.teams[1].score;
-    if (m.shootout) { const t = m.shootoutTally(); assert.equal(t[0].scored > t[1].scored ? 0 : 1, d.lo >= 1 ? 0 : 1); }
+    // (a script decided after regulation is won by its golden goal's side, by that goal or on penalties)
+    const want = script.overtime ? (script.overtime.side === 'home' ? 0 : 1) : d.lo >= 1 ? 0 : 1;
+    if (m.shootout) { const t = m.shootoutTally(); assert.equal(t[0].scored > t[1].scored ? 0 : 1, want); }
+    else if (script.overtime) assert.ok(m.ended && Math.sign(D) === (want === 0 ? 1 : -1), `${tier} after regulation: ${m.teams[0].score}-${m.teams[1].score}`);
     else assert.ok(m.ended && D >= d.lo && D <= d.hi, `${tier}: ${m.teams[0].score}-${m.teams[1].score} outside ${d.lo}..${d.hi}`);
     console.log(`  ${tier} with ${combos[i][0].formation} v ${combos[i][1].formation}: ${m.teams[0].score}-${m.teams[1].score}`);
   });

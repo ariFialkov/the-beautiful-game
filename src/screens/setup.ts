@@ -85,13 +85,13 @@ export class SetupScreen implements Screen {
     // The price follows the matchup: back the favourites and a win pays less, back the underdogs and it pays more.
     const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[state.awayTeamId].rating);
     const bet = betPanel({
-      standing, draws: this.mode !== 'futsal', startLabel: this.mode === 'futsal' ? 'Play Futsal' : 'Kick Off',
+      standing, startLabel: this.mode === 'futsal' ? 'Play Futsal' : 'Kick Off',
       onStart: async (stake, st) => {
         bet.setError(''); bet.setBusy(true);
         try {
           const home = TEAM_BY_ID[state.homeTeamId], away = TEAM_BY_ID[state.awayTeamId];
           const round = await rounds.play(this.mode, stake, st, testOutcome(st));
-          const script = scriptFor(this.mode, { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st, botStrengthFor(home.rating, away.rating));
+          const script = scriptFor(this.mode, { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, botStrengthFor(home.rating, away.rating));
           app.router.go('match', { mode: this.mode, round, script, homeTeamId: home.id, awayTeamId: away.id, surface: resolveSurface(this.mode === 'futsal') });
         } catch (e: any) { bet.setError(e.message ?? 'Could not start the round'); bet.setBusy(false); }
       },

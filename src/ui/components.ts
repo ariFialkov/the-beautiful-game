@@ -62,8 +62,8 @@ export function teamPicker(selectedId: string, onPick: (id: string) => void, exc
 export const oddsText = (odds: number) => `${odds.toFixed(2)}×`;
 
 /** The amount to play, what it pays and the start button. The price depends on the matchup (`standing`), so call
- *  `refresh()` when the teams change. `draws`: the mode can end level (a draw pays nothing, like a defeat). */
-export function betPanel(o: { standing: () => Standing; draws: boolean; startLabel?: string; onStart: (stake: number, standing: Standing) => void }): { el: HTMLElement; setError: (m: string) => void; setBusy: (b: boolean) => void; refresh: () => void } {
+ *  `refresh()` when the teams change. */
+export function betPanel(o: { standing: () => Standing; startLabel?: string; onStart: (stake: number, standing: Standing) => void }): { el: HTMLElement; setError: (m: string) => void; setBusy: (b: boolean) => void; refresh: () => void } {
   const startLabel = o.startLabel ?? 'Kick Off';
   const p = el('div', 'panel col');
   p.appendChild(el('div', 'label', 'Your stake'));
@@ -81,7 +81,7 @@ export function betPanel(o: { standing: () => Standing; draws: boolean; startLab
     const short = rounds.ready && state.stake > rounds.balance;
     pays.innerHTML = !price ? `<span class="muted small">Connecting to the platform…</span>`
       : `<div class="pays-main"><span class="standing ${standing}">${STANDING_LABEL[standing]}</span><span>Win pays <b>${oddsText(price.odds)}</b></span><span class="to-win">${money(winAmount(state.stake, price.odds))}</span></div>
-         <div class="muted small">You are backing your side to win: about a ${Math.round(price.p * 100)}% chance at this price. ${o.draws ? 'A draw or a defeat' : 'A defeat'} pays nothing.${rounds.rtp ? ` Return to player ${(rounds.rtp * 100).toFixed(0)}%.` : ''}</div>${short ? `<div class="error">Your balance is too low for this amount.</div>` : ''}`;
+         <div class="muted small">You are backing your side to win: about a ${Math.round(price.p * 100)}% chance at this price. A defeat pays nothing.${rounds.rtp ? ` Return to player ${(rounds.rtp * 100).toFixed(0)}%.` : ''}</div>${short ? `<div class="error">Your balance is too low for this amount.</div>` : ''}`;
     start.disabled = busy || !rounds.ready || !price || short || !amounts.length;
     start.textContent = busy ? 'Placing your stake…' : startLabel;
   };

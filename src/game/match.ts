@@ -690,7 +690,7 @@ export class Match {
         if (this.phase === 'restart' && !this.restartClear()) this.phaseTimer = STEP; // wait for the opponents to retreat
         else if (this.phase === 'kickoff' || this.phase === 'restart') { this.phase = 'play'; if (this.setPiece) this.giveControl(this.setPiece.taker); }
         else if (this.phase === 'dead') { const r = this.pendingRestart; this.pendingRestart = null; r?.(); }
-        else if (this.phase === 'goal') { if (this.overtime) this.fullTime(); else this.kickoff(this.lastConceded); } // golden goal
+        else if (this.phase === 'goal') { if (this.overtime || (this.extraTime && !this.level())) this.fullTime(); else this.kickoff(this.lastConceded); } // golden goal
         else if (this.phase === 'halftime') { if (this.extraTime) this.kickoff(this.firstKickoff); else { this.half = 2; this.kickoff(this.firstKickoff === 0 ? 1 : 0); } }
       }
     }
@@ -861,13 +861,14 @@ export class Match {
       return;
     }
     if (this.extraTime) {
-      // extra time: still open and level late on, both defences shut up shop (no late goals) and it goes to penalties
-      const et = this.extraTime; const lock = this.level() && this.needsWinner() && f >= et.end - 6 * perMin;
-      if (this.director) this.director.locked = lock;
+      // golden-goal extra time: the first goal wins it. Still level late on, both defences shut up shop (no late goals)
+      // and it goes to penalties.
+      const et = this.extraTime; const owed = this.level() && (this.needsWinner() || this.director?.goldenGoalSide != null);
+      if (this.director) this.director.locked = owed && f >= et.end - 6 * perMin;
       if (f >= et.end && this.phase === 'play') {
         if (this.director) this.director.locked = false;
-        if (!this.director || this.director.inRange()) this.fullTime();
-        else if (this.level() && this.needsWinner()) this.startShootout();
+        if (owed) this.startShootout();
+        else if (!this.director || this.director.inRange()) this.fullTime();
         else this.awardRemaining();
       }
       return;
@@ -879,7 +880,7 @@ export class Match {
       this.stoppage = true;
       if (f >= 1 + this.added[1] * perMin && this.phase === 'play') {
         const ot = this.opts.script?.overtime;
-        if (ot && this.pitch.futsal && this.level()) { this.startOvertime(ot); return; }
+        if (ot && this.level()) { if (this.pitch.futsal) this.startOvertime(ot); else this.startExtraTime(ot); return; }
         if (!this.director || this.director.inRange()) { this.fullTime(); return; }
         // level and the result needs a winner: extra time. Anything else (a goal still owed either way) plays on a little
         // longer, as referees do, and goes to extra time if that makes it level - the failsafe only as a last resort
@@ -899,10 +900,20 @@ export class Match {
       if (this.level() && this.needsWinner()) { this.startOvertime({ side: d.lo >= 1 ? 'home' : 'away', at: 6 + Math.random() * 22 }); return; }
       this.awardRemaining(); return; // (rare: futsal has no extra time)
     }
+    // (a match meant to go to extra time that isn't level: already won by the right side, it's over; otherwise the
+    // goals that level it are awarded, and extra time is played)
+    const ot = this.opts.script?.overtime;
+    if (ot && !this.level()) { if (Math.sign(this.teams[0].score - this.teams[1].score) === (ot.side === 'home' ? 1 : -1)) this.fullTime(); else this.awardRemaining(); return; }
+    this.startExtraTime(ot ?? null);
+  }
+  /** Level after 90 minutes: 30 minutes of golden-goal extra time (the first goal wins it), then penalties. A scripted
+   *  golden goal (`ot`) belongs to its side and comes around its time; otherwise it's the side the result needs. */
+  private startExtraTime(ot: { side: 'home' | 'away'; at: number } | null) {
     const perMin = 1 / this.opts.clockMinutes;
     this.extraTime = { start: this.frac, end: this.frac + 30 * perMin }; this.stoppage = false;
     this.phase = 'halftime'; this.phaseTimer = 3; this.setPiece = null; this.ball.owner = null; this.ball.held = false;
     for (const a of this.agents) a.energy = Math.min(1, a.energy + 0.08);
+    if (ot) this.director?.startOvertime(ot.side === 'home' ? 0 : 1, (this.clock + ot.at) / this.opts.durationSec);
     this.emit({ type: 'extratime' });
   }
 
@@ -1022,7 +1033,7 @@ export class Match {
     }
     // level after the regulation goals: sudden death is still played (it has its own failsafe)
     const ot = this.opts.script?.overtime;
-    if (ot && !this.overtime && this.pitch.futsal && this.teams[0].score === this.teams[1].score) { this.startOvertime(ot); return; }
+    if (ot && !this.overtime && !this.extraTime && this.teams[0].score === this.teams[1].score) { if (this.pitch.futsal) this.startOvertime(ot); else this.startExtraTime(ot); return; }
     this.fullTime();
   }
 

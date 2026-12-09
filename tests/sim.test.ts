@@ -34,11 +34,14 @@ function runMatch(mode: 'kickoff' | 'futsal', tier: MatchTier, seed: string, hum
   return { m, script, events };
 }
 
-/** The result the script drew (win / draw / loss) is what was played. */
+/** The result the script drew (win / draw / loss) is what was played. A script decided after regulation (a golden
+ *  goal in extra time, or sudden death) is won by its golden goal's side, by a goal or on penalties. */
 function assertResult(m: Match, label: string) {
-  const d = m.director!; const D = m.teams[0].score - m.teams[1].score;
+  const d = m.director!; const D = m.teams[0].score - m.teams[1].score; const ot = m.opts.script?.overtime;
   assert.ok(m.ended, `${label}: match ended`);
-  if (m.shootout) { const t = m.shootoutTally(); assert.equal(t[0].scored > t[1].scored ? 0 : 1, d.lo >= 1 ? 0 : 1, `${label}: the shootout went the drawn way`); return; }
+  const want = ot ? (ot.side === 'home' ? 0 : 1) : d.lo >= 1 ? 0 : 1;
+  if (m.shootout) { const t = m.shootoutTally(); assert.equal(t[0].scored > t[1].scored ? 0 : 1, want, `${label}: the shootout went the drawn way`); return; }
+  if (ot) { assert.equal(Math.sign(D), want === 0 ? 1 : -1, `${label}: ${m.teams[0].score}-${m.teams[1].score}, the golden goal should have gone to ${ot.side}`); return; }
   assert.ok(D >= d.lo && D <= d.hi, `${label}: ${m.teams[0].score}-${m.teams[1].score} is outside the drawn result (${d.lo}..${d.hi}, scenario ${d.scenario})`);
 }
 
@@ -313,5 +316,41 @@ test('still level late in extra time: both defences shut up shop and the shootou
     assert.equal(w, tier === 'win' ? 0 : 1, `${tier}: ${t[0].scored}-${t[1].scored}`);
     assert.ok(!ev.some((e) => e.type === 'goal' && e.forced));
     console.log(`  ${tier}: pens ${t[0].scored}-${t[1].scored} after ${m.shootout!.kicks.length} kicks`);
+  }
+});
+
+test('11-a-side: level after 90 minutes, golden-goal extra time decides it (the first goal wins), penalties only if it never comes', () => {
+  const seeds: Array<[MatchTier, string]> = [];
+  for (const tier of ['otwin', 'loss'] as MatchTier[]) {
+    let found = 0;
+    for (let i = 0; i < 300 && found < 2; i++) { const sc = generateMatchScript(new Rng(`et-gg-${tier}-${i}`), 'kickoff', tier, 2, 0.6); if (sc.overtime) { seeds.push([tier, `et-gg-${tier}-${i}`]); found++; } }
+  }
+  assert.equal(seeds.length, 4, 'scripts decided in extra time exist for wins and defeats');
+  let forced = 0;
+  for (const [tier, seed] of seeds) {
+    const { m, script, events } = runMatch('kickoff', tier, seed, false);
+    assertResult(m, `${tier} ${seed}`);
+    assert.ok(m.extraTime, `${tier}: extra time was played (ended ${m.teams[0].score}-${m.teams[1].score} at ${(m.frac * 90).toFixed(0)}')`);
+    const inEt = events.filter((e) => Number(e.split('@')[1].replace('!', '')) >= m.extraTime!.start - 1e-9);
+    if (!m.shootout) {
+      assert.equal(inEt.length, 1, `${tier}: one goal in extra time and it ended the match (${events.join(' ')})`);
+      assert.ok(m.frac < m.extraTime!.end, 'it came before the 30 minutes were up');
+    }
+    forced += events.filter((e) => e.endsWith('!')).length;
+    console.log(`  ${tier}: ${m.teams[0].score}-${m.teams[1].score}${m.shootout ? ' (pens)' : ''}, golden goal due ${(script.overtime!.at / script.durationSec * 90).toFixed(0)}' into extra time, ended ${(m.frac * 90).toFixed(0)}' · goals ${events.join(' ')}`);
+  }
+  assert.ok(forced <= 1, `goals had to be awarded (${forced})`);
+  // the golden goal held off: penalties, won by its side
+  for (const [tier, seed] of seeds.slice(0, 1).concat(seeds.slice(2, 3))) {
+    const { m, script } = levelLate(tier, seed);
+    while (!m.ended && m.frac < 3) {
+      if (!m.extraTime) m.director!.locked = true; // (no goal before extra time)
+      m.update(1 / 60);
+      // (straight to its last minutes, where it's locked: this is about the golden goal that doesn't come)
+      if (m.extraTime && !m.shootout) m.clock = Math.max(m.clock, (m.extraTime.end - 4 / 90) * script.durationSec);
+    }
+    assert.ok(m.extraTime && m.shootout?.done, `${tier}: decided on penalties`);
+    const t = m.shootoutTally();
+    assert.equal(t[0].scored > t[1].scored ? 'home' : 'away', script.overtime!.side, `${tier}: the golden goal's side won the shootout (${t[0].scored}-${t[1].scored})`);
   }
 });

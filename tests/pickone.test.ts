@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRAW_SHARE, ENGINE_OPTIONS, RATING_GAP, RoundDataError, STANDINGS, SUDDEN_DEATH_WIN_SHARE, botStrengthFor, matchWon, optionsOfPreset, quote, readOutcome, scriptFor, standingFor, validOptions, winAmount } from '../shared/pickone';
+import { ENGINE_OPTIONS, RATING_GAP, RoundDataError, STANDINGS, botStrengthFor, matchWon, optionsOfPreset, quote, readOutcome, scriptFor, standingFor, validOptions, winAmount } from '../shared/pickone';
 import { TEAMS } from '../shared/teams';
+import { EXTRA_TIME_SHARE } from '../shared/script';
 import type { FreeKickScript, MatchScript } from '../shared/types';
 
 // The `weighted` preset exactly as the testing platform publishes it (measured: session.presets.weighted).
@@ -77,33 +78,37 @@ test('a round is read only when everything in it adds up', () => {
   refuses(round(1, 0, 200, {}, { totalWinAmount: -1 }), 'a negative win');
 });
 
-test('the match played out always shows the engine\'s answer, whatever the mode or the price', () => {
-  let draws = 0, losses = 0, otwins = 0, wins = 0;
+test('the match played out always shows the engine\'s answer, and never ends level', () => {
+  const after = { kickoff: [0, 0, 0, 0], futsal: [0, 0, 0, 0] } as Record<string, number[]>; // [wins after regulation, wins, defeats after regulation, defeats]
   for (let i = 0; i < 400; i++) for (const standing of STANDINGS) for (const hit of [true, false]) {
     const r = { roundId: `r-${i}-${standing}`, hit, odds: quote(options, standing).odds };
     for (const mode of ['kickoff', 'fut', 'futsal'] as const) {
-      const s = scriptFor(mode, r, standing, 0.5) as MatchScript;
+      const s = scriptFor(mode, r, 0.5) as MatchScript;
       const { home, away } = s.finalScore;
-      if (hit) { assert.ok(home > away, `${mode}: a yes is a win`); assert.ok(s.tier === 'win' || (mode === 'futsal' && s.tier === 'otwin')); assert.equal(s.multiplier, r.odds); assert.ok(matchWon(s.finalScore)); }
-      else { assert.ok(home <= away, `${mode}: a no is never a win`); assert.ok(!matchWon(s.finalScore)); assert.equal(s.multiplier, 0); if (mode === 'futsal') assert.equal(s.tier, 'loss', 'futsal has no draws'); }
-      if (mode === 'kickoff' && !hit) { if (s.tier === 'draw') draws++; else losses++; }
-      if (mode === 'futsal' && hit) { if (s.tier === 'otwin') otwins++; else wins++; }
+      assert.notEqual(home, away, `${mode}: no match ends level`);
+      assert.notEqual(s.tier, 'draw');
+      if (hit) { assert.ok(home > away, `${mode}: a yes is a win`); assert.ok(s.tier === 'win' || s.tier === 'otwin'); assert.equal(s.multiplier, r.odds); assert.ok(matchWon(s.finalScore)); }
+      else { assert.ok(home < away, `${mode}: a no is a defeat`); assert.equal(s.tier, 'loss'); assert.ok(!matchWon(s.finalScore)); assert.equal(s.multiplier, 0); }
+      if (s.overtime) { assert.equal(s.overtime.side, hit ? 'home' : 'away', 'the golden goal goes to the winner'); assert.equal(Math.abs(home - away), 1, 'by one goal, after a level game'); }
+      if (mode !== 'fut') after[mode][(hit ? 0 : 2) + (s.overtime ? 0 : 1)]++;
     }
-    const fk = scriptFor('freekick', r, standing) as FreeKickScript;
+    const fk = scriptFor('freekick', r) as FreeKickScript;
     assert.equal(fk.tier, hit ? 'win' : 'loss');
   }
-  // the shares are presentation only, but they should be what the constants say
-  const meanDraw = (DRAW_SHARE.favourite + DRAW_SHARE.even + DRAW_SHARE.underdog) / 3;
-  assert.ok(Math.abs(draws / (draws + losses) - meanDraw) < 0.05, `draw share ${draws / (draws + losses)}`);
-  assert.ok(Math.abs(otwins / (otwins + wins) - SUDDEN_DEATH_WIN_SHARE) < 0.05, `sudden-death share ${otwins / (otwins + wins)}`);
+  // the share settled after regulation is what the constants say, for wins and defeats alike
+  for (const [mode, share] of [['kickoff', EXTRA_TIME_SHARE.full], ['futsal', EXTRA_TIME_SHARE.futsal]] as const) {
+    const [ow, w, ol, l] = after[mode];
+    assert.ok(Math.abs(ow / (ow + w) - share) < 0.05, `${mode} wins after regulation ${ow / (ow + w)}`);
+    assert.ok(Math.abs(ol / (ol + l) - share) < 0.05, `${mode} defeats after regulation ${ol / (ol + l)}`);
+  }
 });
 
 test('a round always plays out the same way, and its id decides nothing but the telling', () => {
   const r = { roundId: '3bf4f56d-17a8-493f-9da3-5e1080524ae5', hit: true, odds: 1.9 };
-  assert.deepEqual(scriptFor('kickoff', r, 'favourite', 0.6), scriptFor('kickoff', r, 'favourite', 0.6));
-  assert.deepEqual(scriptFor('freekick', r, 'favourite'), scriptFor('freekick', r, 'favourite'));
+  assert.deepEqual(scriptFor('kickoff', r, 0.6), scriptFor('kickoff', r, 0.6));
+  assert.deepEqual(scriptFor('freekick', r), scriptFor('freekick', r));
   // whatever the id, a yes stays a yes and a no stays a no
-  for (let i = 0; i < 300; i++) { const s = scriptFor('kickoff', { roundId: `id${i}`, hit: false, odds: 1.9 }, 'favourite') as MatchScript; assert.ok(s.finalScore.home <= s.finalScore.away); }
+  for (let i = 0; i < 300; i++) { const s = scriptFor('kickoff', { roundId: `id${i}`, hit: false, odds: 1.9 }) as MatchScript; assert.ok(s.finalScore.home < s.finalScore.away); }
 });
 
 test('the result shown is read from the scoreline (and the shootout), not from the engine', () => {

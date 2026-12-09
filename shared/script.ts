@@ -3,6 +3,10 @@ import type { FreeKickRoundPlan, FreeKickScript, GoalEvent, MatchScript, MatchTi
 
 export const MATCH_DURATIONS: Record<'kickoff' | 'futsal' | 'fut', number> = { kickoff: 330, fut: 330, futsal: 170 };
 export const CLOCK_MINUTES: Record<'kickoff' | 'futsal' | 'fut', number> = { kickoff: 90, fut: 90, futsal: 40 };
+/** Matches never end level. Of the wins (`otwin`) and of the defeats, the share that are level after regulation and
+ *  decided after it: futsal by sudden death (3v3, 2v2, 1v1), 11-a-side by a golden goal in extra time. Either goes to
+ *  penalties only if the golden goal never comes. */
+export const EXTRA_TIME_SHARE: Record<'futsal' | 'full', number> = { futsal: 0.25, full: 0.2 };
 
 /** Decide the final score for a tier. The home side is the human player. */
 function pickScore(rng: Rng, mode: 'kickoff' | 'futsal' | 'fut', tier: MatchTier): { home: number; away: number } {
@@ -35,8 +39,9 @@ function drama(order: Side[], tier: MatchTier): number {
 }
 
 export function generateMatchScript(rng: Rng, mode: 'kickoff' | 'futsal' | 'fut', tier: MatchTier, multiplier: number, botStrength: number): MatchScript {
-  // Futsal sudden death: a sudden-death win, or now and then a defeat, comes after a level regulation game.
-  const otSide: Side | null = mode === 'futsal' ? (tier === 'otwin' ? 'home' : tier === 'loss' && rng.bool(0.25) ? 'away' : null) : null;
+  // Decided after a level regulation game (futsal sudden death, 11-a-side extra time): every `otwin`, and a share of
+  // the defeats.
+  const otSide: Side | null = tier === 'otwin' ? 'home' : tier === 'loss' && rng.bool(EXTRA_TIME_SHARE[mode === 'futsal' ? 'futsal' : 'full']) ? 'away' : null;
   const finalScore = otSide ? pickScore(rng, mode, 'draw') : pickScore(rng, mode, tier);
   const total = finalScore.home + finalScore.away;
   const sides: Side[] = [...Array(finalScore.home).fill('home' as Side), ...Array(finalScore.away).fill('away' as Side)];
@@ -60,8 +65,9 @@ export function generateMatchScript(rng: Rng, mode: 'kickoff' | 'futsal' | 'fut'
   const styles: GoalEvent['style'][] = ['open', 'counter', 'longshot', 'header', 'scramble'];
   const events: GoalEvent[] = best.map((side, i) => ({ t: times[i] ?? Math.min(0.97, 0.1 + i * 0.1), side, style: rng.weighted(styles.map((s, k) => [s, [0.4, 0.25, 0.15, 0.1, 0.1][k]] as const)) }));
   if (otSide) {
-    // when the golden goal comes: during 3v3 (first 15 s), 2v2 (next 15 s) or 1v1
-    const at = rng.weighted([[0, 0.45], [1, 0.35], [2, 0.2]] as const) === 0 ? rng.range(4, 13.5) : rng.bool(0.35 / 0.55) ? rng.range(16.5, 28.5) : rng.range(32, 45);
+    // when the golden goal comes (seconds of play after the restart). Futsal: during 3v3 (first 15 s), 2v2 (next 15 s)
+    // or 1v1. 11-a-side: in the first two thirds of extra time (30 minutes is 110 s of play), so it has time to come.
+    const at = mode !== 'futsal' ? rng.range(10, 72) : rng.weighted([[0, 0.45], [1, 0.35], [2, 0.2]] as const) === 0 ? rng.range(4, 13.5) : rng.bool(0.35 / 0.55) ? rng.range(16.5, 28.5) : rng.range(32, 45);
     finalScore[otSide]++;
     return { kind: 'match', mode, tier, multiplier, finalScore, events, durationSec: MATCH_DURATIONS[mode], botStrength, overtime: { side: otSide, at } };
   }

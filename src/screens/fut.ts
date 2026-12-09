@@ -159,14 +159,14 @@ export class FutScreen implements Screen {
     const standing = (): Standing => standingFor(mine, theirs);
     p.appendChild(el('div', 'small muted', `Rival squad rating ${Math.round(theirs)} · yours ${Math.round(mine)}`));
     const bet = betPanel({
-      standing, draws: true, startLabel: 'Play match',
+      standing, startLabel: 'Play match',
       onStart: async (stake, st) => {
         bet.setError(''); bet.setBusy(true);
         try {
           const best = squad.slice().sort((a, b) => b.rating - a.rating)[0];
           const oppBest = rival.slice().sort((a, b) => b.rating - a.rating)[0];
           const round = await rounds.play('fut', stake, st, testOutcome(st));
-          const script = scriptFor('fut', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, st, botStrengthFor(mine, theirs));
+          const script = scriptFor('fut', { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, botStrengthFor(mine, theirs));
           this.rival = null;
           app.router.go('match', { mode: 'fut', round, script, homeTeamId: best.teamId, awayTeamId: oppBest.teamId === best.teamId ? Object.keys(TEAM_BY_ID).find((k) => k !== best.teamId) : oppBest.teamId, homeSquad: squad, awaySquad: rival, clubName: club.clubName, homeKit: FUT_HOME_KIT, awayKit: FUT_AWAY_KIT, chemistry: chem.team, surface: resolveSurface(false) });
         } catch (e: any) { bet.setError(e.message ?? 'Could not start'); bet.setBusy(false); }

@@ -1,5 +1,5 @@
 import { Rng } from './rng';
-import { generateFreeKickScript, generateMatchScript } from './script';
+import { EXTRA_TIME_SHARE, generateFreeKickScript, generateMatchScript } from './script';
 import type { GameMode, MatchTier, RoundScript } from './types';
 
 /** How a round of this game maps onto the platform's Pick One math engine.
@@ -96,17 +96,12 @@ export function readOutcome(result: { playAmount?: unknown; totalWinAmount?: unk
 
 /* ------------------------------ the match that is played out ------------------------------ */
 
-/** Of the rounds that don't pay in 11-a-side, the share shown as a draw (you backed your side to win, so a draw pays
- *  nothing, as it does on a match-result bet). Presentation only: a draw and a defeat pay the same. */
-export const DRAW_SHARE: Record<Standing, number> = { favourite: 0.5, even: 0.43, underdog: 0.31 };
-/** Of the futsal rounds that pay, the share won in sudden death rather than in normal time. */
-export const SUDDEN_DEATH_WIN_SHARE = 0.25;
-
-/** The result the match is steered to for a yes or a no. */
-export function tierFor(mode: GameMode, hit: boolean, standing: Standing, rng: Rng): MatchTier {
+/** The result the match is steered to for a yes or a no. Nothing ends level: a yes is a win, a no a defeat. A share of
+ *  wins (`otwin`) are level after regulation and won after it (and as many defeats are lost after it, which the script
+ *  decides): a golden goal in extra time, sudden death in futsal, penalties if that goal never comes. */
+export function tierFor(mode: GameMode, hit: boolean, rng: Rng): MatchTier {
   if (mode === 'freekick') return hit ? 'win' : 'loss';
-  if (mode === 'futsal') return hit ? (rng.bool(SUDDEN_DEATH_WIN_SHARE) ? 'otwin' : 'win') : 'loss';
-  return hit ? 'win' : rng.bool(DRAW_SHARE[standing]) ? 'draw' : 'loss';
+  return hit ? (rng.bool(EXTRA_TIME_SHARE[mode === 'futsal' ? 'futsal' : 'full']) ? 'otwin' : 'win') : 'loss';
 }
 
 /** How strong the opponents play when nothing is being steered (a feel, not a result). */
@@ -116,9 +111,9 @@ export function botStrengthFor(yourRating: number, theirRating: number): number 
 
 /** The script of the match (or free-kick duel) for a settled yes or no. Everything in it is drawn from the round's id,
  *  so the same round always plays out the same way, and none of it changes what the round pays. */
-export function scriptFor(mode: GameMode, round: { roundId: string; hit: boolean; odds: number }, standing: Standing, botStrength = 0.55): RoundScript {
+export function scriptFor(mode: GameMode, round: { roundId: string; hit: boolean; odds: number }, botStrength = 0.55): RoundScript {
   const rng = new Rng(`round:${round.roundId}`);
-  const tier = tierFor(mode, round.hit, standing, rng);
+  const tier = tierFor(mode, round.hit, rng);
   const multiplier = round.hit ? round.odds : 0;
   if (mode === 'freekick') return generateFreeKickScript(rng, tier as 'win' | 'loss', multiplier);
   return generateMatchScript(rng, mode, tier, multiplier, botStrength);
