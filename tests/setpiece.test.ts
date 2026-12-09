@@ -119,7 +119,10 @@ function penaltyMatch(human: number | null) {
 }
 test('penalty: you aim (the cursor springs back to the middle), hold for power, and a well-timed second press puts it where you aimed', () => {
   let greens = 0, goals = 0;
-  for (let k = 0; k < 6; k++) {
+  // (the keeper still saves some well-placed kicks: about 18% of them, measured over 192. Enough kicks that the rate,
+  // not luck, decides: at that rate this fails by chance about once in 200 runs)
+  const N = 24;
+  for (let k = 0; k < N; k++) {
     const { m, pen } = penaltyMatch(0);
     for (let i = 0; i < 60 * 3 && m.phase !== 'play'; i++) m.update(1 / 60, pad());
     // the cursor follows the stick, then comes back when it's let go
@@ -140,9 +143,9 @@ test('penalty: you aim (the cursor springs back to the middle), hold for power, 
     }
     if (pen.result === 'green') greens++; if (scored) goals++;
   }
-  console.log(`  ${greens}/6 green, ${goals}/6 scored`);
-  assert.ok(greens >= 4, 'pressing on the green zone is green timing');
-  assert.ok(goals >= 4, 'well-taken penalties go in');
+  console.log(`  ${greens}/${N} green, ${goals}/${N} scored`);
+  assert.ok(greens >= N * 2 / 3, 'pressing on the green zone is green timing');
+  assert.ok(goals >= N * 0.6, `well-taken penalties go in (${goals}/${N})`);
 });
 test("penalty: facing one, the stick picks the keeper's dive", () => {
   const { m, pen, at } = penaltyMatch(1); // (the human defends)
