@@ -57,8 +57,11 @@ async function boot() {
   rounds.connect().then(() => { void openDevPanel(); }, () => { /* (shown by the gate) */ });
 
   // PWA service worker
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    const reg = () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.warn('sw', e));
+  // (only for the game opened on its own: inside the platform's frame there's nothing to install, and a sandboxed frame
+  // can refuse service workers outright)
+  let framed = true; try { framed = window.top !== window.self; } catch { /* (a cross-origin parent: framed) */ }
+  if (!framed && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+    const reg = () => { try { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.warn('sw', e)); } catch (e) { console.warn('sw', e); } };
     if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
   }
   loading.remove();

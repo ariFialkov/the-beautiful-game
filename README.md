@@ -309,7 +309,7 @@ Everything visual is procedural (no external assets): kits are canvas textures, 
 
 ## Deploying
 
-- The game is static files: `BASE_PATH=/<repo>/ npm run build` and publish `dist/` (add `VITE_ROLLERZ_URL=...` for production). The workflow does this automatically for GitHub Pages; Pages is enabled by the workflow itself (`actions/configure-pages` with `enablement: true`).
+- The game is static files: `npm run build` and upload the contents of `dist/` (add `VITE_ROLLERZ_URL=...` for production). The build uses relative paths, so it works from whatever folder it's served from, the platform's included; `BASE_PATH=/<folder>/` fixes it to one folder instead (the Pages workflow sets it). Inside the platform's frame the game registers no service worker. The workflow does this automatically for GitHub Pages; Pages is enabled by the workflow itself (`actions/configure-pages` with `enablement: true`).
 - On the platform the game runs in the platform's frame, launched from its lobby; the SDK reads the launch from the page's address.
 
 ## Notes
