@@ -64,6 +64,10 @@ export class Agent {
   touchCooldown = 0;
   /** Seconds left of a plant-and-cut: extra grip and turn for an athletic change of direction. */
   agileT = 0;
+  /** A sprint knock-on: until this match time, his next dribble touch knocks the ball well ahead. */
+  knockNext = -1;
+  /** Seconds left to chase down his own knock-on: still his ball (steered on to it), and a touch quicker after it. */
+  burstT = 0;
   /** Seconds before another tackle can start: committing to a tackle has a price, so mashing does nothing. */
   tackleCooldown = 0;
   stunned = 0;
@@ -128,6 +132,7 @@ export class Agent {
     if (this.cooldown > 0) this.cooldown -= dt;
     if (this.touchCooldown > 0) this.touchCooldown -= dt;
     if (this.agileT > 0) this.agileT -= dt;
+    if (this.burstT > 0) this.burstT -= dt;
     if (this.tackleCooldown > 0) this.tackleCooldown -= dt;
     if (this.stunned > 0) this.stunned -= dt;
     this.animTime += dt;
@@ -175,6 +180,7 @@ export class Agent {
       const tired = this.fatigue();
       let top = this.maxSpeed * speedMul * (this.intent.sprint || this.intent.boost ? 1 - 0.14 * tired : 0.7 * (1 - 0.06 * tired));
       if (this.hasBall) top *= 0.93;
+      if (this.burstT > 0 && (this.intent.sprint || this.intent.boost)) top *= 1.05; // (after a knock-on: away after it)
       if (this.intent.jockey) top = Math.min(top, 3.4);
       if (act?.type === 'kick') top *= 0.45;
       if (this.stunned > 0) top *= 0.3;

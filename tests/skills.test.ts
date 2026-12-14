@@ -62,3 +62,27 @@ test('ball roll: holding the stick to a side keeps rolling it across', () => {
   assert.ok(p.pos.z - z0 > 1.2, `moved across with it (${(p.pos.z - z0).toFixed(2)} m)`);
   assert.ok(v2.dist(p.pos, { x: m.ball.x, z: m.ball.z }) < 1.2, 'ball still at his feet');
 });
+
+test('sprint knock-on: flicked forward at a sprint, the ball is knocked well ahead, he keeps his pace and runs on to it', () => {
+  let kept = 0; const N = 6;
+  for (let k = 0; k < N; k++) {
+    const { m, p } = setup(); p.vel = { x: 7.5, z: 0 }; m.ball.reset(0.8, 0); m.ball.vx = 7.5; m.ball.owner = p;
+    const run = (aim = { x: 0, y: 0 }) => ({ ...pad(aim, { x: 0, y: 1 }), sprint: { down: true, justPressed: false, justReleased: false } }) as any;
+    for (let i = 0; i < 90; i++) { (m as any).idleTime = 0; m.update(1 / 60, run()); }
+    const v0 = p.speed(); let seen: string | null = null; m.on((e) => { if (e.type === 'skill') seen = e.move; });
+    for (let i = 0; i < 5; i++) m.update(1 / 60, run(dir.F));
+    let minV = 99, maxGap = 0, back = -1;
+    for (let i = 0; i < 60 * 5 && back < 0; i++) {
+      (m as any).idleTime = 0; m.update(1 / 60, run()); minV = Math.min(minV, p.speed());
+      const gap = m.ball.x - p.pos.x; maxGap = Math.max(maxGap, gap);
+      if (i > 30 && m.ball.owner === p && gap < 1.5) back = i / 60;
+    }
+    assert.equal(seen, 'knock', 'the flick reads as a knock-on');
+    assert.notEqual(p.action?.type, 'skill', 'no keyframed move at a sprint');
+    assert.ok(minV > v0 - 0.6, `he keeps his pace (${v0.toFixed(1)} -> min ${minV.toFixed(1)} m/s)`);
+    assert.ok(maxGap > 2.6, `knocked well ahead (${maxGap.toFixed(1)} m)`);
+    if (back > 0) kept++;
+    console.log(`  knock-on: pace ${v0.toFixed(1)} min ${minV.toFixed(1)}, ${maxGap.toFixed(1)} m ahead, back on it after ${back.toFixed(2)} s`);
+  }
+  assert.ok(kept >= N - 1, `he runs on to it (${kept}/${N})`);
+});

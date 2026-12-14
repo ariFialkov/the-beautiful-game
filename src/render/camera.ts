@@ -62,6 +62,12 @@ export class CameraRig {
   snap() { this.camera.position.copy(this.pos); this.camera.lookAt(this.look); }
   /** Kept for API compatibility: the broadcast camera never shakes. */
   addShake(_v: number) {}
+  /** A swing back to the match camera from a set-piece shot (see arcBack). */
+  private arc: { t: number; dur: number; pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
+  /** Swing round to the match camera over `seconds`: rather than gliding straight across (over the top of the play,
+   *  looking at nothing), the camera orbits what it's looking at - turning, rising and drawing back to the match
+   *  framing - so the ball and the box stay in the picture all the way round. */
+  arcBack(seconds = 1.3) { this.arc = { t: 0, dur: seconds, pos: this.pos.clone(), look: this.look.clone() }; this.blend = 0; }
   /** Start a soft blend (e.g. coming back from a celebration close-up). */
   softBlend(seconds = 1.2) { this.blend = Math.max(this.blend, seconds); }
 
@@ -183,6 +189,22 @@ export class CameraRig {
 
   private apply(p: THREE.Vector3, l: THREE.Vector3, dt: number) {
     this.blend = Math.max(0, this.blend - dt);
+    if (this.arc) {
+      const a = this.arc; a.t += dt; const k = Math.min(1, a.t / a.dur); const u = k * k * (3 - 2 * k);
+      const o0x = a.pos.x - a.look.x, o0z = a.pos.z - a.look.z, o1x = p.x - l.x, o1z = p.z - l.z;
+      const y0 = Math.atan2(o0x, o0z); let dy = Math.atan2(o1x, o1z) - y0;
+      dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI; // (the short way round...
+      // ...unless it's a long way either way: then round the pitch side, never through the stand behind the goal
+      if (Math.abs(dy) > 2.1 && Math.sin(y0 + dy / 2) * Math.sign(a.look.x || 1) > 0) dy -= Math.sign(dy) * 2 * Math.PI;
+      // (distance and height settle early, the turn takes the whole swing: it never swings wide on the old distance)
+      const r = 1 - (1 - k) ** 3;
+      const yaw = y0 + dy * u; const h0 = Math.hypot(o0x, o0z), h = h0 + (Math.hypot(o1x, o1z) - h0) * r;
+      const oy = (a.pos.y - a.look.y) + ((p.y - l.y) - (a.pos.y - a.look.y)) * r;
+      this.look.lerpVectors(a.look, l, u); this.pos.set(this.look.x + Math.sin(yaw) * h, this.look.y + oy, this.look.z + Math.cos(yaw) * h);
+      this.camera.position.copy(this.pos); this.camera.lookAt(this.look);
+      if (k >= 1) { this.arc = null; this.posDamp.reset(); this.lookDamp.reset(); }
+      return;
+    }
     const soft = 0.9 * Math.min(1, this.blend / 1.2); // tapers continuously to zero: no step change in smoothing
     this.posDamp.step(this.pos, p, 0.16 + soft, 80, dt);
     this.lookDamp.step(this.look, l, 0.1 + soft, 80, dt);
@@ -208,7 +230,7 @@ export class CameraRig {
     this.update(dt, target, lead, time);
   }
 
-  setFixed(pos: THREE.Vector3, look: THREE.Vector3) { this.pos.copy(pos); this.look.copy(look); this.posDamp.reset(); this.lookDamp.reset(); this.camera.position.copy(pos); this.camera.lookAt(look); }
+  setFixed(pos: THREE.Vector3, look: THREE.Vector3) { this.arc = null; this.pos.copy(pos); this.look.copy(look); this.posDamp.reset(); this.lookDamp.reset(); this.camera.position.copy(pos); this.camera.lookAt(look); }
 
   /** Frame a specific shot (celebrations, set pieces) with soft critically damped motion. */
   /** Cut straight back to the match camera framing `target` (e.g. after a replay). */
@@ -218,9 +240,10 @@ export class CameraRig {
   }
   /** Cut straight to a shot (no glide), e.g. the free-kick camera behind the taker. */
   cutTo(pos: THREE.Vector3, look: THREE.Vector3) {
-    this.pos.copy(pos); this.look.copy(look); this.posDamp.reset(); this.lookDamp.reset(); this.snap();
+    this.arc = null; this.pos.copy(pos); this.look.copy(look); this.posDamp.reset(); this.lookDamp.reset(); this.snap();
   }
   moveTo(dt: number, pos: THREE.Vector3, look: THREE.Vector3, smoothTime = 0.8, zoom = 1) {
+    this.arc = null;
     this.zoomTo(zoom, dt, 0.6);
     this.posDamp.step(this.pos, pos, smoothTime, 40, dt);
     this.lookDamp.step(this.look, look, smoothTime * 0.8, 40, dt);

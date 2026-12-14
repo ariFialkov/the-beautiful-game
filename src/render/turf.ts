@@ -202,7 +202,8 @@ export class Turf {
   private kind: Kind; private markMul: number; private recover: number;
   private uploadEvery = 8; private stampAcc = 0; private decayAcc = 0; private dirty = false; private frame = 0;
   private lastFoot = new Map<object, { t: number; side: number }>();
-  private lastSlide = new Map<object, { x: number; z: number }>();
+  /** Each slide in progress: where it started, and its mark (one decal, stretched as it goes on). */
+  private lastSlide = new Map<object, { x: number; z: number; i: number; birth: number }>();
   private marked = new WeakSet<object>();
   private lastBall: { x: number; z: number } | null = null; private lastBallVy = 0; private lastGroove: { x: number; z: number } | null = null;
   private now = 0;
@@ -383,21 +384,29 @@ export class Turf {
     this.stampAcc += dt; if (this.stampAcc < 1 / 30) return; const step = this.stampAcc; this.stampAcc = 0;
     const now = m.time; const k = this.kind; const M = MARKING[k];
     const snow = k === 'snow', rain = k === 'rain';
-    // what a slide or a fall leaves: cleared snow, a muddy skid in the wet, a faint scuff on a dry day
-    const scar: MarkKind = snow ? 'clear' : rain ? 'skid' : 'scuff'; const scarA = snow ? 0.95 : rain ? 0.85 : k === 'firm' ? 0.3 : 0.4;
+    // what a slide or a fall leaves: a groove ploughed through the snow, a muddy gouge in the wet, a pale flattened
+    // streak on a dry day - one tapered mark from where the boot went in to where he stopped
+    const scar: MarkKind = snow ? 'slide' : rain ? 'gouge' : 'flat'; const scarA = snow ? 0.95 : rain ? 0.9 : k === 'firm' ? 0.4 : 0.5;
+    const scarW = snow ? 0.78 : rain ? 0.7 : 0.55;
     for (const a of m.agents) {
       const sp = a.speed(); const act = a.action?.type;
       if (act === 'slide' && sp > 1) { // a slide tears a streak
         this.stamp(a.pos.x, a.pos.z, a.vel.x, a.vel.z, Math.max(0.6, sp * step * 1.2), 0.45, 0.75);
-        const last = this.lastSlide.get(a); const d = last ? Math.hypot(a.pos.x - last.x, a.pos.z - last.z) : 1;
-        if (!last || d > 0.4) { const fx = last?.x ?? a.pos.x - a.vel.x / sp * 0.3, fz = last?.z ?? a.pos.z - a.vel.z / sp * 0.3; const dd = Math.hypot(a.pos.x - fx, a.pos.z - fz);
-          this.fine(scar, (fx + a.pos.x) / 2, (fz + a.pos.z) / 2, a.pos.x - fx, a.pos.z - fz, dd + 0.06, snow ? 0.55 : rain ? 0.6 : 0.42, scarA, M.scar); this.lastSlide.set(a, { x: a.pos.x, z: a.pos.z }); }
+        const ux = a.vel.x / sp, uz = a.vel.z / sp;
+        let s = this.lastSlide.get(a);
+        if (!s) { s = { x: a.pos.x - ux * 0.25, z: a.pos.z - uz * 0.25, i: -1, birth: this.now }; this.lastSlide.set(a, s); }
+        // (from where it started to just past his leading boot, which pushes the snow up in front of it)
+        const ex = a.pos.x + ux * 0.75, ez = a.pos.z + uz * 0.75; const dx = ex - s.x, dz = ez - s.z; const len = Math.hypot(dx, dz);
+        if (len > 0.5 && M.scar > 0 && Math.abs(s.x) < this.spec.length / 2 + 0.5 && Math.abs(s.z) < this.spec.width / 2 + 0.5) {
+          if (s.i < 0) s.i = this.marks.add(scar, (s.x + ex) / 2, (s.z + ez) / 2, dx, dz, len, scarW, scarA, M.scar, s.birth);
+          else this.marks.reshape(s.i, s.birth, (s.x + ex) / 2, (s.z + ez) / 2, dx, dz, len, scarW);
+        }
         continue;
       }
       this.lastSlide.delete(a);
       if ((act === 'dive' || act === 'fallen') && a.action!.t > 0.25 && a.action!.t < 0.45) {
         this.stamp(a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.4, 0.55, 0.5);
-        if (!this.marked.has(a.action!)) { this.marked.add(a.action!); this.fine(scar, a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.3, 0.6, scarA * 0.8, M.scar); }
+        if (!this.marked.has(a.action!)) { this.marked.add(a.action!); this.fine(scar, a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.5, scarW * 0.95, scarA * 0.8, M.scar); }
         continue;
       }
       if (sp < 1.2) continue;

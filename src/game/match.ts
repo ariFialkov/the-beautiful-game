@@ -731,7 +731,8 @@ export class Match {
     this.trackTouches();
     if (this.phase === 'play') this.checkBounds();
     this.separateAgents();
-    for (const a of this.agents) a.hasBall = this.ball.owner === a;
+    // (chasing his own knock-on he is running, not carrying it)
+    for (const a of this.agents) a.hasBall = this.ball.owner === a && !this.chasingKnock(a);
     if (this.ball.owner) this.possessionTeam = this.ball.owner.team;
     this.updateClockPhases();
   }
@@ -1223,7 +1224,7 @@ export class Match {
       if (sk) {
         const act = me.action;
         const chain = act?.type === 'skill' && act.data.move === 'roll' && sk.move === 'roll' && act.data.side === sk.side && act.t / act.duration > 0.75;
-        if (chain || !me.busy()) { this.startSkill(me, sk.move, sk.side); this.charge = null; return; }
+        if (chain || !me.busy() || (sk.move === 'knock' && me.action?.type === 'touch')) { this.startSkill(me, sk.move, sk.side); this.charge = null; return; }
       }
       if (me.action?.type === 'skill') return; // (mid-move)
     }
@@ -1311,6 +1312,9 @@ export class Match {
   startSkill(a: Agent, move: SkillMove, side: number): boolean {
     const b = this.ball;
     if (b.owner !== a || b.held || this.phase !== 'play' || v2.dist(a.pos, { x: b.x, z: b.z }) > 1.4) return false;
+    // forward at pace: not a move but a real touch - the sprint knock-on (FIFA style), knocked well ahead into space
+    // and chased; only from a standstill or a walk is it the short keyframed knock
+    if (move === 'knock' && a.speed() > 2.5 && b.y < 0.45) { a.knockNext = this.time + 0.6; this.emit({ type: 'skill', agent: a, move }); return true; }
     const def = SKILLS[move]; a.pendingKick = null; a.action = null;
     const act = a.startAction('skill', def.dur, side, { move, side, ox: a.pos.x, oz: a.pos.z, hx: a.heading.x, hz: a.heading.z, released: false, vel: { ...a.vel } });
     // where the ball really is vs where the move expects it: eased out over the start, never snapped
@@ -2396,8 +2400,11 @@ export class Match {
     const b = this.ball; const o = b.owner;
     if (!o || b.held || o.throwHold) return; // (a throw-in is held up in the hands)
     const d = v2.dist(o.pos, { x: b.x, z: b.z });
-    if (d > 3.4 || (b.y > 1.6 && o.action?.type !== 'skill') || (o.legsBusy() && o.action?.type !== 'skill')) b.owner = null;
+    if (d > (o.burstT > 0 && b.lastTouch === o ? 7 : 3.4) || (b.y > 1.6 && o.action?.type !== 'skill') || (o.legsBusy() && o.action?.type !== 'skill')) b.owner = null;
   }
+
+  /** Running on to his own sprint knock-on: still "his" ball (steered on to it and collected), but not at his feet. */
+  private chasingKnock(a: Agent) { return a.burstT > 0 && this.ball.lastTouch === a && v2.dist(a.pos, { x: this.ball.x, z: this.ball.z }) > 1.3; }
 
   /** The direction a player wants to take the ball. */
   // (where a player is going: his run, or his facing when he's still)
@@ -2423,7 +2430,9 @@ export class Match {
     // (stick let go: he eases up and stops with it)
     let vd = want ? v2.add({ x: b.vx, z: b.vz }, v2.scale(to, 4.5)) : v2.add({ x: b.vx * 0.5, z: b.vz * 0.5 }, v2.scale(to, 3));
     const mul = this.mods.speedMul[o.team] * this.teamSpeedBonus[o.team];
-    const cap = o.maxSpeed * mul * 0.93 * (o.intent.sprint || dl > 0.9 ? 1 : 0.78);
+    // (after a knock-on he goes after it flat out, the burst included, and has it back once he's round it)
+    const chase = this.chasingKnock(o); if (o.burstT > 0 && !chase && dl < 0.6) o.burstT = 0;
+    const cap = chase ? o.maxSpeed * mul * 1.05 : o.maxSpeed * mul * 0.93 * (o.intent.sprint || dl > 0.9 ? 1 : 0.78);
     if (v2.len(vd) > cap) vd = v2.scale(v2.norm(vd), cap);
     const boost = v2.len(vd) > o.maxSpeed * mul * 0.93 * 0.7;
     const top = o.maxSpeed * mul * 0.93 * (o.intent.sprint || boost ? 1 : 0.7);
@@ -2439,6 +2448,16 @@ export class Match {
     if (this.setPiece?.taker === o) { b.vx *= 0.9; b.vz *= 0.9; return; }
     // (an ordinary touch already on its way can still be turned into a cut, below)
     const pendingTouch = o.action?.type === 'touch' && !o.action.data?.cut; // (or one finishing its follow-through)
+    // a knock-on asked for: the next time the ball is in front of his feet he takes it (not waiting for the dribble's
+    // own rhythm - its cooldown, or the ball to drop back to him)
+    if (o.knockNext > this.time && !(o.action && (o.action.type !== 'touch' || o.action.data?.knock || o.action.data?.cut))) {
+      const tk = 0.07; const ck = this.ballAt(tk); const pk = v2.add(o.pos, v2.scale(o.vel, tk));
+      const rk = v2.sub({ x: ck.x, z: ck.z }, pk); const fk = v2.dot(rk, o.heading), lk = rk.x * -o.heading.z + rk.z * o.heading.x;
+      if (fk > 0.05 && fk < 1.2 && Math.abs(lk) < 0.5) {
+        const side: Side = Math.abs(lk) > 0.12 ? (lk > 0 ? 'R' : 'L') : (o.lastTouchFoot > 0 ? 'L' : 'R');
+        o.startAction('touch', 0.22, side === 'R' ? 1 : -1, { side, tc: tk, contact: ck, done: false, knock: true }); o.touchCooldown = 0.12; return;
+      }
+    }
     if ((o.action && !pendingTouch) || (o.touchCooldown > 0 && !pendingTouch)) return;
     const tc = 0.09;
     const c = this.ballAt(tc); const ap = v2.add(o.pos, v2.scale(o.vel, tc));
@@ -2476,6 +2495,19 @@ export class Match {
     if (b.owner !== o) return;
     const want = this.dribbleDir(o);
     const sp = o.speed(); const frac = Math.min(1, sp / o.maxSpeed);
+    if (o.knockNext > this.time && sp > 2) {
+      // the sprint knock-on: along his run (a little toward the stick), 5.5-6.3 m/s quicker than he is going - 3-4 m
+      // clear at most before he catches it up, with a burst to go after it; a weaker dribbler's is a touch less true
+      o.knockNext = -1;
+      const run = this.dirOf(o); const skill = o.skill.dribble;
+      const err = (Math.random() + Math.random() - 1) * (0.02 + (1 - skill) * 0.06);
+      const dir = v2.rot(want ? v2.norm(v2.add(v2.scale(run, 0.75), v2.scale(want, 0.25))) : run, err);
+      const speed = sp + 5.5 + 0.8 * Math.random() - (o.intent.sprint ? 0 : 1);
+      b.vx = dir.x * speed; b.vz = dir.z * speed; b.vy = 0; b.setRolling();
+      o.touchCooldown = 0.6; o.burstT = 3;
+      o.lastTouchFoot = side === 'R' ? 1 : -1; b.lastTouch = o; b.lastTouchTeam = o.team; b.lastTouchTime = this.time;
+      return;
+    }
     if (want) {
       const sprint = o.intent.sprint; const skill = o.skill.dribble;
       const cutTouch = v2.dot(this.dirOf(o), want) < 0.75; // (taking it a new way: short and controlled)

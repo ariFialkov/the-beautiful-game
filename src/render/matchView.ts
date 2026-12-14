@@ -177,7 +177,7 @@ export class MatchView {
   /** The set-piece target on the grass: the corner's landing spot, or the man a throw-in is going to. */
   private targetMark: THREE.Mesh; private targetAlpha = 0; private targetPointer: THREE.Sprite;
   /** The corner camera (behind the flag, looking across the box): the corner it's on, and when it was delivered. */
-  private cornerCam: { plan: object; taker: Agent; cam: THREE.Vector3; look: THREE.Vector3; struck: number } | null = null;
+  private cornerCam: { plan: object; taker: Agent; cam: THREE.Vector3; look: THREE.Vector3 } | null = null;
   private aimMark: THREE.Mesh; private fkCam: object | null = null; private fkSide = 0; private penFk: { src: object; fk: any } | null = null;
 
   /** Booked players carry a small yellow card over their head; a card being shown pops up over the offender. */
@@ -487,8 +487,9 @@ export class MatchView {
   }
   /** The corner camera (FIFA style), for a corner you take or defend: it cuts to a high seat behind the corner flag,
    *  looking across the goalmouth with the whole box in shot - the taker in the foreground, the marker for where the
-   *  cross will land in the middle. It stays on the delivery until someone gets to the ball, then blends back to the
-   *  match camera. Returns false when the match camera should run. */
+   *  cross will land in the middle. The moment the corner is taken it blends smoothly back to the match camera you
+   *  picked, so you can see the box and go after the cross with your runner. Returns false when the match camera
+   *  should run. */
   private cornerCamera(dt: number, ball: THREE.Vector3): boolean {
     const m = this.match; const c = m.corner; const sp = m.setPiece;
     const pending = c && sp?.kind === 'corner' && m.humanTeam !== null && (m.phase === 'restart' || m.phase === 'play') ? c : null;
@@ -498,22 +499,16 @@ export class MatchView {
       // (in the gap behind the touchline - over the front rows on the big pitch - and a little infield of the goal line)
       const cam = new THREE.Vector3(gx - dx * 3.5 * k, futsal ? 4.2 : 7, dz * (W / 2 + (futsal ? 5.5 : 14)));
       const look = new THREE.Vector3(gx - dx * 10.5 * k, 0.5, dz * W * 0.08);
-      this.cornerCam = { plan: pending, taker: pending.taker, cam, look, struck: -1 };
+      this.cornerCam = { plan: pending, taker: pending.taker, cam, look };
       this.rig.cutTo(cam, look);
     }
     const cc = this.cornerCam; if (!cc) return false;
+    // taken: straight back to the match camera (swinging round the box) to play the other end of it
+    if (!pending || this.cinematic) { this.cornerCam = null; if (!this.cinematic) this.rig.arcBack(1.3); return false; }
     const look = cc.look.clone();
-    if (pending) {
-      // lean a little toward where it's being aimed (the marker never leaves the picture)
-      if (m.controlled === pending.taker && !m.autopilot) { look.x += (pending.aim.x - pending.home.x) * 0.25; look.z += (pending.aim.z - pending.home.z) * 0.12; }
-    } else {
-      // delivered: stay with it until someone gets to the ball (or it has plainly gone elsewhere)
-      if (cc.struck < 0) cc.struck = m.time;
-      const b = m.ball; const met = b.lastTouch !== cc.taker && m.time - b.lastTouchTime > 0.35;
-      if (m.phase !== 'play' || met || m.time - cc.struck > 3 || this.cinematic) { this.cornerCam = null; this.rig.softBlend(1.4); return false; }
-      look.lerp(ball, 0.4);
-    }
-    this.rig.moveTo(dt, cc.cam, look, pending ? 0.3 : 0.45, m.pitch.futsal ? 0.95 : 0.7);
+    // lean a little toward where it's being aimed (the marker never leaves the picture)
+    if (m.controlled === pending.taker && !m.autopilot) { look.x += (pending.aim.x - pending.home.x) * 0.25; look.z += (pending.aim.z - pending.home.z) * 0.12; }
+    this.rig.moveTo(dt, cc.cam, look, 0.3, m.pitch.futsal ? 0.95 : 0.7);
     return true;
   }
   /** The gold set-piece target on the grass. At a corner you're taking: where the cross will land (it follows the

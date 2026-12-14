@@ -72,7 +72,8 @@ export const SKILLS: Record<SkillMove, SkillDef> = {
     footO: [[0, -0.02, -0.11, 0], [0.12, 0.34, -0.02, 0.17], [0.85, 0.33, 0.85, 0.17], [1, 0.08, 0.78, 0]],
     roll: [[0, 0], [0.5, 0.12], [1, 0.05]], crouch: [[0, 0], [0.3, 0.07], [1, 0.05]],
   },
-  // knock-on: a big touch into space and away
+  // knock-on from a standstill or a walk: a big touch into space and away (at a run, Match turns the flick into the
+  // sprint knock-on instead - the next touch knocked well ahead, chased down at full pace)
   knock: {
     label: 'Knock on', layer: 1, dur: 0.34, release: 0.4,
     bodyF: [[0, 0], [1, 0.95]], bodyR: [[0, 0], [1, 0]], yaw: [[0, 0], [1, 0]],
