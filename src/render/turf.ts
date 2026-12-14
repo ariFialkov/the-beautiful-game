@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PitchSpec } from '../game/pitch';
 import type { Match } from '../game/match';
+import { Marks, type MarkKind } from './marks';
 
 /** Natural turf, Premier League style.
  *
@@ -9,10 +10,13 @@ import type { Match } from '../game/match';
  *    its blades lean the other way and it reads light or dark depending on where you look from.
  *  - Trails: a map of the pitch that the players' boots, slides, falls and the rolling ball brush as they go. Brushed
  *    grass leans the way it was pushed (so it catches the light differently, like a footprint across a stripe), is a
- *    little flattened and crushed, and slowly stands back up. Wet grass marks more and recovers slower; snow most of all.
- *  - Blades: up close, layers of grass ("shells") rise from the surface, swaying in the wind (stronger in rain and snow),
- *    trodden down where the trails are. They follow the camera's focus and fade out with distance, where the surface's
- *    own detail takes over.
+ *    little flattened and crushed, and stands back up: in seconds on a dry day, slower wet, slowest in snow (MARKING).
+ *  - Marks: what the trail map is too coarse for (boot prints in snow, skids in the rain, scuffs) are decals (marks.ts).
+ *  - Weather: rain leaves standing water that mirrors the sky; snow lies everywhere but the cleared lines and the
+ *    trampled lanes.
+ *  - Blades: up close, layers of grass ("shells") rise from the surface, growing in tufts, swaying in the wind (stronger
+ *    in rain and snow), trodden down where the trails are and parting around the boots and the ball. They cover the
+ *    ground ahead of a low camera and fade out with distance, where the surface's own detail takes over.
  */
 
 type Weather = 'none' | 'rain' | 'snow' | string;
@@ -94,9 +98,10 @@ float turfRelief(float brush) {
 
 const COMMON = /* glsl */ `
 uniform sampler2D uDetail; uniform sampler2D uTrail; uniform vec2 uHalf; uniform float uStripeW;
-uniform float uSheen; uniform float uWet; uniform float uSnow;
+uniform float uSheen; uniform float uWet; uniform float uRain; uniform float uSnow; uniform vec3 uSky;
 uniform vec2 uWindDir; uniform float uWindAmp; uniform float uTime;
 varying vec3 vTW;
+float turfCover; // (how much snow lies here: set by turfShade)
 // gust fronts rolling across the pitch with the wind: where one passes, the grass bends over
 float turfWave() {
   vec2 p = vTW.xz; float a = dot(p, uWindDir), b = dot(p, vec2(-uWindDir.y, uWindDir.x));
@@ -108,21 +113,47 @@ float turfBrush(out vec2 bdir) {
   bdir = tr.gb * 2.0 - 1.0;
   return clamp((tr.r - 0.06) / 0.94, 0.0, 1.0); // (below the canvas's rounding floor: none)
 }
-vec3 turfShade(vec3 col, float brush, vec2 bdir) {
+/** The grass's colour: natural tone, mowing stripes as light, trodden grass, then the weather on top (standing water
+ *  catching the sky in the rain; snow lying everywhere but the cleared lines (band) and where the play has trampled it). */
+vec3 turfShade(vec3 col, float brush, vec2 bdir, float band) {
   float d = texture2D(uDetail, vTW.xz / 1.4).r, d2 = texture2D(uDetail, vTW.xz / 11.0 + 0.37).r, d3 = texture2D(uDetail, vTW.xz / 37.0 + 0.71).r;
-  // natural grass: deeper and less saturated than paint, blade to blade a little yellower or bluer
-  float lum = dot(col, vec3(0.299, 0.587, 0.114)); col = mix(vec3(lum), col, 0.78) * vec3(0.9, 0.94, 0.8);
-  col *= mix(vec3(0.86, 0.88, 0.74), vec3(1.05, 1.06, 1.02), d);
-  col *= (0.9 + 0.2 * d) * (0.93 + 0.14 * d2) * (0.95 + 0.1 * d3);
+  vec3 V = normalize(cameraPosition - vTW);
+  // natural grass: deeper and less saturated than paint, blade to blade a little yellower or bluer, in broad soft patches
+  float lum = dot(col, vec3(0.299, 0.587, 0.114)); col = mix(vec3(lum), col, 0.68) * vec3(0.8, 0.84, 0.64);
+  col *= mix(vec3(0.86, 0.88, 0.72), vec3(1.05, 1.06, 1.04), d);
+  col *= mix(vec3(1.07, 1.04, 0.86), vec3(0.93, 0.98, 1.05), d3) * (0.9 + 0.2 * d2);
+  col *= (0.88 + 0.24 * d);
   // mowing: stripes across the pitch, each mown along it the other way - the blades lean with the mower
-  float band = floor((vTW.x + uHalf.x) / uStripeW); float mow = mod(band, 2.0) < 0.5 ? 1.0 : -1.0;
-  vec2 lean = mix(vec2(0.0, mow), bdir, clamp(brush * 2.0, 0.0, 1.0)) + uWindDir * turfWave() * 1.1; // (and with the wind)
+  float band2 = floor((vTW.x + uHalf.x) / uStripeW); float mow = mod(band2, 2.0) < 0.5 ? 1.0 : -1.0;
+  float bk = clamp(brush * 2.0, 0.0, 1.0);
+  vec2 lean = mix(vec2(0.0, mow), bdir, bk) + uWindDir * turfWave() * 1.1; // (and with the wind)
   lean /= max(0.001, length(lean));
-  vec3 V = normalize(cameraPosition - vTW); vec2 vxz = V.xz / max(0.001, length(V.xz));
+  vec2 vxz = V.xz / max(0.001, length(V.xz));
   float grazing = 1.0 - 0.55 * V.y; // (seen low across the pitch, the stripes stand out most)
-  col *= 1.0 - uSheen * (1.0 + 0.6 * clamp(brush * 2.0, 0.0, 1.0)) * dot(vxz, lean) * grazing; // looking along the lean: the blades' light backs; against it: dark (pushed-over grass most of all)
-  col *= 1.0 + brush * (0.17 - 0.36 * uWet);      // trodden: bent blades show their pale backs; wet, they lie flat and dark
-  col = mix(col, col * vec3(0.62, 0.78, 0.6), brush * uSnow * 0.9); // (in snow, a footprint shows the grass through)
+  col *= 1.0 - uSheen * (1.0 + 0.35 * bk) * dot(vxz, lean) * grazing; // looking along the lean: the blades' light backs; against it: dark
+  col *= 1.0 + brush * (0.08 - 0.22 * uWet);       // trodden: bent blades show their pale backs; wet, they lie flat and dark
+  // far across the pitch the blades' sides catch the light: a soft silvery haze toward the far touchline
+  float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 4.0);
+  col = mix(col, col * vec3(1.22, 1.26, 1.12) + vec3(0.006, 0.01, 0.006), fres * 0.4 * (1.0 - uSnow));
+  // rain: water on the blades and in the hollows mirrors the sky, most at a low angle and in the puddles
+  float puddle = smoothstep(0.6, 0.78, d3 * 0.55 + d2 * 0.45) * uRain;
+  col *= 1.0 - 0.12 * puddle;
+  col = mix(col, uSky, uRain * clamp(fres * (0.25 + 0.6 * puddle) + puddle * 0.22, 0.0, 0.75));
+  turfCover = 0.0;
+  #if TURF_SNOW
+  { // snow: lying everywhere, thinner in patches; the lines cleared; trodden to slush where the play goes
+    float cv = 0.9 + (d3 - 0.5) * 0.55 + (d2 - 0.5) * 0.35 + (d - 0.5) * 0.12;
+    cv = smoothstep(0.3, 0.75, cv) * (1.0 - band) * (1.0 - 0.45 * brush * brush); // (one pass leaves a print; only the busiest lanes go to slush)
+    vec3 under = col * vec3(0.7, 0.78, 0.76); // (the grass beneath: wet and dark)
+    vec3 snowC = vec3(0.86, 0.89, 0.95) * (0.95 + 0.05 * d) * (0.96 + 0.08 * d2);
+    col = mix(under, snowC, cv);
+    // glints: a crystal here and there catches the light, flickering as the view moves (up close only)
+    vec2 cell = floor(vTW.xz * 70.0); float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+    float tw = fract(hsh * 13.7 + dot(V, vec3(6.0, 4.0, 5.0)));
+    col += vec3(0.5) * step(0.994, hsh) * step(0.55, tw) * cv * smoothstep(18.0, 4.0, distance(cameraPosition, vTW));
+    turfCover = cv;
+  }
+  #endif
   return col;
 }
 `;
@@ -146,24 +177,41 @@ function injectVertex(shader: THREE.WebGLProgramParametersWithUniforms, shells: 
       #endif`);
 }
 
+/** How each kind of day marks the turf. `mul` scales how hard boots and the ball brush the trail map; `recover` is how
+ *  fast brushed grass stands back up (per second, so roughly 1/recover seconds for a mark to go); the rest are the
+ *  lifetimes, in seconds, of the fine marks (prints, skids, scuffs). */
+const MARKING = {
+  none: { mul: 0.55, recover: 0.2, scar: 10, print: 0 },   // a dry day: faint, gone in about ten seconds
+  firm: { mul: 0.45, recover: 0.28, scar: 7, print: 0 },   // hard, dry ground: fainter still
+  rain: { mul: 1.3, recover: 0.035, scar: 200, print: 0 },  // wet turf: lanes linger, slides gouge skid marks that stay
+  snow: { mul: 1.6, recover: 0.012, scar: 110, print: 75 }, // snow: every step a print, filled in slowly by the falling snow
+};
+type Kind = keyof typeof MARKING;
+const PUSHERS = 12;
+
 export class Turf {
   readonly group = Object.assign(new THREE.Group(), { name: 'turf' });
   readonly base: THREE.MeshLambertMaterial;
+  readonly marks: Marks;
   private shellMat: THREE.MeshLambertMaterial | null = null;
   private shells: THREE.InstancedMesh | null = null;
   private uniforms: Record<string, THREE.IUniform>;
   private trail: HTMLCanvasElement; private tctx: CanvasRenderingContext2D; private trailTex: THREE.CanvasTexture;
   private sx: number; private sy: number;
   private wind: THREE.Vector2; private windStrength: number;
-  private wetness: number; private markMul: number; private recover: number;
+  private kind: Kind; private markMul: number; private recover: number;
   private uploadEvery = 8; private stampAcc = 0; private decayAcc = 0; private dirty = false; private frame = 0;
   private lastFoot = new Map<object, { t: number; side: number }>();
-  private lastBall: { x: number; z: number } | null = null; private lastBallVy = 0;
-  private readonly shellH = 0.028;
+  private lastSlide = new Map<object, { x: number; z: number }>();
+  private marked = new WeakSet<object>();
+  private lastBall: { x: number; z: number } | null = null; private lastBallVy = 0; private lastGroove: { x: number; z: number } | null = null;
+  private now = 0;
+  private readonly shellH: number;
 
   constructor(private spec: PitchSpec, map: THREE.Texture, weather: Weather, shellCount: number) {
     const { length: L, width: W } = spec;
     const parallax = shellCount > 0 ? 5 : 0; // (the parallax steps: high quality only)
+    this.shellH = shellCount > 12 ? 0.04 : 0.028; // (a plush cut: taller blades, with the layers kept dense)
     // the trail map: one texel per 10 cm or so
     const TRAIL_W = shellCount > 0 ? 1024 : 512; this.uploadEvery = shellCount > 0 ? 8 : 12; // (a lighter map, sent less often, on low-end devices)
     this.trail = document.createElement('canvas'); this.trail.width = TRAIL_W; this.trail.height = Math.round(TRAIL_W * W / L);
@@ -171,29 +219,35 @@ export class Turf {
     this.sx = this.trail.width / L; this.sy = this.trail.height / W;
     this.trailTex = new THREE.CanvasTexture(this.trail); this.trailTex.minFilter = THREE.LinearFilter; this.trailTex.generateMipmaps = false;
     const snow = weather === 'snow', rain = weather === 'rain';
-    this.wetness = rain ? 1 : snow ? 0.6 : 0;
-    this.markMul = snow ? 1.9 : rain ? 1.5 : weather === 'firm' ? 0.75 : 1;
-    this.recover = snow ? 0.0012 : rain ? 0.0024 : 0.004; // (per second: a mark takes minutes to stand back up - longer wet, longest in snow) // (per second: snow and wet turf hold marks far longer)
+    this.kind = snow ? 'snow' : rain ? 'rain' : weather === 'firm' ? 'firm' : 'none';
+    this.markMul = MARKING[this.kind].mul; this.recover = MARKING[this.kind].recover;
     const a = Math.random() * Math.PI * 2; this.wind = new THREE.Vector2(Math.cos(a), Math.sin(a));
     this.windStrength = rain ? 1 : snow ? 0.75 : weather === 'firm' ? 0.3 : 0.45;
+    const pushers = Array.from({ length: PUSHERS }, () => new THREE.Vector4(1e4, 1e4, 1, 0));
     this.uniforms = {
       uDetail: { value: noiseTexture(256, false) }, uTrail: { value: this.trailTex }, uHalf: { value: new THREE.Vector2(L / 2, W / 2) },
-      uStripeW: { value: L / 14 }, uSheen: { value: rain ? 0.15 : 0.11 }, uWet: { value: this.wetness }, uSnow: { value: snow ? 1 : 0 },
+      uStripeW: { value: L / 14 }, uSheen: { value: rain ? 0.15 : 0.12 }, uWet: { value: rain ? 1 : snow ? 0.6 : 0 }, uRain: { value: rain ? 1 : 0 }, uSnow: { value: snow ? 1 : 0 },
+      uSky: { value: new THREE.Color(0x5d6875) },
       uBlade: { value: noiseTexture(256, true) }, uShellH: { value: this.shellH }, uWind: { value: new THREE.Vector2() }, uTime: { value: 0 },
-      uFade: { value: new THREE.Vector2(9, 22) }, uPatch: { value: new THREE.Vector3(0, 0, 22) },
+      uFade: { value: new THREE.Vector2(9, 22) }, uPatch: { value: new THREE.Vector3(0, 0, 22) }, uPush: { value: pushers },
       uRelief: { value: reliefTexture(512) }, uWindDir: { value: new THREE.Vector2(1, 0) }, uWindAmp: { value: 0 },
     };
     const u = this.uniforms;
+    const defines = { TURF_PARALLAX: parallax, TURF_SNOW: snow ? 1 : 0 };
+    // (snow only: the lines are cleared - found from the paint, blurred, so a band either side of each shows grass)
+    const lineBand = (uv: string) => snow ? `smoothstep(0.07, 0.2, textureLod(map, ${uv}, 2.0).b * 0.6 + textureLod(map, ${uv}, 2.8).b * 0.4)` : '0.0';
     // the surface
     this.base = new THREE.MeshLambertMaterial({ map });
     this.base.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, u); injectVertex(shader, false);
-      shader.defines = { ...(shader.defines ?? {}), TURF_PARALLAX: parallax };
+      shader.defines = { ...(shader.defines ?? {}), ...defines };
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${COMMON}\n${RELIEF}`)
-        .replace('#include <map_fragment>', `#include <map_fragment>\n{ vec2 bd; float br = turfBrush(bd); float rh = turfRelief(br); diffuseColor.rgb = turfShade(diffuseColor.rgb, br, bd) * mix(0.68, 1.14, rh); }`)
-        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(turfN, 0.0)).xyz);`);
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          { vec2 bd; float br = turfBrush(bd); float rh = turfRelief(br);
+            diffuseColor.rgb = turfShade(diffuseColor.rgb, br, bd, ${lineBand('vMapUv')}) * mix(mix(0.66, 1.16, rh), 1.0, turfCover * 0.75); }`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(normalize(mix(turfN, vec3(0.0, 1.0, 0.0), turfCover * 0.7)), 0.0)).xyz);`);
     };
-    this.base.customProgramCacheKey = () => `turf-base-${parallax}`;
+    this.base.customProgramCacheKey = () => `turf-base-${parallax}-${snow ? 's' : ''}`;
     const geo = new THREE.PlaneGeometry(L, W, 1, 1); geo.rotateX(-Math.PI / 2);
     const surf = new THREE.Mesh(geo, this.base); surf.name = 'turf-surface'; surf.receiveShadow = true; this.group.add(surf);
     // the blades
@@ -201,28 +255,44 @@ export class Turf {
       const sm = new THREE.MeshLambertMaterial({ map });
       sm.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, u); injectVertex(shader, true);
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${COMMON}\nuniform sampler2D uBlade; uniform vec2 uFade; uniform vec3 uPatch; varying float vFrac;`)
-          .replace('#include <map_fragment>', `diffuseColor *= texture2D(map, vec2(vTW.x / (uHalf.x * 2.0) + 0.5, 0.5 - vTW.z / (uHalf.y * 2.0))); // (the pitch's own paint, by position)
+        shader.defines = { ...(shader.defines ?? {}), ...defines };
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${COMMON}\nuniform sampler2D uBlade; uniform vec2 uFade; uniform vec3 uPatch; uniform float uShellH; uniform vec4 uPush[${PUSHERS}]; varying float vFrac;`)
+          .replace('#include <map_fragment>', `vec2 puv = vec2(vTW.x / (uHalf.x * 2.0) + 0.5, 0.5 - vTW.z / (uHalf.y * 2.0));
+          diffuseColor *= texture2D(map, puv); // (the pitch's own paint, by position)
           {
-            vec2 bd; float br = turfBrush(bd);
-            float n = texture2D(uBlade, vTW.xz * 1.1).r;
-            float h = n * (1.0 - br * 0.8);                                  // trodden grass stands lower
             float camD = distance(cameraPosition, vTW);
             float near = smoothstep(uFade.y, uFade.x, camD);                 // blades up close; the surface takes over further out
             vec2 e = abs(vTW.xz - uPatch.xy) / uPatch.z; float edge = smoothstep(1.0, 0.8, max(e.x, e.y));
             float inside = step(abs(vTW.x), uHalf.x) * step(abs(vTW.z), uHalf.y);
-            if (h * near * edge * inside < vFrac * 0.92 + 0.06) discard;
+            float vis = near * edge * inside;
+            if (vis * 1.12 < vFrac * 0.92 + 0.06) discard;                   // (too far for this layer whatever the blade: skip the rest)
+            vec2 bd; float br = turfBrush(bd);
+            // the live push: the blades part around boots and the ball, bending away from them and springing back after
+            vec2 bend = vec2(0.0);
+            for (int i = 0; i < ${PUSHERS}; i++) { vec4 q = uPush[i]; vec2 dd = vTW.xz - q.xy; float l = length(dd); bend += dd / (l + 0.03) * q.w * clamp(1.0 - l / q.z, 0.0, 1.0); }
+            float bl = min(1.0, length(bend));
+            // each blade leans (the way it was brushed, and away from a boot): this layer shows it further along its lean
+            vec2 lean = bd * br * 0.8 + bend * 1.2;
+            vec2 sp = vTW.xz - lean * vFrac * uShellH * 2.2;
+            float n = texture2D(uBlade, sp * 1.1).r;
+            float tuft = texture2D(uDetail, sp / 0.5).r;                     // (blades grow in tufts: some patches denser and taller)
+            float h = (n * 0.82 + tuft * 0.3) * (1.0 - br * 0.65) * (1.0 - bl * 0.6);
+            #if TURF_SNOW
+              h *= 0.6; // (most of it under the snow)
+            #endif
+            if (h * vis < vFrac * 0.92 + 0.06) discard;
             float hue = fract(n * 7.13);
-            // darker at the roots, every blade its own shade - balanced to the surface's own tone on average, and easing to
-            // it as the blades fade out with distance (no ring where the blades start)
-            float root = mix(mix(0.76, 1.1, vFrac), 0.93, 1.0 - near);
-            vec3 tint = mix(vec3(0.84, 0.86, 0.66), vec3(1.04, 1.07, 1.0), hue) / vec3(0.94, 0.965, 0.83);
-            diffuseColor.rgb = turfShade(diffuseColor.rgb, br, bd) * root * mix(vec3(1.0), tint, near);
+            // dark down among the roots, lighter and yellower at the tips, every blade its own shade - easing to the
+            // surface's own tone as the blades fade out with distance (no ring where the blades start)
+            float root = mix(mix(0.56, 1.04, vFrac), 0.91, 1.0 - near);
+            vec3 tint = mix(vec3(0.84, 0.86, 0.66), vec3(1.04, 1.07, 1.0), hue) / vec3(0.94, 0.965, 0.83) * mix(vec3(0.96, 0.98, 1.02), vec3(1.04, 1.03, 0.92), vFrac);
+            diffuseColor.rgb = turfShade(diffuseColor.rgb, br, bd, ${lineBand('puv')});
+            diffuseColor.rgb *= mix(root, 1.0, turfCover * 0.8) * mix(vec3(1.0), tint, near * (1.0 - turfCover));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.97), uSnow * vFrac * vFrac * (1.0 - br) * 0.8); // snow on the tips
             diffuseColor.a = 1.0;
           }`);
       };
-      sm.customProgramCacheKey = () => 'turf-shell';
+      sm.customProgramCacheKey = () => `turf-shell-${snow ? 's' : ''}`;
       this.shellMat = sm;
       const sg = new THREE.PlaneGeometry(44, 44, 22, 22); sg.rotateX(-Math.PI / 2);
       const inst = new THREE.InstancedMesh(sg, sm, shellCount);
@@ -231,29 +301,44 @@ export class Turf {
       inst.name = 'turf-blades'; inst.instanceMatrix.needsUpdate = true; inst.receiveShadow = true; inst.frustumCulled = false;
       this.shells = inst; this.group.add(inst);
     }
+    // the fine marks lie on the blade tips (in snow, on the snow; a skid has torn the blades away)
+    const cap = (snow ? 6000 : rain ? 1500 : 500) * (shellCount > 0 ? 1 : 0.5);
+    this.marks = new Marks(Math.round(cap), shellCount > 0 ? this.shellH + 0.003 : 0.004);
+    this.group.add(this.marks.mesh);
   }
 
   /** Weather tint (applied to the surface and the blades alike). */
   tint(color: THREE.Color, emissive?: THREE.Color) {
     for (const m of [this.base, this.shellMat]) { if (!m) continue; m.color.copy(color); if (emissive) m.emissive.copy(emissive); }
   }
+  /** The sky the wet turf mirrors (rain). */
+  setSky(color: THREE.Color) { (this.uniforms.uSky.value as THREE.Color).copy(color); }
 
   /** Per frame: wind, blades following the camera, and the trail map brushed by the players and the ball. */
   update(dt: number, time: number, camera: THREE.Camera, match?: Match) {
-    const u = this.uniforms; u.uTime.value = time;
+    const u = this.uniforms; u.uTime.value = time; this.now = time;
     const gust = this.windStrength * (0.75 + 0.25 * Math.sin(time * 0.23));
     (u.uWind.value as THREE.Vector2).copy(this.wind).multiplyScalar(this.shellH * 0.9 * gust);
     (u.uWindDir.value as THREE.Vector2).copy(this.wind); u.uWindAmp.value = gust;
     if (this.shells) {
-      // the blade patch sits where the camera is looking (snapped, so nothing swims); only when the camera is near enough
-      const dir = new THREE.Vector3(); camera.getWorldDirection(dir); const p = camera.position;
-      const t = dir.y < -0.05 ? -p.y / dir.y : 30; const fx = p.x + dir.x * Math.min(t, 40), fz = p.z + dir.z * Math.min(t, 40);
-      const cx = Math.round(fx * 2) / 2, cz = Math.round(fz * 2) / 2;
-      this.shells.position.set(cx, 0, cz); (u.uPatch.value as THREE.Vector3).set(cx, cz, 22);
-      const ground = Math.hypot(p.x - cx, p.z - cz); const nearest = Math.max(0, Math.hypot(Math.max(0, ground - 22), p.y));
-      this.shells.visible = nearest < (u.uFade.value as THREE.Vector2).y;
+      // The blades are for low cameras (the ball cam, close-ups, set pieces): from the broadcast height they would be
+      // mostly too far to see, for most of the cost. They fade out as the camera rises from 7 to 9.5 m. The patch covers
+      // the ground ahead of the camera within blade range (snapped, so nothing swims), no bigger.
+      const p = camera.position; const fadeK = THREE.MathUtils.clamp((9.5 - p.y) / 2.5, 0, 1);
+      const fade = u.uFade.value as THREE.Vector2; fade.set(9 * fadeK, 22 * fadeK);
+      const R = Math.sqrt(Math.max(0, fade.y * fade.y - p.y * p.y)); // (how far along the ground the blades reach)
+      this.shells.visible = R > 0.5;
+      if (this.shells.visible) {
+        const dir = new THREE.Vector3(); camera.getWorldDirection(dir); const fl = Math.hypot(dir.x, dir.z) || 1;
+        const t = dir.y < -0.05 ? -p.y / dir.y * fl : 40; const ahead = Math.min(t, R) * 0.55;
+        const half = THREE.MathUtils.clamp(R * 0.85, 4, 22);
+        const cx = Math.round((p.x + dir.x / fl * ahead) * 2) / 2, cz = Math.round((p.z + dir.z / fl * ahead) * 2) / 2;
+        this.shells.position.set(cx, 0, cz); this.shells.scale.set(half / 22, 1, half / 22); (u.uPatch.value as THREE.Vector3).set(cx, cz, half);
+        if (match) this.pushers(match, p);
+      }
     }
     if (match) this.mark(dt, match);
+    this.marks.update(time);
     // recovery: the trodden grass slowly stands up again (in steps the canvas's 8 bits can resolve)
     // (applied in steps of at least 4%: smaller ones vanish in the canvas's 8-bit rounding and leave marks stuck)
     this.decayAcc += dt;
@@ -262,6 +347,18 @@ export class Turf {
       const g = this.tctx; g.globalCompositeOperation = 'source-over'; g.fillStyle = `rgba(0,128,128,${a})`; g.fillRect(0, 0, this.trail.width, this.trail.height); this.dirty = true;
     }
     if (this.dirty && (++this.frame % this.uploadEvery === 0)) { this.trailTex.needsUpdate = true; this.dirty = false; }
+  }
+
+  /** The boots and the ball nearest the camera, for the blades to part around (a standing player's feet press a little;
+   *  running, a lot; the ball rolling through makes a lane). */
+  private pushers(m: Match, cam: THREE.Vector3) {
+    const list = this.uniforms.uPush.value as THREE.Vector4[];
+    const near = m.agents.map((a) => ({ a, d: Math.hypot(a.pos.x - cam.x, a.pos.z - cam.z) })).filter((x) => x.d < 30).sort((p, q) => p.d - q.d);
+    let i = 0;
+    const b = m.ball;
+    if (!b.held && b.y < b.radius + 0.12) list[i++].set(b.x, b.z, 0.34, 0.9);
+    for (const { a } of near) { if (i >= PUSHERS) break; const sp = a.speed(); list[i++].set(a.pos.x, a.pos.z, 0.5 + Math.min(0.25, sp * 0.03), 0.55 + Math.min(0.45, sp * 0.08)); }
+    for (; i < PUSHERS; i++) list[i].set(1e4, 1e4, 1, 0);
   }
 
   /** A brush mark: an ellipse `len` x `wid` metres, along `dir`, of strength `amt` (0..1). */
@@ -276,14 +373,33 @@ export class Turf {
     g.beginPath(); g.ellipse(0, 0, Math.max(0.6, (len / 2) * this.sx), Math.max(0.6, (wid / 2) * this.sy), 0, 0, Math.PI * 2); g.fill(); g.restore();
     this.dirty = true;
   }
+  /** A fine mark (print, skid, scuff, cleared snow), if it lies on the pitch. */
+  private fine(kind: MarkKind, x: number, z: number, dx: number, dz: number, len: number, wid: number, amt: number, life: number) {
+    if (life <= 0 || Math.abs(x) > this.spec.length / 2 + 0.5 || Math.abs(z) > this.spec.width / 2 + 0.5) return;
+    this.marks.add(kind, x, z, dx || 1, dz, len, wid, amt, life, this.now);
+  }
 
   private mark(dt: number, m: Match) {
     this.stampAcc += dt; if (this.stampAcc < 1 / 30) return; const step = this.stampAcc; this.stampAcc = 0;
-    const now = m.time;
+    const now = m.time; const k = this.kind; const M = MARKING[k];
+    const snow = k === 'snow', rain = k === 'rain';
+    // what a slide or a fall leaves: cleared snow, a muddy skid in the wet, a faint scuff on a dry day
+    const scar: MarkKind = snow ? 'clear' : rain ? 'skid' : 'scuff'; const scarA = snow ? 0.95 : rain ? 0.85 : k === 'firm' ? 0.3 : 0.4;
     for (const a of m.agents) {
       const sp = a.speed(); const act = a.action?.type;
-      if (act === 'slide' && sp > 1) { this.stamp(a.pos.x, a.pos.z, a.vel.x, a.vel.z, Math.max(0.6, sp * step * 1.2), 0.45, 0.75); continue; } // a slide tears a streak
-      if ((act === 'dive' || act === 'fallen') && a.action!.t > 0.25 && a.action!.t < 0.45) { this.stamp(a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.4, 0.55, 0.5); continue; }
+      if (act === 'slide' && sp > 1) { // a slide tears a streak
+        this.stamp(a.pos.x, a.pos.z, a.vel.x, a.vel.z, Math.max(0.6, sp * step * 1.2), 0.45, 0.75);
+        const last = this.lastSlide.get(a); const d = last ? Math.hypot(a.pos.x - last.x, a.pos.z - last.z) : 1;
+        if (!last || d > 0.4) { const fx = last?.x ?? a.pos.x - a.vel.x / sp * 0.3, fz = last?.z ?? a.pos.z - a.vel.z / sp * 0.3; const dd = Math.hypot(a.pos.x - fx, a.pos.z - fz);
+          this.fine(scar, (fx + a.pos.x) / 2, (fz + a.pos.z) / 2, a.pos.x - fx, a.pos.z - fz, dd + 0.06, snow ? 0.55 : rain ? 0.6 : 0.42, scarA, M.scar); this.lastSlide.set(a, { x: a.pos.x, z: a.pos.z }); }
+        continue;
+      }
+      this.lastSlide.delete(a);
+      if ((act === 'dive' || act === 'fallen') && a.action!.t > 0.25 && a.action!.t < 0.45) {
+        this.stamp(a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.4, 0.55, 0.5);
+        if (!this.marked.has(a.action!)) { this.marked.add(a.action!); this.fine(scar, a.pos.x, a.pos.z, a.vel.x || a.heading.x, a.vel.z || a.heading.z, 1.3, 0.6, scarA * 0.8, M.scar); }
+        continue;
+      }
       if (sp < 1.2) continue;
       // footsteps, alternating feet, more often the faster he goes; a hard cut plants and drags
       const f = this.lastFoot.get(a) ?? { t: 0, side: 1 }; const every = Math.max(0.11, 0.42 - sp * 0.035);
@@ -291,17 +407,33 @@ export class Turf {
       f.t = now; f.side = -f.side; this.lastFoot.set(a, f);
       const ux = a.vel.x / sp, uz = a.vel.z / sp; const off = 0.11 * f.side;
       const cut = a.agileT > 0 ? 0.35 : 0;
+      const fx = a.pos.x - uz * off, fz = a.pos.z + ux * off;
       // (a stride's brush: the boot pushes the blades along the way he runs - his route leaves a faint lane)
-      this.stamp(a.pos.x - uz * off, a.pos.z + ux * off, a.vel.x, a.vel.z, 0.45 + sp * 0.06, 0.2, 0.28 + 0.4 * Math.min(1, sp / 8.5) + cut);
-      if (cut > 0) this.stamp(a.pos.x, a.pos.z, a.vel.x, a.vel.z, 0.5, 0.32, 0.45); // (a hard plant scuffs)
+      this.stamp(fx, fz, a.vel.x, a.vel.z, 0.45 + sp * 0.06, 0.2, 0.28 + 0.4 * Math.min(1, sp / 8.5) + cut);
+      if (snow) this.fine('print', fx, fz, ux, uz, 0.31, 0.13, 0.8 + 0.2 * Math.min(1, sp / 6), M.print * (0.75 + 0.5 * Math.random())); // (each print its own depth: some fill in sooner)
+      if (cut > 0) {
+        this.stamp(a.pos.x, a.pos.z, a.vel.x, a.vel.z, 0.5, 0.32, 0.45); // (a hard plant scuffs)
+        if (rain) this.fine('skid', fx + ux * 0.2, fz + uz * 0.2, ux, uz, 0.7, 0.22, 0.75, M.scar * 0.6);
+        else if (snow) this.fine('clear', fx + ux * 0.15, fz + uz * 0.15, ux, uz, 0.55, 0.24, 0.8, M.scar * 0.7);
+        else this.fine('scuff', fx, fz, ux, uz, 0.5, 0.2, k === 'firm' ? 0.25 : 0.32, M.scar);
+      }
     }
     // the ball rolling (and its landings)
     const b = m.ball; const onGround = b.y < b.radius + 0.04 && !b.held; const bs = Math.hypot(b.vx, b.vz);
     if (onGround && bs > 1) {
       const last = this.lastBall ?? { x: b.x, z: b.z }; const d = Math.hypot(b.x - last.x, b.z - last.z);
-      if (d > 0.12) { const n = Math.min(8, Math.ceil(d / 0.25)); for (let i = 1; i <= n; i++) { const k = i / n; this.stamp(last.x + (b.x - last.x) * k, last.z + (b.z - last.z) * k, b.vx, b.vz, Math.max(0.25, d / n + 0.1), 0.16, 0.12 + 0.3 * Math.min(1, bs / 20)); } this.lastBall = { x: b.x, z: b.z }; }
-    } else this.lastBall = onGround ? { x: b.x, z: b.z } : null;
-    if (b.y < b.radius + 0.08 && this.lastBallVy < -3 && b.vy >= 0) this.stamp(b.x, b.z, b.vx || 1, b.vz, 0.4, 0.3, 0.35); // a landing
+      if (d > 0.12) { const n = Math.min(8, Math.ceil(d / 0.25)); for (let i = 1; i <= n; i++) { const kk = i / n; this.stamp(last.x + (b.x - last.x) * kk, last.z + (b.z - last.z) * kk, b.vx, b.vz, Math.max(0.25, d / n + 0.1), 0.16, 0.12 + 0.3 * Math.min(1, bs / 20)); } this.lastBall = { x: b.x, z: b.z }; }
+      if (snow) { // in snow the ball rolls a groove
+        const g0 = this.lastGroove ?? { x: b.x, z: b.z }; const gd = Math.hypot(b.x - g0.x, b.z - g0.z);
+        if (gd > 0.5) { this.fine('clear', (g0.x + b.x) / 2, (g0.z + b.z) / 2, b.x - g0.x, b.z - g0.z, gd + 0.06, 0.13, 0.4, M.print * 0.8); this.lastGroove = { x: b.x, z: b.z }; }
+        else if (!this.lastGroove) this.lastGroove = { x: b.x, z: b.z };
+      }
+    } else { this.lastBall = onGround ? { x: b.x, z: b.z } : null; this.lastGroove = null; }
+    if (b.y < b.radius + 0.08 && this.lastBallVy < -3 && b.vy >= 0) { // a landing
+      this.stamp(b.x, b.z, b.vx || 1, b.vz, 0.4, 0.3, 0.35);
+      if (snow) this.fine('clear', b.x, b.z, b.vx, b.vz, 0.4, 0.3, 0.7, M.print);
+      else if (rain && bs > 4) this.fine('skid', b.x + b.vx * 0.03, b.z + b.vz * 0.03, b.vx, b.vz, 0.6, 0.16, 0.5, M.scar * 0.5); // (it skids on the wet)
+    }
     this.lastBallVy = b.vy;
   }
 }

@@ -4,7 +4,7 @@ import type { Agent } from '../game/player';
 import { Humanoid, setHumanoidQuality } from './humanoid';
 import { Pose } from '../game/skeleton';
 import { Stadium } from './stadium';
-import { makeLighting, type Stage } from './scene';
+import { makeLighting, followShadow, type Stage } from './scene';
 import { CameraRig, groundBasis } from './camera';
 import { keeperKit } from './kits';
 import { WeatherFx } from './weather';
@@ -192,13 +192,17 @@ export class MatchView {
     const surf = match.surface;
     this.stadium = new Stadium(match.pitch, h.team, a.team, night, low, surf.weather === 'rain' || surf.weather === 'snow' ? surf.weather : surf.id === 'firm' ? 'firm' : 'none');
     this.scene.add(this.stadium.group);
-    this.sun = makeLighting(this.scene, night, stage.quality === 'high', match.pitch.futsal ? 30 : 60).sun;
+    // shadows: the full set on high quality; on low, light ones around the play - dropped if the device can't keep up
+    const shadows = stage.quality === 'high' ? true : stage.lightShadows ? 'light' as const : false;
+    this.sun = makeLighting(this.scene, night, shadows, match.pitch.futsal ? 30 : 60).sun;
+    if (shadows === 'light') stage.onStruggle = () => this.dropShadows();
     // Conditions: overcast rain, snow cover, baked firm ground.
     if (surf.weather === 'rain') {
       this.stadium.pitchMaterial.color.setRGB(0.72, 0.8, 0.74); this.sun.intensity *= 0.55;
       const sky = new THREE.Color(night ? 0x0a0f18 : 0x5d6875); this.scene.background = sky; this.scene.fog = new THREE.Fog(sky, 60, 260);
+      this.stadium.turf?.setSky(night ? new THREE.Color(0x1c2433) : sky.clone().multiplyScalar(0.8)); // (what the standing water mirrors)
     } else if (surf.weather === 'snow') {
-      this.stadium.pitchMaterial.color.setRGB(0.78, 0.84, 0.82); this.stadium.pitchMaterial.emissive.setRGB(0.2, 0.22, 0.25); this.sun.intensity *= 0.7; // snow-dusted, lines still readable
+      this.stadium.pitchMaterial.color.setRGB(0.86, 0.88, 0.9); this.stadium.pitchMaterial.emissive.setRGB(0.05, 0.055, 0.065); this.sun.intensity *= 0.7; // snow lying (the turf shader), the lines cleared
       const sky = new THREE.Color(night ? 0x141a24 : 0xb9c4cf); this.scene.background = sky; this.scene.fog = new THREE.Fog(sky, 50, 240);
     } else if (surf.id === 'firm') {
       this.stadium.pitchMaterial.color.setRGB(1.08, 1.02, 0.85); this.sun.intensity *= 1.15;
@@ -211,7 +215,7 @@ export class MatchView {
     for (const t of match.teams) for (const ag of t.agents) {
       const kit = ag.isGK ? gkKit[t.index] : t.setup.kit;
       const hum = new Humanoid(ag.card, kit, ag.isGK ? `${t.setup.kitKey}:gk` : t.setup.kitKey, ag.isGK);
-      hum.setShadowsReal(stage.quality === 'high');
+      hum.setShadowsReal(!!shadows, shadows === 'light');
       this.scene.add(hum.root);
       this.humanoids.set(ag, hum);
     }
@@ -316,7 +320,14 @@ export class MatchView {
     if (fade <= 0) { this.scene.remove(c.sprite); this.shown = null; }
   }
 
+  /** The device is struggling: back to blob shadows (for the rest of the session). */
+  private dropShadows() {
+    this.stage.lightShadows = false; this.sun.castShadow = false;
+    for (const h of this.humanoids.values()) h.setShadowsReal(false);
+  }
+
   frame(dt: number, time: number) {
+    followShadow(this.sun, this.stage.camera);
     const m = this.match; const al = m.alpha;
     if (this.replay) { this.playReplay(dt, time); return; }
     const record = m.time - (this.rec.length ? this.rec[this.rec.length - 1].t : -1) >= 1 / 30 - 1e-4;
@@ -546,6 +557,7 @@ export class MatchView {
   }
 
   dispose() {
+    this.stage.onStruggle = null;
     this.scene.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry?.dispose(); } });
   }
 }

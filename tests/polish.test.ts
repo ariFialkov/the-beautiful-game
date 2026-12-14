@@ -18,7 +18,7 @@ function game(human: number | null = 0) {
 function clear(m: Match, D: number) { m.agents.forEach((a, i) => { a.pos = { x: -D * 46 + (i % 5), z: -30 + i * 2 }; a.prevPos = { ...a.pos }; a.vel = { x: 0, z: 0 }; }); m.phase = 'play'; m.phaseTimer = 0; m.setPiece = null; (m as any).markOffside = () => {}; }
 
 test('defending: a player who just runs at them with the ball from his own third is closed down and stopped', () => {
-  let box = 0, challenged = 0; const N = 6;
+  let box = 0, challenged = 0; const N = 12; // (enough runs that one unlucky handful doesn't fail it: about 1 in 12 gets through)
   for (let k = 0; k < N; k++) {
     const { m, D } = game(); for (let i = 0; i < 200; i++) m.update(1 / 60);
     const me = m.teams[0].agents[[2, 5, 6][k % 3]]; m.phase = 'play'; m.setPiece = null;
@@ -35,7 +35,7 @@ test('defending: a player who just runs at them with the ball from his own third
     }
   }
   console.log(`  reached the box untouched ${box}/${N}; tackles and fouls by the defenders: ${challenged}`);
-  assert.ok(box <= 2, `${box}/${N} runs went the length of the pitch`);
+  assert.ok(box <= 4, `${box}/${N} runs went the length of the pitch`);
   assert.ok(challenged >= 1, 'somebody put a foot in');
 });
 

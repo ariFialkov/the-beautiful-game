@@ -5,6 +5,7 @@ import { Humanoid, juggleBallHeight, setHumanoidQuality, BONE_NAMES, SKIN, HAIR,
 import { makeBallMesh, reticleTexture, cardTexture, nameTagTexture, aimTexture, nameTagText, targetTexture, pointerTexture } from '../render/matchView';
 import { Stadium } from '../render/stadium';
 import { Turf } from '../render/turf';
+import type { MarkKind } from '../render/marks';
 import { pitchTexture, keeperKit, shirtWrapTexture, KEEPER_COLORS } from '../render/kits';
 import { rollerzBoard, ROLLERZ } from '../render/ads';
 import { WeatherFx } from '../render/weather';
@@ -300,7 +301,7 @@ const CONDITIONS: Record<string, { label: string; tint: [number, number, number]
   dry: { label: 'Dry', tint: [1, 1, 1], sun: 1, weather: 'none' },
   firm: { label: 'Firm, hot day', tint: [1.08, 1.02, 0.85], sun: 1.15, weather: 'firm' },
   rain: { label: 'Rain', tint: [0.72, 0.8, 0.74], sun: 0.55, sky: [0x5d6875, 0x0a0f18], weather: 'rain' },
-  snow: { label: 'Snow', tint: [0.78, 0.84, 0.82], glow: [0.2, 0.22, 0.25], sun: 0.7, sky: [0xb9c4cf, 0x141a24], weather: 'snow' },
+  snow: { label: 'Snow', tint: [0.86, 0.88, 0.9], glow: [0.05, 0.055, 0.065], sun: 0.7, sky: [0xb9c4cf, 0x141a24], weather: 'snow' },
 };
 
 export function buildCatalog(): AssetDef[] {
@@ -413,15 +414,34 @@ export function buildCatalog(): AssetDef[] {
   list.push({
     id: 'grass-pitch', name: 'Grass pitch (turf)', category: 'Pitch', kinds: ['mesh', 'instanced mesh', 'custom shader', 'texture', 'animated'], modes: ['11-a-side', 'free kicks'],
     summary: 'The 105 × 68 m lawn: painted lines under a shader that adds mown stripes, blade relief, wind, and trails where boots and the ball have been.',
-    description: ['Two layers. The surface is one quad carrying the painted pitch texture, with a fragment shader on top for fine blade detail, per-pixel relief, and mowing stripes that are light rather than paint (they brighten or darken with the viewing direction).', 'Up close, twelve stacked translucent layers ("shells") follow the camera and draw individual blades that sway in the wind and lie flat where the trail map says they were trodden. The trail map is a canvas the game stamps as players run, slide and fall and as the ball rolls; marks recover over minutes, slower in rain and slowest in snow.', 'Weather is a tint on the same material: darker and glossier in rain, pale with snow on the blade tips, yellowed on a firm, hot day.'],
-    facts: [['Size', `${PITCH_11.length} × ${PITCH_11.width} m, y = 0`], ['Surface', '1 quad, MeshLambertMaterial + injected shader (5 parallax steps on high quality)'], ['Blades', 'InstancedMesh: 12 layers of a 44 × 44 m, 22 × 22 grid; height 2.8 cm; high quality only'], ['Paint', '2048 × 1326 px: 14 faint stripes, goalmouth and centre wear, white lines 0.12 m wide'], ['Trail map', '1024 px wide canvas (512 on low), about 10 cm per texel, re-uploaded every 8 frames'], ['Generated maps', 'Detail noise 256², blade mask 256², relief normal + height 512²'], ['Stripe width', `${m2(PITCH_11.length / 14)} m (14 across the length)`]],
+    description: ['Two layers. The surface is one quad carrying the painted pitch texture, with a fragment shader on top for fine blade detail, per-pixel relief, broad colour patches, a silvery haze at low angles, and mowing stripes that are light rather than paint (they brighten or darken with the viewing direction).', 'Up close (a camera below about 9.5 m), fourteen stacked layers ("shells") cover the ground ahead of the camera and draw a plush 4 cm cut of blades growing in tufts. They sway in the wind, lie flat where the trail map says they were trodden, and part around the nearest boots and the ball as they move. The trail map is a canvas the game stamps as players run, slide and fall and as the ball rolls; it recovers in about ten seconds on a dry day, about half a minute in the rain and minutes in snow. Finer marks are decals (see Pitch marks).', 'Weather lives in the same shader: standing water mirroring the sky in rain; in snow, a snow cover with the lines cleared, trampled to slush in the busiest lanes, glinting up close; yellowed on a firm, hot day.'],
+    facts: [['Size', `${PITCH_11.length} × ${PITCH_11.width} m, y = 0`], ['Surface', '1 quad, MeshLambertMaterial + injected shader (5 parallax steps on high quality)'], ['Blades', 'InstancedMesh: 14 layers of a 44 × 44 m, 22 × 22 grid, scaled to the ground within 22 m of the camera; height 4 cm; high quality, camera below 9.5 m'], ['Paint', '2048 × 1326 px: 14 faint stripes, goalmouth and centre wear, white lines 0.12 m wide'], ['Trail map', '1024 px wide canvas (512 on low), about 10 cm per texel, re-uploaded every 8 frames'], ['Blade push', 'Up to 12 boots and the ball near the camera, as uniforms'], ['Generated maps', 'Detail noise 256², blade mask 256², relief normal + height 512²'], ['Stripe width', `${m2(PITCH_11.length / 14)} m (14 across the length)`]],
     reskin: [NO_FILES, 'The simplest reskin is the paint: pitchTexture() draws the base green, wear and all markings. Line positions are gameplay (they match the rules the simulation enforces), so restyle but do not move them.', 'Grass colour, stripe contrast and blade tint live in the shader chunks at the top of turf.ts (turfShade). The generated noise and relief maps can be replaced by authored tiling textures of the same sizes.', 'The trail effect needs the uTrail map to stay in pitch space (one texture over the whole pitch); a tiling ground material alone would lose it.'],
     source: [SRC.turf, SRC.pitchTex, { file: 'src/render/turf.ts', find: 'function reliefTexture', label: 'Grass relief map', lines: 12 }], tags: ['lawn', 'field', 'ground', 'grass', 'stripes', 'lines', 'markings', 'shells', 'wind', 'footprints'],
-    options: [{ key: 'weather', label: 'Conditions', values: Object.entries(CONDITIONS).map(([k, c]) => ({ value: k, label: c.label })) }, { key: 'blades', label: 'Blades', values: vals(['12', 'On (high quality)'], ['0', 'Off (low quality)']) }],
+    options: [{ key: 'weather', label: 'Conditions', values: Object.entries(CONDITIONS).map(([k, c]) => ({ value: k, label: c.label })) }, { key: 'blades', label: 'Blades', values: vals(['14', 'On (high quality)'], ['0', 'Off (low quality)']) }],
     build: (o) => {
-      const c = CONDITIONS[o.weather ?? 'dry'] ?? CONDITIONS.dry; const map = pitchTexture(PITCH_11.length, PITCH_11.width, false); const turf = new Turf(PITCH_11, map, c.weather, +(o.blades ?? 12));
+      const c = CONDITIONS[o.weather ?? 'dry'] ?? CONDITIONS.dry; const map = pitchTexture(PITCH_11.length, PITCH_11.width, false); const turf = new Turf(PITCH_11, map, c.weather, +(o.blades ?? 14));
       turf.base.color.setRGB(...c.tint); if (c.glow) turf.base.emissive.setRGB(...c.glow); turf.tint(turf.base.color, turf.base.emissive);
       return { object: turf.group, env: 'day', update: (dt, t, cam) => turf.update(dt, t, cam), bounds: box(-52.5, 0, -34, 52.5, 0.1, 34), view: [0.3, 0.6, -1], extraTextures: [{ label: 'Pitch paint (stripes, wear, markings)', texture: map }, ...turfTextures(turf)] };
+    },
+  });
+  list.push({
+    id: 'pitch-marks', name: 'Pitch marks (prints, skids, scuffs)', category: 'Pitch', kinds: ['instanced mesh', 'custom shader', 'texture', 'animated'], modes: ['11-a-side'],
+    summary: 'Boot prints and cleared lanes in snow, muddy skids in the rain, faint scuffs on a dry day: small decals that fade over their own lifetimes.',
+    description: ['The trail map is about 10 cm a texel, too coarse for a boot print. These marks are flat quads from one instanced mesh (one draw call), each cut from a generated four-tile atlas and stretched along the way the player or ball was going. Each carries its birth time, lifetime, tile and strength; the shader fades it in over a few frames and out over the last two-thirds of its life. The ring is fixed size, the oldest mark going first.', 'Which marks a match makes depends on the weather: snow - a print every step, a groove behind the rolling ball, a dent where it lands, a cleared lane under a slide or fall (75-110 s); rain - skids along slides (laid end to end), short skids on hard cuts and fast landings (about 2-3 min); dry and firm - a pale scuff for slides, falls and hard cuts (7-10 s).', 'They lie on the blade tips (4.3 cm up) on high quality and just off the surface on low.'],
+    facts: [['Atlas', '512 × 128 px: print · skid · scuff · cleared lane'], ['Print', '31 × 13 cm'], ['Capacity', 'snow 6000, rain 1500, dry 500 (half on low quality)'], ['Draw calls', '1']],
+    reskin: [NO_FILES, 'Replace the atlas tiles (marksAtlas in marks.ts) with authored art of the same layout: each tile is drawn along +x, the direction of travel, and stretched to the mark\'s length and width. Lifetimes and sizes are in turf.ts (MARKING and Turf.mark).'],
+    source: [{ file: 'src/render/marks.ts', find: 'export class Marks', label: 'Marks (instanced decals)', lines: 40 }, { file: 'src/render/marks.ts', find: 'export function marksAtlas', label: 'Marks atlas', lines: 30 }, { file: 'src/render/turf.ts', find: 'private mark(dt: number, m: Match)', label: 'Where the match makes them', lines: 50 }],
+    tags: ['footprints', 'tracks', 'snow', 'rain', 'mud', 'skid', 'decals', 'scuff'],
+    options: [{ key: 'weather', label: 'Conditions', values: vals(['snow', 'Snow'], ['rain', 'Rain'], ['dry', 'Dry']) }],
+    build: (o) => {
+      const c = CONDITIONS[o.weather ?? 'snow'] ?? CONDITIONS.snow; const turf = new Turf(PITCH_11, pitchTexture(PITCH_11.length, PITCH_11.width, false), c.weather, 0);
+      turf.base.color.setRGB(...c.tint); if (c.glow) turf.base.emissive.setRGB(...c.glow); turf.tint(turf.base.color, turf.base.emissive);
+      const mk = turf.marks; const forever = 1e9; const add = (k: MarkKind, x: number, z: number, dx: number, dz: number, len: number, wid: number, a = 0.9) => mk.add(k, x, z, dx, dz, len, wid, a, forever, -1);
+      if (o.weather === 'rain') { for (let i = 0; i < 6; i++) add('skid', -2.4 + i * 0.5, -0.6, 1, 0, 0.56, 0.6); add('skid', 0.8, 0.9, 1, 0.4, 0.7, 0.22, 0.75); add('skid', 2, -0.2, 0.3, 1, 0.6, 0.16, 0.5); }
+      else if (o.weather === 'dry') { add('scuff', -1.5, 0, 1, 0, 1.3, 0.42, 0.4); add('scuff', 1, 0.6, 1, 0.5, 0.5, 0.2, 0.32); add('scuff', 1.6, -0.8, 0.2, 1, 0.5, 0.2, 0.32); }
+      else { for (let i = 0; i < 8; i++) add('print', -2.6 + i * 0.7, (i % 2 ? 0.11 : -0.11) - 0.9, 1, 0, 0.31, 0.13); for (let i = 0; i < 6; i++) add('clear', -2.5 + i * 0.5, 0.3, 1, 0, 0.56, 0.15, 0.55); for (let i = 0; i < 4; i++) add('clear', -1 + i * 0.5, 1.2, 1, 0, 0.56, 0.55); }
+      return { object: turf.group, env: 'day', update: (dt, t, cam) => turf.update(dt, t, cam), bounds: box(-3, 0, -2, 3, 0.2, 2), view: [0.25, 0.8, -1], extraTextures: [{ label: 'Marks atlas: print · skid · scuff · cleared lane', texture: mk.atlas }] };
     },
   });
   list.push({

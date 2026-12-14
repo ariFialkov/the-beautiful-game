@@ -27,7 +27,7 @@ export class Stadium {
     // Pitch surface + surrounding grass apron
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshLambertMaterial({ color: night ? 0x1a2230 : 0x5c6670 }));
     ground.name = 'ground'; ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; this.group.add(ground);
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(L + 30, W + 30), new THREE.MeshLambertMaterial({ color: spec.futsal ? 0x1c2a44 : 0x2a7a37 }));
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(L + 30, W + 30), new THREE.MeshLambertMaterial({ color: spec.futsal ? 0x1c2a44 : weather === 'snow' ? 0xb8c0cc : weather === 'rain' ? 0x1f5a2a : 0x22622c }));
     apron.name = 'apron'; apron.rotation.x = -Math.PI / 2; apron.position.y = -0.02; apron.receiveShadow = true;
     this.group.add(apron);
     if (spec.futsal) {
@@ -36,7 +36,7 @@ export class Stadium {
       pitch.name = 'court'; pitch.rotation.x = -Math.PI / 2; pitch.position.y = 0; pitch.receiveShadow = true;
       this.group.add(pitch);
     } else {
-      this.turf = new Turf(spec, pitchTexture(L, W, false), weather, lowDetail ? 0 : 12);
+      this.turf = new Turf(spec, pitchTexture(L, W, false), weather, lowDetail ? 0 : 14);
       this.pitchMaterial = this.turf.base; this.group.add(this.turf.group);
     }
 

@@ -41,6 +41,9 @@ function capsule(r: number, len: number, m: THREE.Material, y: number, extra?: (
 
 /** A footballer drawn on the shared skeleton: rounded limbs, a shaped torso wearing the kit, boots and hands.
  *  In matches the pose comes from the simulation's Motion; elsewhere an internal puppet Motion drives it. */
+/** The body parts that cast light shadows: head, arms, shirt, hips, legs, socks and soles (no ears, nose, hair, hands, knees). */
+const LIGHT_CASTERS = /^(skull|forearm|upper-arm|shirt-chest|shirt-ribs|shirt-waist|shorts-hips|thigh|sock|boot-sole)/;
+
 export class Humanoid {
   root = new THREE.Group();
   readonly bones: THREE.Object3D[] = [];
@@ -115,7 +118,12 @@ export class Humanoid {
   }
 
   setSelected(on: boolean, color = 0x19f5a4) { this.selectRing.visible = on; (this.selectRing.material as THREE.MeshBasicMaterial).color.setHex(color); }
-  setShadowsReal(on: boolean) { this.shadow.visible = !on; this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== this.shadow && o !== this.selectRing) o.castShadow = on; }); }
+  /** Real shadows on: the body casts them, and the blob stays as a faint contact shadow right under the feet. `light`
+   *  (light shadows, low quality): only the parts that shape the silhouette cast - about half the draw calls. */
+  setShadowsReal(on: boolean, light = false) {
+    (this.shadow.material as THREE.MeshBasicMaterial).opacity = on ? 0.16 : 0.32; const s = on ? 0.3 : 0.42; this.shadow.scale.set(s, s, 1);
+    this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== this.shadow && o !== this.selectRing) o.castShadow = on && (!light || LIGHT_CASTERS.test(o.name)); });
+  }
   place(x: number, z: number, yaw: number) { this.root.position.set(x, this.root.position.y, z); this.root.rotation.y = yaw; }
 
   /** Apply a pose (local bone rotations, pelvis offset in the root frame). */

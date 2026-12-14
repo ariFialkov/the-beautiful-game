@@ -15,6 +15,11 @@ export class Stage {
   private frame: ((dt: number, time: number) => void) | null = null;
   preFrame: (() => void) | null = null;
   time = 0;
+  /** Light shadows (low quality): on until the frame rate shows the device can't carry them - then off for the session. */
+  lightShadows = true;
+  /** Called once if the frame rate drops under 50 (the scene gives up its extras, e.g. light shadows, before the
+   *  resolution comes down). */
+  onStruggle: (() => void) | null = null;
   /** Dynamic resolution (phones and tablets): the pixel ratio climbs while the frame rate holds, and steps back down
    *  (and stays under the level that was too much) if it dips. */
   private dyn = { ratio: 1.25, ceil: 2, avg: 1 / 60, t: 0 };
@@ -25,7 +30,7 @@ export class Stage {
     this.quality = this.resolveQuality();
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: this.quality === 'high', powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(this.baseRatio());
-    this.renderer.shadowMap.enabled = this.quality === 'high';
+    this.renderer.shadowMap.enabled = true; // (a scene only pays for it when one of its lights casts shadows)
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -45,7 +50,6 @@ export class Stage {
     if (q === this.quality) return;
     this.quality = q;
     this.renderer.setPixelRatio(this.baseRatio());
-    this.renderer.shadowMap.enabled = q === 'high';
   }
   private baseRatio() {
     const dpr = window.devicePixelRatio || 1;
@@ -57,6 +61,8 @@ export class Stage {
     if (this.quality !== 'low' || !this.scene) return;
     const d = this.dyn; d.avg += (dt - d.avg) * 0.05; d.t += dt;
     if (d.t < 2) return; // (settle after each change)
+    // slow: give up the extras first (once), then come down in resolution
+    if (d.avg > 1 / 50 && this.onStruggle) { const f = this.onStruggle; this.onStruggle = null; f(); d.t = -1; d.avg = 1 / 60; return; }
     if (d.avg > 1 / 50 && d.ratio > 1) { d.ceil = Math.max(1, d.ratio - 0.25); d.ratio = Math.max(1, d.ratio - 0.25); }
     else if (d.avg < 1 / 57 && d.ratio < d.ceil) d.ratio = Math.min(d.ceil, d.ratio + 0.25);
     else return;
@@ -88,15 +94,25 @@ export class Stage {
   dispose() { cancelAnimationFrame(this.raf); }
 }
 
-export function makeLighting(scene: THREE.Scene, night: boolean, shadows: boolean, size = 60): { sun: THREE.DirectionalLight } {
+/** The match lights. Shadows: true for the full set (the whole pitch, high quality); 'light' for a lighter set on
+ *  low quality - a smaller map over the play around the camera's focus (the caller moves it with followShadow), and
+ *  softer; false for none (blob shadows only). */
+export function makeLighting(scene: THREE.Scene, night: boolean, shadows: boolean | 'light', size = 60): { sun: THREE.DirectionalLight } {
   scene.background = new THREE.Color(night ? 0x060a14 : 0x9fd3ff);
   scene.fog = new THREE.Fog(night ? 0x060a14 : 0xa8d4f5, 140, 420);
   const hemi = new THREE.HemisphereLight(night ? 0x8fa8ff : 0xcfe8ff, night ? 0x202a3a : 0x3f6b3f, night ? 0.9 : 0.75);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(night ? 0xfff2cc : 0xffffff, night ? 2.4 : 2.8);
   sun.position.set(-40, 70, -50);
-  sun.castShadow = shadows;
-  if (shadows) {
+  sun.castShadow = !!shadows;
+  if (shadows === 'light') {
+    const r = Math.min(size, 24); sun.userData.follow = r;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 10; sun.shadow.camera.far = 220;
+    sun.shadow.camera.left = -r; sun.shadow.camera.right = r; sun.shadow.camera.top = r; sun.shadow.camera.bottom = -r;
+    sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.02; sun.shadow.intensity = 0.62;
+  } else if (shadows) {
+    sun.shadow.intensity = 0.82; // (the sky fills them in a little)
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 10; sun.shadow.camera.far = 220;
     sun.shadow.camera.left = -size; sun.shadow.camera.right = size; sun.shadow.camera.top = size; sun.shadow.camera.bottom = -size;
@@ -109,4 +125,18 @@ export function makeLighting(scene: THREE.Scene, night: boolean, shadows: boolea
   const amb = new THREE.AmbientLight(night ? 0x303a55 : 0x405a40, night ? 0.9 : 0.35);
   scene.add(amb);
   return { sun };
+}
+
+/** Keep a 'light' shadow map over the play: centred where the camera looks, snapped to whole shadow-map texels (in the
+ *  light's own frame) so the shadow edges don't crawl as it moves. */
+const _f = new THREE.Vector3(), _d = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _off = new THREE.Vector3(-40, 70, -50);
+export function followShadow(sun: THREE.DirectionalLight, camera: THREE.Camera) {
+  const r = sun.userData.follow as number | undefined; if (!r || !sun.castShadow) return;
+  camera.getWorldDirection(_d); const p = camera.position;
+  const t = _d.y < -0.05 ? Math.min(60, -p.y / _d.y) : 40; _f.set(p.x + _d.x * t * 0.85, 0, p.z + _d.z * t * 0.85); // (a little short of the look point: the near play)
+  _d.copy(_off).normalize(); _r.set(0, 1, 0).cross(_d).normalize(); _u.copy(_d).cross(_r);
+  const texel = (2 * r) / sun.shadow.mapSize.x;
+  const a = Math.round(_f.dot(_r) / texel) * texel, b = Math.round(_f.dot(_u) / texel) * texel, c = _f.dot(_d);
+  _f.copy(_r).multiplyScalar(a).addScaledVector(_u, b).addScaledVector(_d, c);
+  sun.target.position.copy(_f); sun.position.copy(_f).add(_off);
 }
