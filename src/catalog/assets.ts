@@ -15,9 +15,9 @@ import { Body, PARENT, BONES } from '../game/skeleton';
 import { PITCH_11, PITCH_FUTSAL, CAGE_BOARD, CAGE_GAP, CAGE_HEIGHT, type PitchSpec } from '../game/pitch';
 import { crestSvg } from '../ui/crest';
 
-export const CATEGORIES = ['Players', 'Kits', 'Teams', 'Ball', 'Stadium', 'Pitch', 'Markers & HUD', 'Weather & lighting'] as const;
+export const CATEGORIES = ['Players', 'Kits', 'Teams', 'Ball', 'Stadium', 'Pitch', 'Markers & HUD', 'Weather & lighting', 'Audio'] as const;
 export type Category = (typeof CATEGORIES)[number];
-export const KINDS = ['mesh', 'instanced mesh', 'texture', 'sprite', 'particles', 'custom shader', 'rig', 'lights', 'animated'] as const;
+export const KINDS = ['mesh', 'instanced mesh', 'texture', 'sprite', 'particles', 'custom shader', 'rig', 'lights', 'animated', 'audio'] as const;
 export type Kind = (typeof KINDS)[number];
 export const MODES = ['11-a-side', 'futsal', 'free kicks', 'menus'] as const;
 export type Mode = (typeof MODES)[number];
@@ -553,6 +553,34 @@ export function buildCatalog(): AssetDef[] {
       sc.scene.children.slice(own).forEach((x) => { x.userData.helper = true; }); // (the players and their ball are catalogued on their own)
       sc.scene.fog = null; sc.scene.background = null; for (let i = 0; i < 40; i++) sc.frame(1 / 60, i / 60);
       return { object: sc.scene, env: 'own', floor: false, background: 0x07101f, update: (dt, t) => sc.frame(dt, t + 0.67), bounds: box(-2.6, 0, -1.2, 2.6, 2, 1.2), view: [0.3, 0.2, 1] };
+    },
+  });
+  list.push({
+    id: 'commentary', name: 'Match commentary (two voices)', category: 'Audio', kinds: ['audio'], modes: ['11-a-side', 'futsal'],
+    summary: 'The broadcast booth: a lead commentator calling the play and a co-commentator reading the game, reacting to everything that happens on the pitch, naming the players.',
+    description: [
+      'Two voices trade like a television broadcast. The lead (lighter, quicker) calls the action as it happens: the man on the ball, the shot, the save, the goal and the score, the cards, the restarts. The co-commentator (deeper, measured) follows up on the bigger moments, talks you through the replay, and fills the lulls with the lead, from what the game is doing (early on, goalless, level, one side ahead, the closing stages).',
+      'Every line is pre-recorded audio, made offline with Kokoro, an open-weight text-to-speech model, in two of its stock British voices (no real person’s voice is copied). Players are named through separate name clips, one set per team, so any line works with anyone, and every one of the 720 players can be called.',
+      'In the game, a director decides who says what: a goal cuts in on anything, a call is dropped if its moment has passed, the same line never comes twice running, and the crowd dips under the voices.',
+    ],
+    facts: [['Voices', 'Lead: Kokoro bm_george · co-commentator: Kokoro bm_lewis'], ['Lines', '377, for 127 situations'], ['Names', '720 players × 2 deliveries (in passing, called out) + 40 teams'],
+      ['Format', 'MP3, mono 24 kHz, 40 kb/s, packed as sprites (one per voice, one per team) with a JSON manifest of byte offsets'],
+      ['Size', '12 MB in all; a match loads about 4.4 MB (the two line sprites and the names of the teams on the pitch), decoded clip by clip as they’re said'], ['Setting', 'Settings → Commentary, and in the pause menu']],
+    reskin: ['Lines: edit tools/commentary/lines.txt (category, voice, energy, text) and run npm run commentary; only the changed lines are re-synthesised.',
+      'Voices: set VOICES in tools/commentary/generate.py to any Kokoro voice (or swap the synthesis for another model or recorded actors, as long as it writes the same manifest).',
+      'Behaviour (when each line is said, how often, what cuts in on what) is in src/commentary/director.ts.'],
+    source: [{ file: 'tools/commentary/lines.txt', find: '# --- before kick-off', label: 'The line bank', lines: 30 }, { file: 'src/commentary/director.ts', find: 'export class CommentaryDirector', label: 'The director: who says what, and when', lines: 40 },
+      { file: 'tools/commentary/generate.py', find: 'VOICES = {', label: 'Voices and delivery', lines: 4 }],
+    tags: ['audio', 'commentary', 'commentator', 'voice', 'speech', 'tts', 'broadcast'],
+    html: `<div class="block"><h3>Listen</h3><p>A passage of play</p><audio controls preload="none" src="../commentary/samples/play.mp3"></audio><p>A goal, and the replay</p><audio controls preload="none" src="../commentary/samples/goal.mp3"></audio></div>`,
+    build: () => {
+      // (a broadcast microphone, to stand for it in the viewer)
+      const g = new THREE.Group(); const dark = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.5, metalness: 0.4 });
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.26, 24), dark); handle.position.y = 0.13;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 24, 16), new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.35, metalness: 0.8, wireframe: false })); head.position.y = 0.31;
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.09), new THREE.MeshStandardMaterial({ color: 0x19f5a4, roughness: 0.6 })); flag.position.y = 0.23;
+      g.add(handle, head, flag);
+      return { object: g, env: 'studio', bounds: box(-0.08, 0, -0.08, 0.08, 0.38, 0.08) };
     },
   });
   return list;

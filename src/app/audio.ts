@@ -3,6 +3,8 @@ class Audio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private crowd: { gain: GainNode; filter: BiquadFilterNode } | null = null;
+  /** The commentary's own level into the master, and the crowd's duck under it while they talk. */
+  private voice: GainNode | null = null; private crowdDuck: GainNode | null = null;
   enabled = true;
   /** What the player's own setting asks for, and whether the platform around the game has muted it. */
   private wanted = true; private muted = false;
@@ -30,13 +32,22 @@ class Audio {
     const src = this.noise(4); if (!src) return; src.loop = true;
     const filter = this.ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 900; filter.Q.value = 0.7;
     const gain = this.ctx.createGain(); gain.gain.value = 0;
-    src.connect(filter).connect(gain).connect(this.master); src.start();
+    this.crowdDuck = this.ctx.createGain(); this.crowdDuck.connect(this.master);
+    src.connect(filter).connect(gain).connect(this.crowdDuck); src.start();
     this.crowd = { gain, filter };
   }
-  stopCrowd() { if (this.crowd && this.ctx) { this.crowd.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.5); setTimeout(() => { this.crowd?.gain.disconnect(); this.crowd = null; }, 600); } }
+  stopCrowd() { if (this.crowd && this.ctx) { this.crowd.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.5); setTimeout(() => { this.crowd?.gain.disconnect(); this.crowdDuck?.disconnect(); this.crowd = null; this.crowdDuck = null; }, 600); } }
   /** No constant background bed (a looping noise hum reads as cabin noise): the crowd is only heard as a swell when
    *  something happens — a goal, a big save — and falls silent again. */
   crowdLevel(level: number) { if (this.crowd && this.ctx) this.crowd.gain.gain.setTargetAtTime(level < 0.3 ? 0 : level * 0.22, this.ctx.currentTime, level < 0.3 ? 0.5 : 0.15); }
+  /** Where the commentary plays (through the master: the sound setting and the platform's mute apply to it). */
+  voiceBus(): { ctx: AudioContext; out: GainNode } | null {
+    this.ensure(); if (!this.ctx || !this.master) return null;
+    if (!this.voice) { this.voice = this.ctx.createGain(); this.voice.gain.value = 1.15; this.voice.connect(this.master); }
+    return { ctx: this.ctx, out: this.voice };
+  }
+  /** The crowd dips while the commentators talk. */
+  duck(on: boolean) { if (this.crowdDuck && this.ctx) this.crowdDuck.gain.setTargetAtTime(on ? 0.55 : 1, this.ctx.currentTime, on ? 0.08 : 0.4); }
   kick(power = 0.5) {
     if (!this.ctx || !this.master || !this.enabled) return;
     const src = this.noise(0.12); if (!src) return;

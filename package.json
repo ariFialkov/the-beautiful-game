@@ -10,7 +10,8 @@
     "build:client": "npm run build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "commentary": "${PYTHON:-tools/commentary/.venv/bin/python} tools/commentary/generate.py"
   },
   "dependencies": {
     "@rollerz/framework": "^0.2.1",

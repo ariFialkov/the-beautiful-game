@@ -8,6 +8,8 @@ export interface Settings {
   cameraHeight: number; // 0.6..1.6 multiplier
   showTouch: 'auto' | 'on' | 'off';
   vibration: boolean;
+  /** The two-voice match commentary. */
+  commentary: boolean;
   /** Match camera for 11-a-side games, and for futsal. */
   camera: CamStyle;
   cameraFutsal: CamStyle;
@@ -18,7 +20,7 @@ export interface Settings {
 type Listener = () => void;
 
 class AppState {
-  settings: Settings = { sound: true, quality: 'auto', cameraHeight: 1, showTouch: 'auto', vibration: true, camera: 'tele', cameraFutsal: 'end', controls: { pass: 'assisted', shot: 'assisted', switching: 'auto' } };
+  settings: Settings = { sound: true, quality: 'auto', cameraHeight: 1, showTouch: 'auto', vibration: true, commentary: true, camera: 'tele', cameraFutsal: 'end', controls: { pass: 'assisted', shot: 'assisted', switching: 'auto' } };
   homeTeamId = 'lon-royals';
   awayTeamId = 'mad-blancos';
   /** The amount to play, in the platform's minor units (0: not chosen yet, so the session's default is used). */

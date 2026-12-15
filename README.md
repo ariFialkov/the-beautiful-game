@@ -239,6 +239,14 @@ Settling reports the result shown and collects the round from the platform; leav
 
     The lens is set from the real distance so the framing holds through the moves. A slight hand-held drift keeps it alive, and anyone who wanders onto the lens is kept out of the shot. Any button (Space on a keyboard) or a tap on "Skip" cuts the celebration short, on to the replay.
 - **Instant replay:** after the celebration, the goal is replayed from a few seconds before: side-on following the build-up, then behind the goal in slow motion for the finish. Any button (or a tap) skips it. It's played from a recording of everything as it was drawn (positions, every pose, the ball), so it's exactly what happened.
+- **Commentary:** two voices in the booth, like a television broadcast.
+  - **The lead** (the lighter, quicker voice) calls the play: the man on the ball now and then as it's worked forward (more as it nears goal), through balls, crosses and breaks, every shot ("Zimmermann... strikes it!"), the save, the post, the miss, and the goal: the call, the scorer's name, what it means ("They've broken the deadlock!", "All square again!", "A goal back! Game on!", a hat-trick, a late winner, a penalty), and the score.
+  - **The co-commentator** (deeper, measured) follows up on the bigger moments (a save, a miss, a foul, a card, the goal), talks you through the replay, and fills the lulls with the lead, picking up on the state of the game: early on, still goalless, level, one side ahead, the closing stages.
+  - Also called: kick-offs, corners, free kicks in range, penalties (the build-up and the outcome), offsides, tackles, skills, added time, half time and full time (with a word on the result), extra time and the shootout. Before kick-off the lead welcomes you and names the two teams.
+  - **How it behaves:** one voice at a time, with a natural beat between them. A bigger moment cuts in on a smaller one (a goal stops anything), and a call is dropped if its moment has passed rather than said late. The same line is never said twice running, and the crowd dips under the voices. In a match they talk around half the time (a little more in futsal, where it's quicker).
+  - **How it's made:** every line is pre-recorded with [Kokoro](https://github.com/hexgrad/kokoro), an open-weight text-to-speech model (Apache-2.0), run offline in two of its stock British voices. No real commentator's voice is copied. There are 377 lines for 127 situations, plus each of the 720 players' names said two ways (in passing, and called out) and the 40 team names. They ship as MP3 sprites: 12 MB in all, of which a match loads about 4.4 MB (the two line files and the names of the teams on the pitch). Each clip is decoded only as it's said.
+  - **Settings:** Settings → Commentary (and in the pause menu), on by default. It follows the Sound setting and the platform's mute.
+  - **Editing lines:** the lines are in `tools/commentary/lines.txt` (category, voice, energy 0–3, text). Run `npm run commentary` to re-synthesise; it caches by text, so only changed lines are redone. See `tools/commentary/generate.py` for the one-time setup (a Python venv with `kokoro-onnx`; the model downloads itself; ffmpeg needed).
 - **Goalkeeper:** aim a pass back at your keeper and he's a ready outlet (the 12th man). With the ball (a catch, a back pass, a goal kick) you control him.
   - **In his hands:** he can walk with it (inside the box). Pass rolls it out along the floor, cross throws it overarm, shoot drop-kicks it upfield (held for distance), and through ball drops it at his feet to play it like an outfield player.
   - **Room to decide:** while a keeper (either side's) has it in his hands, the other side keeps out of his penalty area. Anyone in it when he takes it jogs out, nobody sprints at him, and nobody goes back in until he has let it go; that includes the player you control, who is walked out however hard you push toward the keeper. Bots also keep a few yards off him (9 m, 5 m in futsal) when he has walked up to the edge of his area. Once he has released it, it's open play again. Measured holding it for 8 s with opponents around him in the box: none left in it, the nearest 6.6 m away (5.3 m in futsal); before, three stayed in the futsal area and one came to 0.6 m.
@@ -323,6 +331,7 @@ Touch button labels switch between attacking and defending actions automatically
 ```
 shared/        pure data + logic (types, RNG, the Pick One mapping, scripts, the Ultimate Team club, 40 teams, name pools + roster generator)
 src/app        the platform round service (rounds.ts), platform wiring, state, router, audio
+src/commentary the commentary director (who says what, when) and its audio player
 src/input      keyboard / gamepad / touch → unified input
 src/game       simulation: pitch, ball physics, agents, bot AI, keeper AI, director, match rules
 src/render     Three.js: procedural humanoids + animation, kits, crests, stadium + crowd, cameras, match view
@@ -331,10 +340,11 @@ src/fut        Ultimate Team chemistry
 src/screens    home (highlight tape), kick off / futsal setup, live match, FUT hub, free kick, settings
 src/catalog    the asset catalog page (/asset-catalog/): asset registry, live inspector, viewer, search and filters
 tests/         unit tests + headless simulation tests
-public/        PWA manifest, service worker, icons
+public/        PWA manifest, service worker, icons, commentary audio (generated)
+tools/commentary  the commentary line bank and the script that synthesises it
 ```
 
-Everything visual is procedural (no external assets): kits are canvas textures, crests are SVG, stadiums are built from team colours (with Rollerz advertising on the LED perimeter boards: the Rollerz logo, drawn as vectors in `src/render/ads.ts` in dark, light and pink schemes, rolls along the boards, which rotate between the clubs' own ads and Rollerz with a full-perimeter Rollerz takeover every 30 seconds), and players are articulated low-poly humanoids animated in code. The home screen plays an AI-vs-AI "league highlights" match with cinematic camera cuts under a broadcast filter.
+Everything visual is procedural (no external assets; the commentary is the one set of pre-made files): kits are canvas textures, crests are SVG, stadiums are built from team colours (with Rollerz advertising on the LED perimeter boards: the Rollerz logo, drawn as vectors in `src/render/ads.ts` in dark, light and pink schemes, rolls along the boards, which rotate between the clubs' own ads and Rollerz with a full-perimeter Rollerz takeover every 30 seconds), and players are articulated low-poly humanoids animated in code. The home screen plays an AI-vs-AI "league highlights" match with cinematic camera cuts under a broadcast filter.
 
 ## Deploying
 

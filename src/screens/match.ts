@@ -20,6 +20,8 @@ import { CLOCK_MINUTES } from '@shared/script';
 import { pickKits, type MatchParams } from './setup';
 import { focus } from '../ui/focus';
 import { Minimap } from '../ui/minimap';
+import { CommentaryDirector } from '../commentary/director';
+import { CommentaryVoices } from '../commentary/voices';
 import * as THREE from 'three';
 
 export function futsalFive(xi: PlayerCard[]): PlayerCard[] { return [xi[0], xi[2], xi[8], xi[10], xi[9]]; }
@@ -38,6 +40,8 @@ export class MatchScreen implements Screen {
   private paused = false;
   /** What the scoreline last stood for (your side ahead or not, and by how much), as last told to the platform. */
   private shownLead: number | null = null;
+  /** The commentary box (once its audio has loaded; none if it's turned off or couldn't be had). */
+  private commentary: CommentaryDirector | null = null; private voices: CommentaryVoices | null = null; private gone = false;
   private ended = false;
 
   mount(root: HTMLElement, params?: Record<string, unknown>) {
@@ -121,7 +125,7 @@ export class MatchScreen implements Screen {
         case 'penaltyTiming': if (e.fk || match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'kickoff':
           // after a goal: the instant replay (skippable), then the restart
-          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
+          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.commentary?.replay(); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
           else audio.whistle();
           this.replayDue = false;
           break;
@@ -133,11 +137,18 @@ export class MatchScreen implements Screen {
         case 'out': this.showToast(e.kind === 'throw' ? (futsal ? 'Kick-in' : 'Throw-in') : e.kind === 'corner' ? 'Corner' : 'Goal kick'); break;
       }
     });
+    // the commentary: loaded alongside the match (the bank, and the names of everyone on the pitch); it picks up
+    // with the welcome if it's ready in time for the kick-off, and from the run of play if not
+    CommentaryVoices.load(match.agents.map((a) => a.card.teamId)).then((v) => {
+      if (!v || this.gone) return;
+      this.voices = v; v.enabled = state.settings.commentary; this.commentary = new CommentaryDirector(match, v, v);
+      if (match.half === 1 && match.clock < 4) this.commentary.intro(p.mode === 'fut' ? null : home.id, p.mode === 'fut' ? null : away.id, futsal);
+    });
     this.showBanner(`${home.short} <small>vs</small> ${match.teams[1].setup.short}<small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4);
   }
 
   private replayDue = false;
-  private replayDone() { this.hud.classList.remove('replaying'); this.match.setPaused(this.paused); audio.whistle(); }
+  private replayDone() { this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.match.setPaused(this.paused); audio.whistle(); }
   private updateSkipHint() {
     const l = input.buttonLabels(); (this.hud.querySelector('.replay-tag .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Tap to skip' : 'Space / Esc to skip';
     (this.hud.querySelector('.letterbox .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Skip ›' : 'Space to skip';
@@ -148,6 +159,7 @@ export class MatchScreen implements Screen {
     if (this.view.replaying) {
       // any button skips the replay (pause included, so it doesn't open the menu)
       if (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed || input.pause.justPressed) this.view.endReplay();
+      this.commentary?.update(dt);
       this.view.frame(dt, time);
       return;
     }
@@ -156,7 +168,7 @@ export class MatchScreen implements Screen {
     const celeb = m.phase === 'goal' && !!m.celebration && !this.paused;
     if (celeb !== this.hud.classList.contains('celebrating')) { this.hud.classList.toggle('celebrating', celeb); if (celeb) this.updateSkipHint(); }
     if (celeb && (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed)) m.skipCelebration();
-    if (!this.paused) m.update(dt, input);
+    if (!this.paused) { m.update(dt, input); this.commentary?.update(dt); }
     this.view.frame(dt, time);
     // what the scoreline stands for right now, told to the platform whenever it changes (your side ahead: the round
     // would pay; level or behind: it would not). A finished shootout decides a level game.
@@ -247,6 +259,7 @@ export class MatchScreen implements Screen {
   private togglePause() {
     if (this.ended) return;
     this.paused = !this.paused; this.match.setPaused(this.paused); input.menuMode = this.paused;
+    if (this.paused) this.commentary?.hush();
     const existing = this.root.querySelector('.modal.pause'); existing?.remove();
     if (!this.paused) { focus.setRoot(null); return; }
     const modal = el('div', 'modal pause'); const card = el('div', 'panel card col');
@@ -259,6 +272,7 @@ export class MatchScreen implements Screen {
     opts.appendChild(cycleToggle('Passing', CONTROL_OPTIONS.pass, () => cfg.controls.pass, (v) => { state.saveSettings({ controls: { ...state.settings.controls, pass: v } }); this.match.controls = { ...state.settings.controls }; }));
     opts.appendChild(cycleToggle('Shooting', CONTROL_OPTIONS.shot, () => state.settings.controls.shot, (v) => { state.saveSettings({ controls: { ...state.settings.controls, shot: v } }); this.match.controls = { ...state.settings.controls }; }));
     opts.appendChild(cycleToggle('Player switching', CONTROL_OPTIONS.switching, () => state.settings.controls.switching, (v) => { state.saveSettings({ controls: { ...state.settings.controls, switching: v } }); this.match.controls = { ...state.settings.controls }; }));
+    opts.appendChild(cycleToggle('Commentary', [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }], () => (state.settings.commentary ? 'on' : 'off'), (v) => { state.saveSettings({ commentary: v === 'on' }); if (this.voices) this.voices.enabled = v === 'on'; }));
     card.appendChild(opts);
     // tactics: a page of their own (formation and instructions), applied the moment they change
     card.appendChild(button('Tactics', '', () => {
@@ -275,7 +289,7 @@ export class MatchScreen implements Screen {
 
   private onFullTime(early = false) {
     if (this.ended) return; this.ended = true;
-    input.menuMode = true;
+    input.menuMode = true; if (early) this.commentary?.hush();
     const m = this.match; if (early) { m.setPaused(true); }
     audio.stopCrowd();
     const p = this.params;
@@ -296,7 +310,7 @@ export class MatchScreen implements Screen {
     });
   }
 
-  unmount() { input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
+  unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
 }
 
 function contrast(hex: string): string { const c = parseInt(hex.slice(1), 16); const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.55 ? '#111' : '#fff'; }

@@ -1,0 +1,413 @@
+# The commentary line bank: the two voices of the broadcast.
+#   L = the play-by-play caller (lighter, quicker voice): calls the action, names, goals, the restarts.
+#   C = the co-commentator (deeper, measured): reads the game, reacts, analyses the replays.
+# Format:  category | speaker | energy (0 calm .. 3 screaming) | text
+# A category starting "x." (x.early.3) is an exchange: its lines play in order, the two voices trading.
+# All lines are original. Players are named only through the name clips (generated per team, see generate.py):
+# a line here never contains a name, so any line works for any player.
+# Regenerate the audio after editing:  npm run commentary
+
+# --- before kick-off --------------------------------------------------------------------------------------------
+intro.open|L|1|Good evening, and a very warm welcome to you.
+intro.open|L|1|Hello, and welcome along to tonight's game.
+intro.open|L|1|Welcome, everybody. The stage is set.
+intro.open|L|1|Good evening. What a night we have in store.
+intro.open|L|1|Hello again, and welcome to what promises to be a fascinating contest.
+intro.after|L|1|Should be a cracking game.
+intro.after|L|1|Plenty at stake here tonight.
+intro.after|L|1|Let's see what they can serve up.
+intro.after|L|1|The players are ready. So are we.
+intro.colour|C|1|Yeah, it should be a good one. Both sides like to get the ball down and play.
+intro.colour|C|1|I'm looking forward to this. There's a real edge to this fixture.
+intro.colour|C|1|Absolutely. I think the battle in midfield will decide it.
+intro.colour|C|1|Hard to call, this one. Whoever takes their chances will win it.
+intro.colour|C|1|It's all about the start. Settle early, keep the ball, and the crowd will get right behind you.
+intro.futsal|L|1|Five against five, in the cage. It's quick, it's tight, and there's nowhere to hide.
+
+# --- kick-offs --------------------------------------------------------------------------------------------------
+kickoff.first|L|2|And we're under way!
+kickoff.first|L|2|The referee gets us started.
+kickoff.first|L|2|Off we go!
+kickoff.first|L|2|Here we go then. We're up and running.
+kickoff.second|L|2|And we're back under way for the second half.
+kickoff.second|L|2|The second half is under way.
+kickoff.second|L|2|Here we go again. Second half.
+kickoff.restart|L|1|And we're back under way.
+kickoff.restart|L|1|They restart.
+kickoff.restart|L|1|Play resumes.
+kickoff.restart|L|1|Back to the centre circle, and off we go again.
+kickoff.extra|L|2|Extra time is under way.
+
+# --- the run of play: passes, crosses, the ball on the move -----------------------------------------------------
+pass.good|L|1|Nice ball.
+pass.good|L|1|Lovely pass.
+pass.good|L|1|Good ball.
+pass.good|L|1|Neat and tidy.
+pass.good|L|1|Moved on quickly.
+pass.good|L|1|Pinged out wide.
+pass.through|L|2|Slides it through!
+pass.through|L|2|Threaded through!
+pass.through|L|2|Through ball!
+pass.through|L|2|Played in behind!
+pass.through|L|2|Lovely ball in behind!
+pass.lob|L|1|Chipped forward.
+pass.lob|L|1|Over the top!
+pass.lob|L|1|Long ball forward.
+pass.lob|L|1|Hit long.
+cross|L|2|Into the box!
+cross|L|2|Swung in!
+cross|L|2|Crossed in!
+cross|L|2|Here's the cross!
+cross|L|2|Whipped in!
+break|L|2|They're breaking here!
+break|L|2|Quick counter!
+break|L|2|Space to run into!
+break|L|2|Numbers forward!
+keeper|L|0|The keeper has it.
+keeper|L|0|Into the goalkeeper's hands.
+keeper|L|0|Safe in the arms of the keeper.
+break.colour|C|1|That's the danger when you commit so many men forward.
+break.colour|C|1|Quick transition. They've caught them out of shape.
+break.colour|C|2|Look at the pace on this!
+
+# --- shots ----------------------------------------------------------------------------------------------------
+# (shot.tail follows a player's name: "Wilkes... shoots!")
+shot.tail|L|3|shoots!
+shot.tail|L|3|has a go!
+shot.tail|L|3|lets fly!
+shot.tail|L|3|strikes it!
+shot.tail|L|3|goes for goal!
+shot.tail|L|3|tries his luck!
+shot|L|3|He shoots!
+shot|L|3|Has a go!
+shot|L|3|Here's the shot!
+shot|L|3|Strikes it!
+header.tail|L|2|heads it!
+header.tail|L|2|up for the header!
+header.tail|L|2|rises highest!
+header|L|2|Header!
+header|L|2|Heads it goalwards!
+header|L|2|Gets his head to it!
+
+# --- the keeper ------------------------------------------------------------------------------------------------
+save.catch|L|2|Saved, and held.
+save.catch|L|2|Good hands from the keeper.
+save.catch|L|2|Comfortable for the keeper.
+save.catch|L|2|He gathers it.
+save.catch|L|2|Straight at the keeper.
+save.parry|L|3|Saved!
+save.parry|L|3|What a save!
+save.parry|L|3|Brilliant stop!
+save.parry|L|3|Pushed away!
+save.parry|L|3|Tipped wide!
+save.parry|L|3|Great save!
+save.colour|C|1|Good goalkeeping, that. He's set, he's balanced, and he makes it look easy.
+save.colour|C|1|Strong wrists. He's had to be alert there.
+save.colour|C|1|The striker will feel he should have done better. Too close to the keeper.
+save.colour|C|1|That's why you pay for a top goalkeeper.
+save.colour|C|2|Great reactions! That was heading for the corner.
+save.colour|C|1|He's read it early. Good positioning more than anything.
+
+# --- near things ----------------------------------------------------------------------------------------------
+post|L|3|Off the post!
+post|L|3|Hits the woodwork!
+post|L|3|Smashes against the post!
+bar|L|3|Off the bar!
+bar|L|3|Crashes off the crossbar!
+bar|L|3|Rattles the bar!
+post.colour|C|2|Oh, so close! Inches away.
+post.colour|C|1|Unlucky. That's a great strike, deserved a goal.
+post.colour|C|2|The keeper was beaten all ends up there!
+miss|L|2|Just wide!
+miss|L|2|Wide of the post.
+miss|L|2|Over the bar.
+miss|L|2|Off target.
+miss|L|2|Past the post!
+miss|L|2|Not far away!
+miss.colour|C|1|He'll be disappointed with that. Had time to pick his spot.
+miss.colour|C|1|Snatched at it a bit.
+miss.colour|C|1|Needs to work the keeper from there.
+miss.colour|C|1|Good effort, but just lacking that bit of composure.
+miss.colour|C|1|Leaning back as he hits it. That's why it's flown over.
+
+# --- goals ----------------------------------------------------------------------------------------------------
+goal.call|L|3|Goal!
+goal.call|L|3|It's in!
+goal.call|L|3|He's scored!
+goal.call|L|3|In it goes!
+goal.call|L|3|What a goal!
+goal.call|L|3|It's in the back of the net!
+goal.call|L|3|He's done it!
+goal.call|L|3|And it's there!
+goal.opener|L|3|And that's the opening goal!
+goal.opener|L|3|They've broken the deadlock!
+goal.level|L|3|And they're level!
+goal.level|L|3|All square again!
+goal.level|L|3|That's the equaliser!
+goal.lead|L|3|And they're back in front!
+goal.lead|L|3|They lead again!
+goal.extend|L|2|That's two clear now.
+goal.extend|L|2|They're pulling away here.
+goal.extend|L|2|Surely that settles it.
+goal.back|L|3|A goal back! Game on!
+goal.back|L|3|Is this the start of a comeback?
+goal.late|L|3|Surely that's the winner!
+goal.late|L|3|So late in the game!
+goal.brace|L|2|His second of the game!
+goal.hattrick|L|3|That's his hat-trick!
+goal.own|L|3|Oh, it's an own goal!
+goal.own|L|3|Into his own net!
+goal.own|L|3|Oh no, he's put it past his own keeper!
+goal.penalty|L|3|Sends the keeper the wrong way!
+goal.penalty|L|3|Slotted home from the spot!
+goal.colour|C|2|What a finish! Calm, composed, and right in the corner.
+goal.colour|C|2|That's top drawer. The keeper had no chance.
+goal.colour|C|2|You won't see many better than that.
+goal.colour|C|1|Clinical. That's what strikers do.
+goal.colour|C|1|Brilliant movement to get there in the first place.
+goal.colour|C|1|The defending was asleep there, but take nothing away from the finish.
+goal.colour|C|1|He's been threatening that all game.
+goal.colour|C|2|Absolutely sublime!
+goal.colour|C|1|Look at the celebration. That means everything.
+goal.colour|C|1|That's exactly what this game needed.
+goal.colour|C|1|He's picked his spot and buried it.
+goal.own.colour|C|1|Nightmare for the defender. Nothing he could really do about it.
+goal.own.colour|C|1|Just a horrible bounce. He's trying to clear it and it goes in.
+# the score, read after a goal (the leading side first)
+score.1-0.h|L|1|That's one-nil to the home side.
+score.1-0.a|L|1|That's one-nil to the visitors.
+score.2-0.h|L|1|That's two-nil to the home side.
+score.2-0.a|L|1|That's two-nil to the visitors.
+score.2-1.h|L|1|That's two-one to the home side.
+score.2-1.a|L|1|That's two-one to the visitors.
+score.3-0.h|L|1|That's three-nil to the home side.
+score.3-0.a|L|1|That's three-nil to the visitors.
+score.3-1.h|L|1|That's three-one to the home side.
+score.3-1.a|L|1|That's three-one to the visitors.
+score.3-2.h|L|1|That's three-two to the home side.
+score.3-2.a|L|1|That's three-two to the visitors.
+score.4-0.h|L|1|That's four-nil to the home side.
+score.4-0.a|L|1|That's four-nil to the visitors.
+score.4-1.h|L|1|That's four-one to the home side.
+score.4-1.a|L|1|That's four-one to the visitors.
+score.4-2.h|L|1|That's four-two to the home side.
+score.4-2.a|L|1|That's four-two to the visitors.
+score.4-3.h|L|1|That's four-three to the home side.
+score.4-3.a|L|1|That's four-three to the visitors.
+score.5-0.h|L|1|That's five-nil to the home side.
+score.5-0.a|L|1|That's five-nil to the visitors.
+score.5-1.h|L|1|That's five-one to the home side.
+score.5-1.a|L|1|That's five-one to the visitors.
+score.5-2.h|L|1|That's five-two to the home side.
+score.5-2.a|L|1|That's five-two to the visitors.
+score.1-1|L|1|It's one-all.
+score.2-2|L|1|It's two-all.
+score.3-3|L|1|It's three-all.
+score.4-4|L|1|It's four-all.
+score.5-5|L|1|It's five-all.
+
+# --- the replay -----------------------------------------------------------------------------------------------
+replay|L|1|Let's see it again.
+replay|L|1|Here it is again.
+replay|L|1|Have another look at this.
+replay.colour|C|1|Watch the movement here. He drifts off the shoulder and the defender just loses him.
+replay.colour|C|1|Look at the first touch. That sets it all up.
+replay.colour|C|1|See how much space he's got. Nobody closes him down.
+replay.colour|C|1|The pass is the key. Perfectly weighted.
+replay.colour|C|1|He's decided where it's going before the ball even arrives.
+replay.colour|C|1|Watch the keeper. He's a fraction off his line, and that's all it takes.
+replay.colour|C|1|Great composure. He doesn't panic, just waits for the keeper to commit.
+replay.colour|C|1|And again, look at the defenders. All ball-watching.
+
+# --- tackles, fouls, cards --------------------------------------------------------------------------------------
+tackle|L|1|Good tackle.
+tackle|L|1|Wins it back.
+tackle|L|1|Nicked away.
+tackle|L|1|Strong challenge.
+tackle|L|1|Well won.
+tackle|L|1|Robbed him!
+tackle.colour|C|1|Great timing on that tackle.
+tackle.colour|C|1|That's defending. Stay on your feet, wait for the moment.
+foul|L|1|That's a foul.
+foul|L|1|The whistle goes.
+foul|L|1|Free kick given.
+foul|L|1|Brought down.
+foul|L|1|He's caught him.
+foul.colour|C|1|Clumsy. Didn't need to go to ground there.
+foul.colour|C|1|He's late. That's a foul all day long.
+foul.colour|C|1|Cynical, but he's stopped the counter-attack.
+foul.colour|C|1|Bit of frustration creeping in.
+foul.colour|C|1|Soft, I thought. But you can't leave a leg there.
+card.yellow|L|2|And that's a yellow card.
+card.yellow|L|2|He goes in the book.
+card.yellow|L|2|The referee reaches for his pocket. Yellow.
+card.yellow|L|1|Booked.
+card.second|L|3|That's a second yellow! He's off!
+card.second|L|3|Second booking, and he's been sent off!
+card.red|L|3|Straight red! He's off!
+card.red|L|3|It's a red card!
+card.red|L|3|He's been sent off!
+card.yellow.colour|C|1|Has to be careful now. One more and he's gone.
+card.yellow.colour|C|1|No complaints. That was reckless.
+card.red.colour|C|1|He's left his team a man short. Huge moment in this game.
+card.red.colour|C|1|You just can't make that challenge. He's let everyone down.
+
+# --- set pieces -------------------------------------------------------------------------------------------------
+penalty|L|3|Penalty!
+penalty|L|3|The referee points to the spot!
+penalty|L|3|It's a penalty!
+penalty.colour|C|2|Clear penalty. He's clipped his heels.
+penalty.colour|C|1|Naive defending. You can't dive in like that inside the box.
+penalty.step|L|1|Steps up.
+penalty.step|L|1|Here's the run-up.
+penalty.step|L|1|Big moment, this.
+penalty.saved|L|3|Saved! The keeper's guessed right!
+penalty.saved|L|3|Penalty saved!
+penalty.missed|L|3|Wide! He's missed it!
+penalty.missed|L|3|Over the bar from the spot!
+freekick|L|1|Free kick, in a dangerous area.
+freekick|L|1|This is a great position.
+freekick|L|1|Free kick, and this is within range.
+freekick.colour|C|1|He'll fancy this. Over the wall, dipping into the corner.
+freekick.colour|C|1|The wall needs to be good here.
+corner|L|1|Corner kick.
+corner|L|1|It's a corner.
+corner|L|1|Turned behind for a corner.
+corner|L|1|They'll have a corner.
+corner.colour|C|1|Big bodies coming forward.
+corner.colour|C|1|Got to attack the near post here.
+goalkick|L|0|Goal kick.
+goalkick|L|0|Goal kick, then.
+throw|L|0|Throw-in.
+offside|L|1|Flag's up. Offside.
+offside|L|1|He's offside.
+offside|L|1|Offside. The flag goes up.
+offside.colour|C|1|Just mistimed the run. Fractionally early.
+
+# --- flair ------------------------------------------------------------------------------------------------------
+skill|L|2|Oh, lovely skill!
+skill|L|2|Beautiful touch!
+skill|L|2|What feet!
+skill|L|2|He's beaten his man!
+skill|L|2|Look at that!
+skill.colour|C|1|That's the kind of thing that gets the crowd off their seats.
+skill.colour|C|1|Got the confidence to try it. Good on him.
+
+# --- time -------------------------------------------------------------------------------------------------------
+added.1|L|1|There'll be one added minute.
+added.2|L|1|We'll have two added minutes.
+added.3|L|1|We'll have three added minutes.
+added.4|L|1|There'll be four minutes of added time.
+added.5|L|1|Five added minutes.
+added.6|L|1|Six minutes of added time.
+late|L|2|We're into the final few minutes.
+late|L|2|Time's running out.
+late|L|2|Not long left now.
+halftime|L|1|And there's the half-time whistle.
+halftime|L|1|That's half time.
+halftime|L|1|The referee brings the half to a close.
+halftime.colour.goalless|C|1|Goalless at the break. Not a lot between the sides.
+halftime.colour.goalless|C|1|Cagey first half. Someone needs to take a risk.
+halftime.colour.level|C|1|All square at half time, and it's been entertaining.
+halftime.colour.home|C|1|The home side will be happy with that half.
+halftime.colour.away|C|1|The visitors go in with their noses in front. Deservedly so, I think.
+halftime.colour.any|C|1|Plenty for both managers to talk about at half time.
+fulltime|L|2|And there's the final whistle!
+fulltime|L|2|It's all over!
+fulltime|L|2|The referee blows for full time!
+fulltime.colour.home|C|1|A deserved win for the home side.
+fulltime.colour.home|C|1|The home crowd go home happy tonight.
+fulltime.colour.away|C|1|Huge result for the visitors.
+fulltime.colour.away|C|1|The visitors have done a professional job here.
+fulltime.colour.draw|C|1|Honours even. A point apiece.
+fulltime.colour.draw|C|1|A draw, and probably a fair result.
+fulltime.colour.rout|C|1|That's a statement performance.
+extratime|L|2|We're going to extra time!
+shootout|L|2|It's going to penalties!
+shootout.scored|L|2|Scores!
+shootout.scored|L|2|Tucked away!
+shootout.scored|L|2|Right in the corner!
+shootout.saved|L|3|Saved!
+shootout.saved|L|3|Kept out!
+shootout.missed|L|3|He's missed!
+shootout.end|L|3|And they've won it on penalties!
+shootout.end|L|3|That's it! They win the shootout!
+
+# --- exchanges: the two voices trading, in the lulls ----------------------------------------------------------
+x.early.1|L|1|It's been a lively start.
+x.early.1|C|1|It has. Both teams want the ball, both teams want to play.
+x.early.2|L|1|Still feeling each other out, this.
+x.early.2|C|1|Yeah, nobody wants to make the first mistake.
+x.early.3|L|1|Plenty of noise around the ground tonight.
+x.early.3|C|1|Fantastic atmosphere. The players will feed off that.
+x.goalless.1|L|1|Still goalless.
+x.goalless.1|C|1|It needs a moment of quality. One pass, one run, and it opens up.
+x.goalless.2|L|1|Chances have been few and far between.
+x.goalless.2|C|1|Both defences on top. You've got to be patient in a game like this.
+x.goalless.3|L|1|Still waiting for that first goal.
+x.goalless.3|C|1|And whoever gets it, I think it'll change the whole game.
+x.level.1|L|1|Very little to separate them.
+x.level.1|C|1|No. It's finely balanced. Next goal is massive.
+x.level.2|L|1|It's anyone's game.
+x.level.2|C|1|It is, and that's what makes it so watchable.
+x.leading.1|L|1|One side in control now.
+x.leading.1|C|1|They're managing it well. Keeping the ball, making the other lot run.
+x.leading.2|L|1|Can the side behind find a way back?
+x.leading.2|C|1|They have to be braver. Get bodies into the box, take a few risks.
+x.leading.3|L|1|The pressure's mounting.
+x.leading.3|C|1|You can feel it. One goal and it's a different game.
+x.late.1|L|2|Into the closing stages now.
+x.late.1|C|1|Tired legs out there. Whoever's got the most left in the tank.
+x.late.2|L|2|The clock is ticking.
+x.late.2|C|1|This is where you find out about a team's character.
+x.general.1|L|1|Patient build-up.
+x.general.1|C|1|Good. Move it, move it, wait for the gap.
+x.general.2|L|1|They're pressing high.
+x.general.2|C|1|And it's working. They're forcing mistakes.
+x.general.3|L|1|Lot of the ball being played through the middle.
+x.general.3|C|1|That's where the space is. The full-backs are pushing on and leaving gaps.
+x.general.4|L|1|Bit of a lull in proceedings.
+x.general.4|C|1|Somebody needs to grab this game by the scruff of the neck.
+x.general.5|L|1|Good tempo to this game.
+x.general.5|C|1|Lovely to watch. Both teams committed to playing football.
+x.general.6|L|1|Interesting battle in the middle of the park.
+x.general.6|C|1|Yeah, that's where this is being won and lost. Whoever controls the tempo...
+x.general.6|L|1|Controls the game.
+x.general.7|L|1|They seem happy to let the other lot have the ball.
+x.general.7|C|1|Sit in, stay compact, and hit them on the break. It's a plan.
+x.general.8|L|1|Lots of chat between the players out there.
+x.general.8|C|1|Communication's so important. The best teams never stop talking.
+x.general.9|L|1|How are you seeing it so far?
+x.general.9|C|1|Honestly? I think there's more to come from both sides. They've not really clicked yet.
+x.general.10|L|1|The full-backs are getting forward at every opportunity.
+x.general.10|C|1|That's the modern game. But it leaves space in behind, and someone will exploit it.
+x.general.10|L|1|Something to keep an eye on.
+x.general.11|L|1|The referee letting things flow.
+x.general.11|C|1|Which I like. Nobody pays to watch free kicks.
+x.general.12|L|1|Not much in it.
+x.general.12|C|1|No. It might take a set piece, or a mistake, to separate them.
+x.general.13|L|1|A word on the conditions.
+x.general.13|C|1|Pitch looks superb. Ball's zipping across it. That suits the technical players.
+x.goalless.4|L|1|No breakthrough yet.
+x.goalless.4|C|1|It'll come. One of these forwards will find a yard of space, and then it's down to the finish.
+x.goalless.5|L|1|Keepers have had a quiet time of it.
+x.goalless.5|C|1|They have. Plenty of possession, not much penetration.
+x.goalless.5|L|1|Somebody needs to be brave.
+x.level.3|L|1|Back and forth, this.
+x.level.3|C|1|It's a proper game of football. You can't take your eyes off it.
+x.level.4|L|1|Who's going to blink first?
+x.level.4|C|1|I fancy whoever's got the stronger bench. Fresh legs will tell.
+x.leading.4|L|1|The side in front look comfortable.
+x.leading.4|C|1|They do. But a one-goal lead is never safe. One lapse, and it's gone.
+x.leading.5|L|1|Plenty of time for a response.
+x.leading.5|C|1|There is. But they need to start creating, and quickly.
+x.leading.5|L|1|The clock's their enemy now.
+x.leading.6|L|1|Is the game safe?
+x.leading.6|C|1|I wouldn't say that just yet. Football does funny things.
+x.late.3|L|2|Can anyone find a winner?
+x.late.3|C|1|Somebody will have a chance. It's whether they've got the composure left to take it.
+x.late.4|L|2|Nerves jangling now.
+x.late.4|C|1|You can feel it in the stands. Every touch matters.
+x.early.4|L|1|Bright start from both sides.
+x.early.4|C|1|Yeah, no feeling-out period here. Straight into it.
+x.early.4|L|1|Long may it continue.

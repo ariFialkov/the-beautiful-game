@@ -3,3 +3,6 @@ dist
 .DS_Store
 *.log
 .scratch
+tools/commentary/.cache
+tools/commentary/.models
+tools/commentary/.venv

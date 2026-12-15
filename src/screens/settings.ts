@@ -27,6 +27,7 @@ export class SettingsScreen implements Screen {
     prefs.appendChild(toggle('Sound', () => state.settings.sound ? 'On' : 'Off', () => { state.saveSettings({ sound: !state.settings.sound }); audio.setEnabled(state.settings.sound); }));
     prefs.appendChild(toggle('Graphics', () => state.settings.quality.toUpperCase(), () => { const q = state.settings.quality; state.saveSettings({ quality: q === 'auto' ? 'high' : q === 'high' ? 'low' : 'auto' }); app.stage.applyQuality(); }));
     prefs.appendChild(toggle('Touch controls', () => state.settings.showTouch.toUpperCase(), () => { const q = state.settings.showTouch; state.saveSettings({ showTouch: q === 'auto' ? 'on' : q === 'on' ? 'off' : 'auto' }); }));
+    prefs.appendChild(toggle('Commentary', () => state.settings.commentary ? 'On' : 'Off', () => state.saveSettings({ commentary: !state.settings.commentary })));
     prefs.appendChild(toggle('Vibration', () => state.settings.vibration ? 'On' : 'Off', () => state.saveSettings({ vibration: !state.settings.vibration })));
     prefs.appendChild(toggle('Camera height', () => `${Math.round(state.settings.cameraHeight * 100)}%`, () => { const v = state.settings.cameraHeight; state.saveSettings({ cameraHeight: v >= 1.4 ? 0.7 : Math.round((v + 0.15) * 100) / 100 }); }));
     grid.appendChild(prefs);
