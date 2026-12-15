@@ -820,9 +820,44 @@ export class Match {
     return clear;
   }
 
+  /** The keeper with the ball in his hands in open play, if any: the other side gives him room (see keeperRoom). */
+  keeperWithBall(): Agent | null {
+    const b = this.ball; const k = b.owner;
+    return b.held && k?.isGK && this.phase === 'play' && !this.setPiece && !this.penalty && !this.shootout ? k : null;
+  }
+  /** The nearest point to p outside keeper k's penalty area, by `margin` (a point already outside comes back as is). */
+  outOfKeeperBox(k: Agent, p: V2, margin = 0): V2 {
+    const { length: L, boxDepth, boxWidth } = this.pitch; const dir = this.teams[k.team].attackDir; // (pointing out of his box)
+    const depth = (p.x + dir * L / 2) * dir; const m = margin;
+    if (depth >= boxDepth + m || Math.abs(p.z) >= boxWidth / 2 + m) return p;
+    const front = boxDepth + m - depth, side = boxWidth / 2 + m - Math.abs(p.z);
+    return front <= side ? { x: -dir * L / 2 + dir * (boxDepth + m), z: p.z } : { x: p.x, z: Math.sign(p.z || 1) * (boxWidth / 2 + m) };
+  }
+  /** The keeper has it in his hands: nobody on the other side may be in his area. Anyone in it when he takes it jogs out
+   *  (no sprinting back in to close him down), and nobody walks back in until he has let it go. Both sides, and the
+   *  player you control too. */
+  private keeperRoom() {
+    const k = this.keeperWithBall(); if (!k) return;
+    const ball = { x: this.ball.x, z: this.ball.z };
+    for (const a of this.agents) {
+      if (a.team === k.team || a.busy()) continue;
+      const inside = v2.dist(this.outOfKeeperBox(k, a.pos, 0), a.pos) > 1e-3;
+      const out = v2.sub(this.outOfKeeperBox(k, a.pos, 0.8), a.pos); const ol = v2.len(out);
+      if (inside) {
+        a.intent.move = ol > 0.05 ? v2.scale(v2.norm(out), 0.55) : { x: 0, z: 0 }; a.intent.sprint = false; a.intent.steer = null; a.intent.jockey = false;
+        a.intent.face = v2.sub(ball, a.pos);
+      } else if (ol > 1e-3 && a.intent.move) {
+        // on the edge of it: anything heading back in is taken out of his run
+        const n = v2.norm(out); const inward = v2.dot(a.intent.move, n);
+        if (inward < 0) a.intent.move = v2.sub(a.intent.move, v2.scale(n, inward));
+      }
+    }
+  }
+
   /** Kick-offs and restarts: everyone holds position, the taker waits at the ball, opponents keep their distance. */
   private applyPhaseConstraints() {
     if (this.phase === 'kickoff' || this.phase === 'halftime') { for (const a of this.agents) { a.intent.move = { x: 0, z: 0 }; a.intent.sprint = false; } return; }
+    this.keeperRoom();
     const sp = this.setPiece;
     if (!sp || (this.phase !== 'restart' && this.phase !== 'play')) return;
     if (this.phase === 'restart') {

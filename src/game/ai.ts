@@ -550,7 +550,9 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
     else for (const a of outfield) { const plan = interceptPlan(m, a, lofted ? 2.3 : 1.2); if (!chaserPlan || plan.t < chaserPlan.t) { chaser = a; chaserPlan = plan; } }
   }
   let presser: Agent | null = null, cover: Agent | null = null, second: Agent | null = null;
-  if (carrier && carrier.team !== team.index && !dead) {
+  // (the keeper with it in his hands is left alone: nobody presses him, and his area is out of bounds - see below)
+  const keeperBall = m.keeperWithBall();
+  if (carrier && carrier.team !== team.index && !dead && carrier !== keeperBall) {
     // the man to engage him: the nearest who is goal-side of the ball (someone he has already gone past only counts
     // if nobody else is near); the one before stays on him unless another is clearly better placed
     const cost = (p: Agent) => v2.dist(p.pos, carrier.pos) + (goalSide(m, team, p, ballPos) < -0.5 ? (futsal ? 4 : 7) : 0);
@@ -641,6 +643,17 @@ export function updateTeamAI(m: Match, team: TeamState, dt: number) {
       if (own) { const d = v2.sub(v.t, ballPos); const dl = v2.len(d); if (dl < clear && sp.kind !== 'corner') v.t = v2.add(ballPos, v2.scale(dl > 0.1 ? v2.norm(d) : { x: team.attackDir, z: 0 }, clear)); }
       else v.t = m.clearOfSetPiece(v.t, 1.5);
       v.sprint = v.sprint && !own; void a;
+    }
+  }
+  // ---- their keeper has it in his hands: everyone keeps out of his area, and nobody runs at him ----
+  // (and keeps a few yards off him as well, even where he has walked up to the edge of it)
+  if (keeperBall && keeperBall.team !== team.index) {
+    const room = futsal ? 5 : 9; const kp = keeperBall.pos;
+    for (const [, v] of targets) {
+      let t = m.outOfKeeperBox(keeperBall, v.t, 1.5);
+      const d = v2.sub(t, kp); const dl = v2.len(d);
+      if (dl < room) t = m.outOfKeeperBox(keeperBall, v2.add(kp, v2.scale(dl > 0.1 ? v2.norm(d) : { x: m.teams[keeperBall.team].attackDir, z: 0 }, room)), 1.5);
+      v.t = t; v.sprint = false; v.fixed = false;
     }
   }
   // ---- stay onside: runs are held on the line (the second-last defender, or the ball) until the pass is played ----

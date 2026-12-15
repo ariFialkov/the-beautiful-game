@@ -159,7 +159,9 @@ test('futsal: a level game goes to sudden death (3v3, then 2v2, then 1v1) and th
     const el = m.clock - m.overtime!.start;
     assert.ok(el >= script.overtime!.at - 4.5, `the golden goal did not come early (${el.toFixed(1)} s, planned ${script.overtime!.at.toFixed(1)} s)`);
     assert.equal(m.overtime!.size, el < 15 ? 3 : el < 30 ? 2 : 1, 'the teams shrank on schedule: 3v3, 2v2 after 15 s, 1v1 after 30 s');
-    assert.equal(m.benched.length, 2 * (4 - m.overtime!.size), 'players taken off for each stage');
+    // (a side down to fewer after a red card in regulation has fewer to take off; the sent-off man is on the bench too)
+    const offFor = (t: number) => Math.max(0, 4 - m.teams[t].reds - m.overtime!.size);
+    assert.equal(m.benched.filter((a) => !a.sentOff).length, offFor(0) + offFor(1), 'players taken off for each stage');
     console.log(`  sudden death ${tier}: ${m.teams[0].score}-${m.teams[1].score}, planned at ${script.overtime!.at.toFixed(1)} s (${shouldBe}v${shouldBe}), ended ${m.overtime!.size}v${m.overtime!.size} after ${(m.clock - m.overtime!.start).toFixed(1)} s · goals ${events.join(' ')}`);
   }
 });
