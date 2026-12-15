@@ -6,3 +6,4 @@ dist
 tools/commentary/.cache
 tools/commentary/.models
 tools/commentary/.venv
+__pycache__
