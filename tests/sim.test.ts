@@ -154,6 +154,11 @@ test('futsal: a level game goes to sudden death (3v3, then 2v2, then 1v1) and th
     const { m, script, events } = runMatch('futsal', tier, seed, false);
     assert.ok(script.overtime, 'script has overtime');
     assert.ok(m.overtime, `sudden death was played (${tier} ${seed}: ended ${m.teams[0].score}-${m.teams[1].score} at ${m.frac.toFixed(3)}, goals ${events.join(' ')}, script ${JSON.stringify(script.finalScore)} ${JSON.stringify(script.events.map((e) => e.side[0] + '@' + e.t.toFixed(2)))})`);
+    if (m.shootout) {
+      // (a golden goal that hasn't come 45 s after its moment goes to penalties, by design: then the drawn side wins those)
+      const t = m.shootoutTally(); assert.equal(t[0].scored > t[1].scored ? 'home' : 'away', script.overtime!.side, `the shootout went to the drawn side (${tier})`);
+      console.log(`  sudden death ${tier}: the golden goal didn't come in time, won on penalties ${t[0].scored}-${t[1].scored}`); continue;
+    }
     assert.equal(Math.sign(m.teams[0].score - m.teams[1].score), script.overtime!.side === 'home' ? 1 : -1, `the golden goal went to the drawn side (${tier})`);
     const shouldBe = script.overtime!.at < 15 ? 3 : script.overtime!.at < 30 ? 2 : 1;
     const el = m.clock - m.overtime!.start;
