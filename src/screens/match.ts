@@ -71,7 +71,7 @@ export class MatchScreen implements Screen {
       <div class="scoreboard"><div class="team home" style="background:${hk.primary};color:${contrast(hk.primary)}">${crestSvg(home, 22)} <span>${match.teams[0].setup.short}</span><em class="reds"></em></div><div class="score"><span class="h">0</span><span>–</span><span class="a">0</span></div><div class="team away" style="background:${ak.primary};color:${contrast(ak.primary)}"><em class="reds"></em><span>${match.teams[1].setup.short}</span> ${crestSvg(away, 22)}</div><div class="clock">00:00</div><div class="added"></div></div><div class="shootout-tally"><div class="row h"><span>${match.teams[0].setup.short}</span><i></i></div><div class="row a"><span>${match.teams[1].setup.short}</span><i></i></div></div>
       <div class="banner"></div><div class="card-pop"><i></i><div><b></b><small></small></div></div><div class="toast"></div><div class="power"><i></i></div>
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
-      <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div></div>
+      <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="controls-hint"></div>
       <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div>
       <div class="pausebtn"></div>`;
@@ -102,6 +102,7 @@ export class MatchScreen implements Screen {
       switch (e.type) {
         case 'goal': { this.replayDue = true; const t = match.teams[e.team]; this.showBanner(`GOAL!<small>${t.setup.name}${e.scorer ? ' · ' + e.scorer.card.name : e.ownGoal ? ' · own goal, ' + e.ownGoal.card.name : ''}</small>`, 3.2); audio.goal(); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([60, 40, 120]); break; }
         case 'post': this.showToast(e.bar ? 'Off the crossbar!' : 'Off the post!'); audio.post(); break;
+        case 'board': audio.kick(Math.min(0.55, 0.15 + e.speed / 40)); break; // (off the futsal boards)
         case 'save': this.showToast(e.caught ? `Held by ${e.keeper.card.shortName}` : `Parried by ${e.keeper.card.shortName}!`); audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0.15), 1500); break;
         case 'addedTime': this.showToast(`${e.minutes} minute${e.minutes === 1 ? '' : 's'} added`); break;
         case 'extratime': this.showBanner('EXTRA TIME<small>Golden goal · the next goal wins it</small>', 2.8); audio.whistle(true); break;
@@ -115,7 +116,7 @@ export class MatchScreen implements Screen {
           audio.whistle(); if (e.penalty) this.showBanner('PENALTY', 1.8); break;
         case 'setpiece': if (e.kind === 'freekick') { if (match.freeKick?.taker !== match.controlled) this.showToast(`Free kick · ${match.teams[e.team].setup.short}`); } else if (e.kind === 'penalty') this.showToast(`Penalty · ${match.teams[e.team].setup.short}`); break;
         case 'cornerCall': this.showToast(e.called ? `${e.agent.card.shortName} comes short` : `${e.agent.card.shortName} goes back`); break;
-        case 'penaltyTiming': if (match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
+        case 'penaltyTiming': if (e.fk || match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'kickoff':
           // after a goal: the instant replay (skippable), then the restart
           if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
@@ -130,16 +131,6 @@ export class MatchScreen implements Screen {
         case 'out': this.showToast(e.kind === 'throw' ? (futsal ? 'Kick-in' : 'Throw-in') : e.kind === 'corner' ? 'Corner' : 'Goal kick'); break;
       }
     });
-    // first match on a keyboard: the layout, for a few seconds (any action key or a click puts it away)
-    let seen = true; try { seen = localStorage.getItem('tbg.kbLayout2') === '1'; } catch { /* (storage blocked) */ }
-    if (!seen && !isTouchDevice()) {
-      const intro = el('div', 'kb-intro'); intro.appendChild(el('div', 'label', 'Keyboard controls')); intro.appendChild(keyboardDiagram(true));
-      intro.appendChild(el('div', 'small muted', 'Also in Settings and the pause menu'));
-      hud.appendChild(intro); try { localStorage.setItem('tbg.kbLayout2', '1'); } catch { /* */ }
-      const close = () => { intro.classList.add('hide'); setTimeout(() => intro.remove(), 400); window.removeEventListener('keydown', onKey); };
-      const onKey = (e: KeyboardEvent) => { if (['KeyK', 'KeyL', 'KeyI', 'KeyJ', 'Escape', 'Enter'].includes(e.code)) close(); };
-      window.addEventListener('keydown', onKey); intro.addEventListener('pointerdown', close); setTimeout(close, 9000);
-    }
     this.showBanner(`${home.short} <small>vs</small> ${match.teams[1].setup.short}<small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4);
   }
 
@@ -190,7 +181,11 @@ export class MatchScreen implements Screen {
     // free kick: the taker's panel (curl meter) and hints
     const fk = m.freeKick && m.freeKick.taker === m.controlled && !m.autopilot ? m.freeKick : null;
     const panel = this.hud.querySelector('.fk-panel') as HTMLElement; panel.classList.toggle('show', !!fk);
-    if (fk) (panel.querySelector('.fk-curl i') as HTMLElement).style.left = `${50 + fk.curl * 50}%`;
+    if (fk) {
+      (panel.querySelector('.fk-curl i') as HTMLElement).style.left = `${50 + fk.curl * 50}%`;
+      const tm = m.freeKickTiming(); const bar = panel.querySelector('.pen-timing') as HTMLElement; bar.style.display = fk.direct ? '' : 'none'; bar.style.visibility = tm ? 'visible' : 'hidden';
+      if (tm) { (bar.querySelector('i') as HTMLElement).style.left = `${tm.progress * 100}%`; const g = bar.querySelector('.green') as HTMLElement; g.style.left = `${tm.green[0] * 100}%`; g.style.width = `${(tm.green[1] - tm.green[0]) * 100}%`; }
+    }
     this.touch?.setFreeKick(!!fk);
     // penalty: the taker's panel with the timing bar (and the keeper's hint when facing one)
     const pen = m.penalty; const penPanel = this.hud.querySelector('.pen-panel') as HTMLElement;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Team } from '@shared/teams';
 import { pitchTexture, textTexture } from './kits';
 
-import type { PitchSpec } from '../game/pitch';
+import { CAGE_BOARD, CAGE_GAP, CAGE_HEIGHT, type PitchSpec } from '../game/pitch';
 import type { Match } from '../game/match';
 import { Turf } from './turf';
 import { rollerzBoard } from './ads';
@@ -41,10 +41,52 @@ export class Stadium {
     }
 
     for (const s of [-1, 1]) this.group.add(this.buildGoal(s));
+    if (spec.futsal) this.group.add(this.buildCage(home));
     this.buildStands(home, lowDetail);
     this.buildAdBoards(home, away);
     this.buildFloodlights();
     this.group.add(this.lights);
+  }
+
+  /** Futsal's cage (cage-football style): solid boards along the touchlines and goal lines, open at the goal mouths,
+   *  with a wire fence on posts above them. The ball plays off it (ball.ts, offCage). The fence is a see-through
+   *  chain-link texture, so the cameras outside it still see the court. */
+  private buildCage(home: Team): THREE.Group {
+    const { length: L, width: W, goalWidth: gw, goalHeight: gh } = this.spec;
+    const g = new THREE.Group(); g.name = 'futsal-cage';
+    const hx = L / 2 + CAGE_GAP, hz = W / 2 + CAGE_GAP, T = 0.1, B = CAGE_BOARD, H = CAGE_HEIGHT;
+    const board = new THREE.MeshLambertMaterial({ color: 0x14213a });
+    const rail = new THREE.MeshLambertMaterial({ color: new THREE.Color(home.home.primary).lerp(new THREE.Color(0xffffff), 0.35) });
+    const post = new THREE.MeshLambertMaterial({ color: 0x2a3344 });
+    // chain link: a diamond mesh, alpha-tested so it reads as wire from any distance (mipmapped: it greys out far off)
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cx = cv.getContext('2d');
+    if (cx && typeof cx.stroke === 'function') { // (a bare test canvas draws nothing)
+      cx.strokeStyle = 'rgba(205,214,228,0.95)'; cx.lineWidth = 3;
+      cx.beginPath(); cx.moveTo(0, 32); cx.lineTo(32, 0); cx.lineTo(64, 32); cx.lineTo(32, 64); cx.closePath(); cx.stroke();
+    }
+    const link = new THREE.CanvasTexture(cv); link.wrapS = link.wrapT = THREE.RepeatWrapping; link.colorSpace = THREE.SRGBColorSpace; link.anisotropy = 4;
+    const fence = (len: number) => {
+      const t = link.clone(); t.repeat.set(len / 0.18, (H - B) / 0.18); t.needsUpdate = true;
+      return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    };
+    // one stretch of wall from (x0, z0) to (x1, z1): the board, its top rail, the fence above, posts along it
+    const wall = (x0: number, z0: number, x1: number, z1: number, out: { x: number; z: number }, from = 0) => {
+      const len = Math.hypot(x1 - x0, z1 - z0); if (len < 0.05) return; const mx = (x0 + x1) / 2 + out.x * T / 2, mz = (z0 + z1) / 2 + out.z * T / 2; const ry = Math.atan2(-(z1 - z0), x1 - x0);
+      if (from < B) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(len, B - from, T), board); b.name = 'cage-board'; b.position.set(mx, from + (B - from) / 2, mz); b.rotation.y = ry; b.receiveShadow = true; g.add(b);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, T + 0.04), rail); top.name = 'cage-rail'; top.position.set(mx, B, mz); top.rotation.y = ry; g.add(top);
+      }
+      const y0 = Math.max(B, from); const f = new THREE.Mesh(new THREE.PlaneGeometry(len, H - y0), fence(len)); f.name = 'cage-fence'; f.position.set(mx, (H + y0) / 2, mz); f.rotation.y = ry; f.renderOrder = 2; g.add(f);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), post); cap.name = 'cage-rail'; cap.position.set(mx, H, mz); cap.rotation.y = ry; g.add(cap);
+      const n = Math.max(1, Math.round(len / 3));
+      for (let i = 0; i <= n; i++) { const u = i / n; const p = new THREE.Mesh(new THREE.BoxGeometry(0.07, H - y0, 0.07), post); p.name = 'cage-post'; p.position.set(x0 + (x1 - x0) * u + out.x * T, (H + y0) / 2, z0 + (z1 - z0) * u + out.z * T); g.add(p); }
+    };
+    for (const s of [-1, 1]) {
+      wall(-hx, s * hz, hx, s * hz, { x: 0, z: s });                                          // the touchline walls
+      wall(s * hx, gw / 2 + 0.06, s * hx, hz, { x: s, z: 0 }); wall(s * hx, -hz, s * hx, -gw / 2 - 0.06, { x: s, z: 0 }); // the goal-line walls, either side of the goal
+      wall(s * hx, -gw / 2 - 0.06, s * hx, gw / 2 + 0.06, { x: s, z: 0 }, gh);              // the fence over the goal
+    }
+    return g;
   }
 
   private buildGoal(side: number): THREE.Group {

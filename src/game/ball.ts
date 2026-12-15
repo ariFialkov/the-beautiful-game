@@ -11,7 +11,7 @@ const MAGNUS_K = AIR_K * BALL_R; // lift ≈ spin parameter (rω/v), so a = K·(
 const MAX_STEP = 1 / 120;
 
 export interface V3 { x: number; y: number; z: number; }
-export type ContactEvent = 'post' | 'bar' | 'net' | null;
+export type ContactEvent = 'post' | 'bar' | 'net' | 'board' | null;
 
 /** Drag coefficient with the drag crisis: a hard-struck ball is relatively slippery, a slow one draggy. */
 function dragCd(speed: number): number { return speed < 12 ? 0.45 : speed > 20 ? 0.22 : 0.45 - ((speed - 12) / 8) * 0.23; }
@@ -30,11 +30,13 @@ export class BallBody {
   wx = 0; wy = 0; wz = 0;
   radius = BALL_R;
   surface: Surface = SURFACES.dry;
+  /** A futsal cage round the court: the ball comes back off it, and only leaves through a goal mouth. */
+  cage: Cage | null = null;
 
   speed() { return Math.hypot(this.vx, this.vz); }
   speed3() { return Math.hypot(this.vx, this.vy, this.vz); }
   onGround() { return this.y <= this.radius + 0.005 && Math.abs(this.vy) < 0.05; }
-  copyFrom(b: BallBody) { this.x = b.x; this.y = b.y; this.z = b.z; this.vx = b.vx; this.vy = b.vy; this.vz = b.vz; this.wx = b.wx; this.wy = b.wy; this.wz = b.wz; this.surface = b.surface; return this; }
+  copyFrom(b: BallBody) { this.x = b.x; this.y = b.y; this.z = b.z; this.vx = b.vx; this.vy = b.vy; this.vz = b.vz; this.wx = b.wx; this.wy = b.wy; this.wz = b.wz; this.surface = b.surface; this.cage = b.cage; return this; }
   setRolling() { this.wx = this.vz / this.radius; this.wz = -this.vx / this.radius; }
 
   /** Advance the physics by dt seconds (sub-stepped). Returns the last goal-frame contact, if any. */
@@ -44,6 +46,7 @@ export class BallBody {
     const n = Math.max(1, Math.ceil(dt / MAX_STEP - 1e-9), goals ? Math.ceil((this.speed3() * dt) / 0.04) : 1); const h = dt / n;
     for (let i = 0; i < n; i++) {
       this.step(h);
+      if (this.cage && this.offCage(this.cage)) ev = ev ?? 'board';
       if (goals) for (const g of goals) { const e = collideGoal(this, g, h); if (e) ev = e; }
     }
     return ev;
@@ -84,6 +87,21 @@ export class BallBody {
     if (this.y <= r + 1e-6 && this.vy === 0) this.ground(h);
   }
 
+  /** Off the cage: the boards (lively, up to their top) and the fence above them (it gives, so less comes back). The
+   *  end walls stop short of the goal mouth, under the bar. Returns true if it hit. */
+  private offCage(c: Cage): boolean {
+    const r = this.radius; let hit = false;
+    const bounce = (vn: number) => { const e = this.y < c.board ? 0.62 : 0.3; return -vn * e; };
+    if (Math.abs(this.z) > c.hz - r && this.vz * Math.sign(this.z) > 0) {
+      this.z = Math.sign(this.z) * (c.hz - r); this.vz = bounce(this.vz); this.vx *= 0.88; this.wx *= -0.4; this.wy *= 0.5; this.wz *= 0.6; hit = true;
+    }
+    const mouth = Math.abs(this.z) < c.gapHalf && this.y < c.gapTop;
+    if (!mouth && Math.abs(this.x) > c.hx - r && this.vx * Math.sign(this.x) > 0 && Math.abs(this.x) < c.hx + 0.6) {
+      this.x = Math.sign(this.x) * (c.hx - r); this.vx = bounce(this.vx); this.vz *= 0.88; this.wz *= -0.4; this.wy *= 0.5; this.wx *= 0.6; hit = true;
+    }
+    return hit;
+  }
+
   /** Apply a tangential friction impulse of at most `maxDv` (as velocity change) toward rolling without slipping. */
   private contactFriction(maxDv: number) {
     const r = this.radius;
@@ -112,6 +130,10 @@ export class BallBody {
     this.wy *= Math.exp(-4 * h);
   }
 }
+
+/** A futsal cage: the inner faces of the side walls (|z| = hz) and end walls (|x| = hx), the goal mouth left open
+ *  (|z| < gapHalf, below gapTop), and the height of the solid boards (the fence above them). */
+export interface Cage { hx: number; hz: number; gapHalf: number; gapTop: number; board: number; }
 
 /** A goal: posts and crossbar on the goal line plus the net behind it. `side` is +1 for the goal at +x. */
 export interface GoalFrame { lineX: number; side: 1 | -1; halfW: number; height: number; depth: number; }

@@ -144,7 +144,7 @@ export class CameraRig {
       // Narrow (portrait) screens see less of the pitch, so track tighter.
       const narrow = THREE.MathUtils.clamp(this.camera.aspect / 1.78, 0.6, 1) * (this.style === 'ball' ? 0.6 : this.style === 'end' ? 0.68 : 1);
       const glide = 0.7 * Math.min(1, this.blend / 1.2); // slower focus while gliding to a restart
-      this.focusX = smoothDamp(this.focusX, tx, this.fvx, (0.8 - 0.45 * this.urgency) * narrow + glide, Math.max(22 * scale, 14) * (1 + (big ? 0.5 : 0) * this.urgency), dt);
+      this.focusX = smoothDamp(this.focusX, tx, this.fvx, (0.8 - 0.45 * this.urgency) * narrow + glide, Math.max(22 * scale, 14) * (1 + (big ? 0.5 : 0.35) * this.urgency), dt); // (futsal too: a pass off the boards can outrun it)
       this.focusZ = smoothDamp(this.focusZ, target.z, this.fvz, (1.1 - 0.6 * this.urgency) * narrow * (0.6 + 0.4 * scale) + glide, Math.max(16 * scale, 9) * (1 + (big ? 0.6 : 0) * this.urgency), dt);
       // Tilt up for high balls; a closer (futsal) camera has to tilt more, and faster when the ball nears the frame edge.
       // (the low Ball Cam has to look up much further for a ball in the air)

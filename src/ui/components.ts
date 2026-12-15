@@ -132,9 +132,11 @@ export function keyboardDiagram(compact = false): HTMLElement {
 /** Controls while lining up a free kick (direct: aim on the goal; otherwise a direction to play it). */
 export function freeKickHint(direct: boolean): string {
   const l = input.buttonLabels(); const aim = direct ? 'aim' : 'direction';
-  return input.lastSource === 'gamepad' ? `Stick ${aim} · ${l.switch}/${l.finesse} curl · Hold ${l.shoot} power, release to strike · ${l.pass} Pass · ${l.lob} Cross`
-    : input.lastSource === 'touch' ? `Drag to ${direct ? 'aim' : 'turn'} · Hold Curl to bend · Hold Shoot for power · Pass / Cross to play it short`
-    : `WASD ${aim} · U / O curl · Hold L for power, release to strike · K pass · J cross · I through`;
+  // (direct: the target and the curl both spring back when let go, and the strike is a second press, as a penalty)
+  const strike = direct ? ', press again as he strikes it' : ', release to strike';
+  return input.lastSource === 'gamepad' ? `Stick ${aim} · Right stick or ${l.switch}/${l.finesse} curl · Hold ${l.shoot} power${strike} · ${l.pass} Pass · ${l.lob} Cross`
+    : input.lastSource === 'touch' ? `Drag to ${direct ? 'aim' : 'turn'} · Hold Curl to bend · Hold Shoot for power${direct ? ', tap again as he strikes it' : ''} · Pass / Cross to play it short`
+    : `WASD ${aim} · Arrows or U / O curl · Hold L for power${strike} · K pass · J cross · I through`;
 }
 
 /** Taking a corner: the marker, the cross, the short option. */

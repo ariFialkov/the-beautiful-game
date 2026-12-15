@@ -1,5 +1,8 @@
 export interface PitchSpec { length: number; width: number; goalWidth: number; goalHeight: number; futsal: boolean; boxDepth: number; boxWidth: number; }
 export const PITCH_11: PitchSpec = { length: 105, width: 68, goalWidth: 7.32, goalHeight: 2.44, futsal: false, boxDepth: 16.5, boxWidth: 40.3 };
+/** The futsal cage: its walls stand this far outside the touchlines and goal lines, with solid boards this high and a
+ *  wire fence above them to CAGE_HEIGHT. */
+export const CAGE_GAP = 0.15, CAGE_BOARD = 1.0, CAGE_HEIGHT = 4.2;
 export const PITCH_FUTSAL: PitchSpec = { length: 42, width: 24, goalWidth: 3.6, goalHeight: 2.1, futsal: true, boxDepth: 6, boxWidth: 16 };
 
 export interface V2 { x: number; z: number; }

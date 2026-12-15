@@ -2,7 +2,7 @@ import type { MatchScript, PlayerCard } from '@shared/types';
 import type { Kit, Team } from '@shared/teams';
 import { Ball, BallBody, BALL_R, G, passForTime, passSpeedFor, passTimeFor, predictLanding, predictPath, predictRest, rollAt, rollTime, rollOut, GROUND_LOFTS, solveKick, spinVector, type GoalFrame, type PathPoint, type V3 } from './ball';
 import { Agent } from './player';
-import { FORMATION_433, FORMATION_FUTSAL, v2, type PitchSpec, type V2 } from './pitch';
+import { CAGE_BOARD, CAGE_GAP, FORMATION_433, FORMATION_FUTSAL, v2, type PitchSpec, type V2 } from './pitch';
 import { fitSlots, formationById, normalizeTactics, type Tactics } from './tactics';
 import { Director, FREE_PLAY, OVERRUN_LIMIT, type Modifiers } from './director';
 import { updateTeamAI, interceptPoint, receivePoint, receiveInAir, keeperSavePlan } from './ai';
@@ -43,8 +43,11 @@ export interface FreeKick {
   aim: { z: number; y: number };
   /** Indirect: the direction the taker is facing to play it. */
   dir: V2;
-  /** -1..1: + bends to the taker's right. */
+  /** -1..1, the curl meter: the side (as you look at it) the ball swings out to before bending back in to the aim, so
+   *  + goes out to the right and bends in from there. Held out by the right stick or a shoulder button; springs back. */
   curl: number;
+  /** Your direct free kick: aiming, or in the run-up after the power is set (the second press is timed to the strike). */
+  stage?: 'aim' | 'runup'; releasedAt?: number; pressAt?: number;
   /** Where the defending keeper stands. */
   keeperZ: number;
   /** When a bot taker strikes it. */
@@ -68,7 +71,7 @@ export type MatchEvent =
   | { type: 'post'; bar: boolean } | { type: 'save'; keeper: Agent; caught: boolean } | { type: 'kickoff'; half: number } | { type: 'halftime' } | { type: 'fulltime' } | { type: 'overtime'; size: number }
   | { type: 'out'; kind: 'throw' | 'corner' | 'goalkick' } | { type: 'kick'; kind: KickKind; power: number; agent: Agent }
   | { type: 'tackle'; success: boolean; agent: Agent } | { type: 'switch'; agent: Agent } | { type: 'cornerCall'; agent: Agent; called: boolean } | { type: 'touch'; agent: Agent; heavy: boolean }
-  | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor' } | { type: 'offside'; agent: Agent }
+  | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor'; fk?: boolean } | { type: 'board'; speed: number } | { type: 'offside'; agent: Agent }
   | { type: 'addedTime'; half: number; minutes: number } | { type: 'extratime' } | { type: 'shootout'; first: number }
   | { type: 'shootoutKick'; team: number; scored: boolean; taker: Agent } | { type: 'shootoutEnd'; winner: number; home: number; away: number };
 
@@ -159,8 +162,11 @@ export class Match {
     this.pitch = opts.pitch;
     this.surface = SURFACES[opts.surface ?? (opts.pitch.futsal ? 'court' : 'dry')];
     this.ball.surface = this.surface;
-    const { length: L, goalWidth, goalHeight, futsal } = this.pitch;
+    const { length: L, width: W, goalWidth, goalHeight, futsal } = this.pitch;
     this.goals = [1, -1].map((s) => ({ lineX: (s * L) / 2, side: s as 1 | -1, halfW: goalWidth / 2, height: goalHeight, depth: futsal ? 1.0 : 2.2 }));
+    // futsal is played in a cage: boards along the lines with a fence above, open only at the goal mouths - the ball
+    // never goes out, and the walls are there to play off
+    if (futsal) this.ball.cage = { hx: L / 2 + CAGE_GAP, hz: W / 2 + CAGE_GAP, gapHalf: goalWidth / 2 + 0.06, gapTop: goalHeight, board: CAGE_BOARD };
     this.teams = [new TeamState(0, 1, opts.teams[0], futsal), new TeamState(1, -1, opts.teams[1], futsal)];
     const formation = futsal ? FORMATION_FUTSAL : FORMATION_433;
     for (const t of this.teams) {
@@ -565,7 +571,7 @@ export class Match {
     }
     this.freeKick = {
       team: teamIdx, taker, pos: { ...pos }, direct, wall, wallSpots: spots, nearSide: s,
-      aim: { z: -s * (gw / 2 - 0.9), y: 1.7 }, dir: toGoal, curl: 0,
+      aim: { z: 0, y: 1.3 }, dir: toGoal, curl: 0, // (the target springs back to the middle of the goal)
       keeperZ: direct ? -s * gw * (n >= 3 ? 0.13 : 0.06) : 0,
       aiAt: this.time + (direct ? 2.5 : 1.6),
     };
@@ -585,6 +591,18 @@ export class Match {
     this.startKick(a, 'shoot', power, dir, { fk: { z, y, curl, speed: this.freeKickSpeed(power) }, botSkill });
   }
 
+  /** The spin for your free kick's curl meter: it swings out to the meter's side (as the camera sees it), so it bends
+   *  back the other way - toward the taker's left for a + meter when looking along the strike. */
+  freeKickSpin(fk: FreeKick): number {
+    const gx = this.teams[fk.team].attackDir * this.pitch.length / 2; const f = v2.norm({ x: gx - fk.pos.x, z: fk.aim.z - fk.pos.z });
+    const scr = this.stickToWorld(1, 0); const facing = Math.sign(scr.x * -f.z + scr.z * f.x) || 1; // (+1: screen right is his right)
+    return -fk.curl * facing;
+  }
+  /** For the HUD: your free kick's run-up - how far through it, and where the green zone is. */
+  freeKickTiming(): { progress: number; green: [number, number] } | null {
+    const fk = this.freeKick; if (!fk || fk.stage !== 'runup' || fk.releasedAt === undefined) return null;
+    return this.strikeTiming(fk.taker, fk.releasedAt);
+  }
   /** Free-kick pace for a power (a futsal court is small: slower, so it can get up and down again). */
   freeKickSpeed(power: number) { return this.pitch.futsal ? 11 + power * 13 : 16 + power * 15; }
 
@@ -631,18 +649,23 @@ export class Match {
   private freeKickInput(input: InputManager, dt: number) {
     const fk = this.freeKick!; const me = fk.taker; const b = this.ball; const { goalWidth: gw, goalHeight: gh } = this.pitch;
     me.intent.move = { x: 0, z: 0 }; me.intent.sprint = false; me.intent.jockey = false;
-    if (input.loft?.down || input.switch.down || input.touchCurl < 0) fk.curl = Math.max(-1, fk.curl - dt * 1.8);
-    else if (input.finesse.down || input.slide.down || input.touchCurl > 0) fk.curl = Math.min(1, fk.curl + dt * 1.8);
+    // the curl: elastic - the right stick (or a shoulder button held) pulls it out to a side, and it springs back to none
+    const pull = input.loft?.down || input.switch.down || input.touchCurl < 0 ? -1 : input.finesse.down || input.touchCurl > 0 ? 1 : 0;
+    const ax = input.aim?.x ?? 0; const want = Math.abs(ax) > 0.12 ? ax : pull;
+    fk.curl += (want - fk.curl) * (1 - Math.exp(-dt * (want ? 4 : 7)));
     const st = input.move; const held = Math.hypot(st.x, st.y) > 0.2;
     if (fk.direct) {
+      // the target: elastic, as a penalty's - pulled out from the middle of the goal by the stick, back when it's let go
       const r = this.stickToWorld(1, 0); const sz = Math.abs(r.z) > 0.3 ? Math.sign(r.z) : this.teams[fk.team].attackDir; // screen right, across the goal
-      fk.aim.z = Math.max(-(gw / 2 + 1.5), Math.min(gw / 2 + 1.5, fk.aim.z + st.x * sz * 3.0 * dt));
-      fk.aim.y = Math.max(0.15, Math.min(gh + 1.0, fk.aim.y + st.y * 2.2 * dt));
+      const tz = st.x * sz * (gw / 2 + 1.2), ty = Math.max(0.15, Math.min(gh + 0.9, 1.3 + st.y * (gh / 2 + 0.6)));
+      const k = 1 - Math.exp(-dt * 7); fk.aim.z += (tz - fk.aim.z) * k; fk.aim.y += (ty - fk.aim.y) * k;
     } else if (held) {
       const w = v2.norm(this.stickToWorld(st.x, st.y));
       fk.dir = v2.norm(v2.add(fk.dir, v2.scale(v2.sub(w, fk.dir), 1 - Math.exp(-dt * 5))));
     }
     const aim = this.freeKickAimDir(fk); me.intent.face = aim;
+    // the run-up: the second press, timed to the strike (the aim and the curl are read as he strikes it)
+    if (fk.stage === 'runup') { if (input.shoot.justPressed && (fk.pressAt ?? -1) < 0) fk.pressAt = this.time; this.charge = null; return; }
     if (this.phase !== 'play' || b.owner !== me || me.busy() || me.pendingKick) { if (!me.pendingKick) this.charge = null; return; }
     if (input.shoot.down) { if (!this.charge || this.charge.kind !== 'fk') this.charge = { kind: 'fk', t: 0 }; else this.charge.t += dt; }
     if (input.pass.down) { if (!this.charge || this.charge.kind !== 'pass') this.charge = { kind: 'pass', t: 0 }; else this.charge.t += dt; }
@@ -652,7 +675,7 @@ export class Match {
     const c = this.charge;
     if (c?.kind === 'fk' && (input.shoot.justReleased || c.t >= 1.15)) {
       const p = Math.max(0.12, Math.min(1, c.t / 1.0)); this.charge = null;
-      if (fk.direct) this.takeFreeKickShot(me, p, fk.aim.z, fk.aim.y, fk.curl);
+      if (fk.direct) { fk.stage = 'runup'; fk.releasedAt = this.time; fk.pressAt = -1; this.takeFreeKickShot(me, p, fk.aim.z, fk.aim.y, this.freeKickSpin(fk)); }
       else this.startKick(me, 'shoot', p, aim, {});
     } else if (input.pass.justReleased) { const p = Math.min(1, Math.max(0.2, c?.t ?? 0.2) / 0.5); this.startKick(me, 'pass', p, passDir, { targetAgent: this.pickPassTarget(me, passDir, false, false, p) ?? undefined }); this.charge = null; }
     else if (input.through.justPressed) this.startKick(me, 'through', 0.7, passDir, { targetAgent: this.pickPassTarget(me, passDir, true) ?? undefined });
@@ -725,12 +748,14 @@ export class Match {
     this.skillBall(h);
     this.expirePassAssist();
     const ev = this.ball.update(h, this.goals);
-    if (ev === 'post' || ev === 'bar') { this.emit({ type: 'post', bar: ev === 'bar' }); if (this.ball.inFlightShot) this.ball.inFlightShot = null; }
+    if (ev === 'board') { if (this.ball.speed3() > 2.5) this.emit({ type: 'board', speed: this.ball.speed3() }); }
+    else if (ev === 'post' || ev === 'bar') { this.emit({ type: 'post', bar: ev === 'bar' }); if (this.ball.inFlightShot) this.ball.inFlightShot = null; }
     if (this.shootout) this.watchShootout();
     if (this.phase === 'play') this.checkOffside();
     this.trackTouches();
     if (this.phase === 'play') this.checkBounds();
     this.separateAgents();
+    if (this.ball.cage) this.keepInCage();
     // (chasing his own knock-on he is running, not carrying it)
     for (const a of this.agents) a.hasBall = this.ball.owner === a && !this.chasingKnock(a);
     if (this.ball.owner) this.possessionTeam = this.ball.owner.team;
@@ -1390,9 +1415,12 @@ export class Match {
   /** For the HUD: how far through the run-up (0..1) and where the green zone is. */
   penaltyTiming(): { progress: number; green: [number, number] } | null {
     const pen = this.penalty; if (!pen || pen.stage !== 'runup') return null;
-    const act = pen.taker.action; const strikeAt = act?.type === 'kick' ? this.time - act.t + (act.data.strike ?? 0.2) : pen.releasedAt + 0.7;
-    const total = Math.max(0.2, strikeAt - pen.releasedAt);
-    return { progress: Math.min(1, (this.time - pen.releasedAt) / total), green: [Math.max(0, (total - 0.13) / total), Math.min(1, (total - 0.01) / total)] };
+    return this.strikeTiming(pen.taker, pen.releasedAt);
+  }
+  private strikeTiming(taker: Agent, releasedAt: number): { progress: number; green: [number, number] } {
+    const act = taker.action; const strikeAt = act?.type === 'kick' ? this.time - act.t + (act.data.strike ?? 0.2) : releasedAt + 0.7;
+    const total = Math.max(0.2, strikeAt - releasedAt);
+    return { progress: Math.min(1, (this.time - releasedAt) / total), green: [Math.max(0, (total - 0.13) / total), Math.min(1, (total - 0.01) / total)] };
   }
 
   /** A first-time pass or shot queued while the ball was on its way. */
@@ -1772,12 +1800,21 @@ export class Match {
     } else if (kind === 'shoot' && d.fk) {
       // A free kick: struck at the aim point with the chosen pace and curl (the solver finds the launch; the error grows
       // with power and curl, and an overhit one rises over the bar).
-      const f = d.fk as { z: number; y: number; curl: number; speed: number };
+      const f = { ...(d.fk as { z: number; y: number; curl: number; speed: number }) };
       const gx = team.attackDir * (this.pitch.length / 2 + 0.2);
+      // yours: struck where the target and the curl are as he hits it, and the second press decides how true it goes
+      const live = this.freeKick?.taker === a && this.freeKick.stage === 'runup' ? this.freeKick : null; let tk = 1;
+      if (live && human) {
+        f.z = live.aim.z; f.y = live.aim.y; f.curl = this.freeKickSpin(live);
+        const pa = live.pressAt ?? -1; const diff = pa < 0 ? 9 : pa - (this.time - 0.06);
+        const result = Math.abs(diff) < 0.07 ? 'green' : Math.abs(diff) < 0.17 ? 'good' : 'poor';
+        tk = result === 'green' ? 0.3 : result === 'good' ? 1 : 2.2;
+        this.emit({ type: 'penaltyTiming', result, fk: true });
+      }
       const sol = solveKick(from, { x: gx, y: Math.max(0.15, f.y), z: f.z }, f.speed, f.curl * 55, 8, this.surface);
       v = sol.v; w = sol.w;
       const over = Math.max(0, d.power - 0.82) / 0.18;
-      const sigma = human ? (0.012 + d.power * 0.02 + Math.abs(f.curl) * 0.01) * (1.3 - a.skill.shoot * 0.6) : 0.045 - skill * 0.03;
+      const sigma = human ? (0.012 + d.power * 0.02 + Math.abs(f.curl) * 0.01) * (1.3 - a.skill.shoot * 0.6) * tk : 0.045 - skill * 0.03;
       yawErr = gauss() * sigma; pitchErr = gauss() * sigma * 0.6 + (human ? over * 0.03 : 0);
       b.inFlightShot = { team: a.team, target: { x: gx, y: f.y, z: f.z } };
     } else if (kind === 'shoot' && !throwIn) {
@@ -2602,7 +2639,7 @@ export class Match {
             }
             plan = { t: best.t, x: best.x, y: best.y, z: best.z, part: 'hands' }; break;
           }
-          if (!a.isGK && y >= 1.35 && y < 2.45 && dh < 0.55 * rf * headK) { plan = { t, x, y, z, part: 'head' }; break; }
+          if (!a.isGK && y >= 1.35 && y < 2.45 && dh < 0.55 * rf * headK && !(this.cushioned?.agent === a && this.time < this.cushioned.until)) { plan = { t, x, y, z, part: 'head' }; break; }
           // (a foot can stretch for it; a thigh or the chest has to be behind it - planning to take a dropping ball on
           // the thigh a yard in front of him only means missing it)
           const part = y < 0.55 ? 'foot' : y < 1.0 ? 'thigh' : 'chest';
@@ -2759,10 +2796,29 @@ export class Match {
     return best;
   }
 
+  /** How many headers in a row the ball has had (each meeting the previous one in the air), and when the last was. */
+  headerChain = 0; private lastHeaderAt = -1;
+  /** A header cushioned down to his own feet: he lets it drop to them, rather than head it again on the way down. */
+  private cushioned: { agent: Agent; until: number } | null = null;
+
+  /** How well a header (or volley) is set to be struck toward `dir`, 0..1: momentum going that way, the ball met in
+   *  front of him rather than reached for behind or out to the side, and not a ball already travelling the way he's
+   *  sending it (that's only a flick on). Well set, it can be struck flat and hard; off balance, it loops. */
+  airStrikeQuality(a: Agent, dir: V2): number {
+    const b = this.ball; const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    const vin = Math.hypot(b.vx, b.vz); const along = vin > 1 ? (b.vx * dir.x + b.vz * dir.z) / vin : 0;
+    const mom = cl((a.vel.x * dir.x + a.vel.z * dir.z) / 4, -1, 1);
+    const rx = b.x - a.pos.x, rz = b.z - a.pos.z; const f = rx * dir.x + rz * dir.z, lat = Math.abs(rx * -dir.z + rz * dir.x);
+    return cl(0.45 + 0.4 * mom + 0.15 * cl(f / 0.3, -1, 1) - 0.7 * Math.max(0, along - 0.3) - 0.6 * Math.max(0, lat - 0.45), 0, 1);
+  }
+
   /** The head meets the ball: attackers in range go for goal, everyone else clears it. */
   private doHeader(a: Agent) {
     const b = this.ball; const team = this.teams[a.team];
-    if (this.ownGoalTouch(a)) { this.emit({ type: 'header', agent: a }); return; }
+    // (headed on from a header: the ball hasn't touched anything else since the last one)
+    this.headerChain = this.lastHeaderAt >= 0 && b.lastTouchTime === this.lastHeaderAt && !b.held ? this.headerChain + 1 : 1;
+    const done = () => { this.lastHeaderAt = b.lastTouchTime; this.emit({ type: 'header', agent: a }); };
+    if (this.ownGoalTouch(a)) { done(); return; }
     const { length: L, goalWidth, goalHeight, boxDepth } = this.pitch;
     const gx = team.attackDir * L / 2;
     const attacking = Math.abs(a.pos.x - gx) < boxDepth + 4;
@@ -2771,7 +2827,7 @@ export class Match {
     if (hd.control) {
       // cushioned down to his feet
       v = { x: a.heading.x * 1.3 + a.vel.x * 0.5, y: 1.1, z: a.heading.z * 1.3 + a.vel.z * 0.5 }; b.inFlightShot = null;
-      b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.15; this.emit({ type: 'header', agent: a }); return;
+      b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.15; this.cushioned = { agent: a, until: this.time + 1 }; done(); return;
     }
     if (hd.intent) {
       const q = hd.intent as NonNullable<Match['queued']>;
@@ -2782,30 +2838,53 @@ export class Match {
         z = Math.max(-goalWidth / 2 + 0.3, Math.min(goalWidth / 2 - 0.3, z));
         const assist = this.director?.shotAssist(a.team) ?? 0;
         if (assist > 0) { const k = this.opponentsOf(a.team).agents.find((x) => x.isGK); const kz = k ? k.pos.z : 0; z += ((Math.sign(z - kz) || 1) * (goalWidth / 2 - 0.4) - z) * assist; }
-        const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: gx + team.attackDir * 0.3, y: Math.min(goalHeight - 0.4, 0.35 + (1 - q.power) * 0.9), z }, 10 + q.power * 9, 0, 0, this.surface);
-        const err = gauss() * 0.06 * (1.35 - a.skill.shoot * 0.7) * (1 - 0.8 * assist); const c = Math.cos(err), sn = Math.sin(err);
+        // how hard and flat: a header met running in, in front of him, is powered in on a line (the pace of a cross
+        // helps); one reached for off balance, or flicked on, has only what the neck gives it, and loops
+        const qa = this.airStrikeQuality(a, v2.norm({ x: gx - b.x, z: z - b.z }));
+        const pace = 10 + q.power * 7 + (4 + q.power * 3) * qa + 3 * qa * Math.min(1, Math.hypot(b.vx, b.vz) / 20);
+        const ty = Math.min(goalHeight - 0.4, 0.35 + (1 - q.power) * 0.9 - qa * (0.1 + (1 - q.power) * 0.4));
+        const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: gx + team.attackDir * 0.3, y: ty, z }, pace, 0, 0, this.surface);
+        const err = gauss() * 0.06 * (1.35 - a.skill.shoot * 0.7) * (1.25 - 0.45 * qa) * (1 - 0.8 * assist); const c = Math.cos(err), sn = Math.sin(err);
         v = { x: sol.v.x * c - sol.v.z * sn, y: sol.v.y, z: sol.v.z * c + sol.v.x * sn }; b.inFlightShot = { team: a.team, target: { x: gx, y: 1, z } };
       } else {
         // a header on to a team-mate in the direction pressed
         const mate = this.pickPassTarget(a, q.dir, false, true);
         const to = mate ? v2.add(mate.pos, v2.scale(mate.vel, 0.6)) : v2.add({ x: b.x, z: b.z }, v2.scale(q.dir, 10));
-        const dd = Math.max(3, v2.dist(to, { x: b.x, z: b.z })); const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: to.x, y: BALL_R, z: to.z }, Math.min(16, 6 + dd * 0.45), 0, 0, this.surface, 0.5);
+        // (nodded down to his feet when he's close; looped over the top only when he's a long way off)
+        const dd = Math.max(3, v2.dist(to, { x: b.x, z: b.z })); const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: to.x, y: BALL_R, z: to.z }, Math.min(16, 6 + dd * 0.45), 0, 0, this.surface, dd > 16 ? 0.5 : undefined);
         v = sol.v; b.inFlightShot = null;
         if (mate) { mate.ai.expectBall = this.time + 2; if (this.humanTeam === a.team) { this.setControlled(mate); this.passAssist = { passer: a, receiver: mate, aim: q.dir, until: this.time + 6, lofted: true, spot: null, run: null }; } }
       }
-      b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.3; this.emit({ type: 'header', agent: a }); return;
+      b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.3; done(); return;
     }
+    const near = (r: number) => this.opponentsOf(a.team).agents.some((o) => v2.dist(o.pos, a.pos) < r);
     if (attacking) {
       const z = (Math.random() < 0.5 ? -1 : 1) * goalWidth * (0.2 + Math.random() * 0.2);
-      const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: gx + team.attackDir * 0.3, y: 0.6 + Math.random() * 1.2, z }, 13 + Math.random() * 4, 0, 0, this.surface);
+      const qa = this.airStrikeQuality(a, v2.norm({ x: gx - b.x, z: z - b.z }));
+      const sol = solveKick({ x: b.x, y: b.y, z: b.z }, { x: gx + team.attackDir * 0.3, y: 0.6 + Math.random() * (1.2 - 0.7 * qa), z }, 12 + Math.random() * 3 + qa * 7, 0, 0, this.surface);
       v = sol.v; b.inFlightShot = { team: a.team, target: { x: gx, y: 1, z } };
+    } else if (this.headerChain >= 2 && !a.isGK && !near(2.2)) {
+      // Headed on to him from a header, with nobody on him: he takes it down rather than nod it on again (two bots
+      // heading a dropping ball back and forth between them is a loop nobody can break into).
+      v = { x: a.heading.x * 1.3 + a.vel.x * 0.5, y: 1.1, z: a.heading.z * 1.3 + a.vel.z * 0.5 }; b.inFlightShot = null;
+      b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.15; this.cushioned = { agent: a, until: this.time + 1 }; done(); return;
     } else {
-      const mate = this.pickPassTarget(a, a.heading, false);
-      const aim = mate && v2.dist(mate.pos, a.pos) < 18 ? v2.norm(v2.sub(mate.pos, a.pos)) : v2.norm({ x: team.attackDir, z: Math.sign(b.z || 1) * 0.6 });
-      v = { x: aim.x * 10.5, y: 5.5, z: aim.z * 10.5 }; b.inFlightShot = null;
+      const mate = this.headerChain >= 3 ? null : this.pickPassTarget(a, a.heading, false);
+      const dm = mate ? v2.dist(mate.pos, a.pos) : Infinity;
+      if (mate && dm < 18) {
+        // nodded down into a team-mate's path, to his feet: not looped up for him to head on again
+        const to = v2.add(mate.pos, v2.scale(mate.vel, 0.5)); const dd = Math.max(3, v2.dist(to, { x: b.x, z: b.z }));
+        v = solveKick({ x: b.x, y: b.y, z: b.z }, { x: to.x, y: BALL_R, z: to.z }, Math.min(15, 6 + dd * 0.45), 0, 0, this.surface).v;
+        mate.ai.expectBall = this.time + 2;
+      } else {
+        // cleared: up and away, long enough to get it out of there
+        const aim = v2.norm({ x: team.attackDir, z: Math.sign(b.z || 1) * 0.6 });
+        v = { x: aim.x * 14, y: 6.5, z: aim.z * 14 };
+      }
+      b.inFlightShot = null;
     }
     b.strike(v, { x: 0, y: 0, z: 0 }, a, this.time); a.cooldown = 0.3;
-    this.emit({ type: 'header', agent: a });
+    done();
   }
 
   private deflect(a: Agent, restitution: number) {
@@ -2843,7 +2922,7 @@ export class Match {
         return;
       }
       if (this.shootout) { if (this.shootout.live) this.recordShootoutKick(false); else { this.ball.vx = this.ball.vz = 0; } return; }
-      if (b.held) return;
+      if (b.held || (b.cage && Math.abs(b.x) < b.cage.hx + 0.5)) return; // (in the cage: off the end wall, still in play)
       const lastAttack = b.lastTouchTeam === scoring.index;
       const zSide = Math.sign(b.z || 1);
       this.emit({ type: 'out', kind: lastAttack ? 'goalkick' : 'corner' });
@@ -2853,11 +2932,21 @@ export class Match {
       return;
     }
     if (this.shootout && Math.abs(b.z) > W / 2 + r) { if (this.shootout.live) this.recordShootoutKick(false); return; }
-    if (Math.abs(b.z) > W / 2 + r && !b.held) {
+    if (Math.abs(b.z) > W / 2 + r && !b.held && !(b.cage && Math.abs(b.z) < b.cage.hz + 0.5)) {
       const team = b.lastTouchTeam === 0 ? 1 : 0;
       const pos = { x: Math.max(-L / 2 + 1, Math.min(L / 2 - 1, b.x)), z: Math.sign(b.z) * (W / 2 - 0.15) };
       this.emit({ type: 'out', kind: 'throw' });
       this.deadBall(1.1, () => this.restart('throw', team, pos));
+    }
+  }
+
+  /** Futsal: nobody walks through the walls (a keeper can step back into his goal). */
+  private keepInCage() {
+    const c = this.ball.cage!; const m = 0.28;
+    for (const a of this.agents) {
+      if (Math.abs(a.pos.z) > c.hz - m) { a.pos.z = Math.sign(a.pos.z) * (c.hz - m); if (a.vel.z * Math.sign(a.pos.z) > 0) a.vel.z = 0; }
+      const lim = Math.abs(a.pos.z) < c.gapHalf - 0.3 ? c.hx + 0.7 : c.hx - m;
+      if (Math.abs(a.pos.x) > lim) { a.pos.x = Math.sign(a.pos.x) * lim; if (a.vel.x * Math.sign(a.pos.x) > 0) a.vel.x = 0; }
     }
   }
 

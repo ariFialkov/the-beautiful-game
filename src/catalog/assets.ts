@@ -12,7 +12,7 @@ import { WeatherFx } from '../render/weather';
 import { makeLighting } from '../render/scene';
 import { Showcase } from '../render/showcase';
 import { Body, PARENT, BONES } from '../game/skeleton';
-import { PITCH_11, PITCH_FUTSAL, type PitchSpec } from '../game/pitch';
+import { PITCH_11, PITCH_FUTSAL, CAGE_BOARD, CAGE_GAP, CAGE_HEIGHT, type PitchSpec } from '../game/pitch';
 import { crestSvg } from '../ui/crest';
 
 export const CATEGORIES = ['Players', 'Kits', 'Teams', 'Ball', 'Stadium', 'Pitch', 'Markers & HUD', 'Weather & lighting'] as const;
@@ -452,6 +452,17 @@ export function buildCatalog(): AssetDef[] {
     reskin: [NO_FILES, 'Swap the texture for a wood or sport-court floor freely; keep the markings where they are. A glossy court would need the material changed to MeshStandardMaterial with an environment map, which the scene does not have yet.'],
     source: [SRC.pitchTex, { file: 'src/render/stadium.ts', find: 'if (spec.futsal) {', label: 'Court quad', lines: 5 }], tags: ['indoor', 'floor', 'court', 'five-a-side', 'markings', 'lines'],
     build: () => { const st = new Stadium(PITCH_FUTSAL, royals, TEAM_BY_ID[AWAY], false, true); return { object: pieces(st, ['apron', 'court']), env: 'day', bounds: box(-24, 0, -15, 24, 0.1, 15), view: [0.3, 0.6, -1] }; },
+  });
+
+  list.push({
+    id: 'futsal-cage', name: 'Futsal cage (boards and fence)', category: 'Pitch', kinds: ['mesh', 'texture'], modes: ['futsal'],
+    summary: 'Solid boards along the futsal touchlines and goal lines with a chain-link fence above them: the ball plays off the walls and never goes out.',
+    description: ['Cage-football style. Boards 1 m high stand just outside the lines (0.15 m), with a rail in the home side\'s colour, and a chain-link fence on posts every 3 m above them to 4.2 m. The goal-line walls stop at the posts, so the goal mouth is open, and the fence carries on over each goal from the crossbar up.', 'The fence is a 64 px diamond-link canvas texture, repeated every 18 cm and drawn half transparent, so the cameras outside the cage still see the court. In the physics (ball.ts, offCage) the boards return 62% of the ball\'s speed and the fence above them 30%; there are no kick-ins, corners or goal kicks, and players are kept inside the walls (the keeper can step back into his goal).'],
+    facts: [['Boards', `${CAGE_BOARD} m high, ${CAGE_GAP} m outside the lines`], ['Fence', `to ${CAGE_HEIGHT} m, posts every ~3 m`], ['Rebound', 'boards 0.62 · fence 0.30'], ['Link texture', '64 × 64 px, repeat 0.18 m']],
+    reskin: [NO_FILES, 'Swap the link texture (buildCage in stadium.ts) for any alpha-tested mesh; the board and rail are plain Lambert materials. Keep the wall positions: the ball physics uses the same CAGE_* constants from pitch.ts.'],
+    source: [{ file: 'src/render/stadium.ts', find: 'private buildCage(', label: 'Cage build', lines: 40 }, { file: 'src/game/ball.ts', find: 'private offCage(', label: 'Ball off the walls', lines: 22 }],
+    tags: ['walls', 'boards', 'fence', 'cage', 'indoor', 'rebound', 'five-a-side'],
+    build: () => { const st = new Stadium(PITCH_FUTSAL, royals, TEAM_BY_ID[AWAY], false, true); return { object: pieces(st, ['apron', 'court', 'futsal-cage', 'goal']), env: 'day', bounds: box(-24, 0, -15, 24, 4.5, 15), view: [0.35, 0.55, -1] }; },
   });
 
   // ---- markers

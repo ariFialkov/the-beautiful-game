@@ -119,8 +119,8 @@ function penaltyMatch(human: number | null) {
 }
 test('penalty: you aim (the cursor springs back to the middle), hold for power, and a well-timed second press puts it where you aimed', () => {
   let greens = 0, goals = 0;
-  // (the keeper still saves some well-placed kicks: about 18% of them, measured over 192. Enough kicks that the rate,
-  // not luck, decides: at that rate this fails by chance about once in 200 runs)
+  // (the keeper still saves some well-placed kicks, mostly when he guesses the right way: about 20% of them, measured
+  // over 120. Enough kicks that the rate, not luck, decides: at that rate this fails by chance about once in 100 runs)
   const N = 24;
   for (let k = 0; k < N; k++) {
     const { m, pen } = penaltyMatch(0);

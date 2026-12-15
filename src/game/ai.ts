@@ -751,6 +751,20 @@ export function updateKeeper(m: Match, team: TeamState, k: Agent, dt: number) {
       const path = m.predicted(); const planeX = k.pos.x;
       for (let i = 1; i < path.length; i++) { const a0 = path[i - 1], b0 = path[i]; if ((b0.x - planeX) * -dir >= 0 && (a0.x - planeX) * -dir < 0) { const f = (planeX - a0.x) / (b0.x - a0.x || 1e-6); g = { z: a0.z + (b0.z - a0.z) * f, y: Math.max(0.3, a0.y + (b0.y - a0.y) * f) }; break; } }
     }
+    else if (!human && g0.z !== 0) {
+      // Gone the right way, he can still get to a well-struck one: a keeper who picks the side reads the rest off the
+      // taker's body. How often he gets across to the ball itself (and not just the spot he guessed) falls with the
+      // pace on it and how far into the corner it is; a full-power kick right into the corner beats him almost always,
+      // timing or not. (Where he can't reach, the dive still falls short: the physics decides the save.)
+      const path = m.predicted(); const planeX = k.pos.x; let cross: { z: number; y: number } | null = null;
+      for (let i = 1; i < path.length; i++) { const a0 = path[i - 1], b0 = path[i]; if ((b0.x - planeX) * -dir >= 0 && (a0.x - planeX) * -dir < 0) { const f = (planeX - a0.x) / (b0.x - a0.x || 1e-6); cross = { z: a0.z + (b0.z - a0.z) * f, y: Math.max(0.3, a0.y + (b0.y - a0.y) * f) }; break; } }
+      if (cross && Math.sign(cross.z) === Math.sign(g0.z) && Math.abs(cross.z) < goalWidth / 2 + 0.1 && cross.y < goalHeight + 0.1) {
+        const pk = Math.max(0, Math.min(1, (ball.speed3() - 17) / 13)); // (penalty pace: 17 m/s soft to 30 full)
+        const corner = Math.max(0, Math.min(1, (Math.abs(cross.z) - (goalWidth / 2 - 1.3)) / 1.0));
+        const pRead = Math.max(0.03, 0.9 - 0.45 * pk - 0.25 * corner - 0.25 * pk * corner);
+        if (rnd() < pRead) g = { z: cross.z, y: cross.y };
+      }
+    }
     const lat = g.z - k.pos.z;
     if (Math.abs(lat) > 0.6) {
       const side = Math.sign(lat); const yawK = Math.atan2(k.heading.x, k.heading.z); const leftZ = -Math.sin(yawK);

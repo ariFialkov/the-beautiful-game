@@ -85,6 +85,7 @@ export class FreeKickScreen implements Screen {
     hud.innerHTML = `<div class="stake-tag">STAKE <b>${money(this.round!.stake)}</b> · WIN PAYS <b>${money(this.round!.toWin)}</b> · FREE KICK</div>
       <div class="duel"><span>${crestSvg(home, 20)} YOU</span><span class="pips you"></span><span class="muted">·</span><span class="pips them"></span><span>RIVAL ${crestSvg(away, 20)}</span></div>
       <div class="reticle"></div><div class="banner"></div><div class="toast"></div><div class="power"><i></i></div><div class="controls-hint"></div>
+      <div class="pen-panel fk-meters"><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="aimpad"></div>
       <div class="curl"><button class="tbtn" data-c="-1">Curl ◀</button><button class="tbtn" data-c="1">Curl ▶</button></div>
       <button class="tbtn shootbtn">Shoot</button>
@@ -92,10 +93,12 @@ export class FreeKickScreen implements Screen {
     hud.querySelector('.pausebtn')!.appendChild(button('✕', 'small', () => this.finish(true)));
     this.root.appendChild(hud);
     const touch = isTouchDevice();
+    // (dragging on the pad is a stick: the further from where the finger went down, the further out the aim - and it
+    // springs back to the middle when the finger lifts)
     const aimpad = hud.querySelector<HTMLElement>('.aimpad')!; let drag: { id: number; x: number; y: number } | null = null;
     aimpad.addEventListener('pointerdown', (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; aimpad.setPointerCapture(e.pointerId); });
-    aimpad.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id || game.phase !== 'aim') return; game.aim.z = Math.max(-6, Math.min(6, game.aim.z + (e.clientX - drag.x) * 0.02)); game.aim.y = Math.max(0.3, Math.min(3.6, game.aim.y - (e.clientY - drag.y) * 0.012)); drag.x = e.clientX; drag.y = e.clientY; });
-    const endDrag = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) drag = null; };
+    aimpad.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id) return; const c = (v: number) => Math.max(-1, Math.min(1, v / 90)); game.touchStick = { x: c(e.clientX - drag.x), y: c(drag.y - e.clientY) }; });
+    const endDrag = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) { drag = null; game.touchStick = { x: 0, y: 0 }; } };
     aimpad.addEventListener('pointerup', endDrag); aimpad.addEventListener('pointercancel', endDrag);
     const shoot = hud.querySelector<HTMLElement>('.shootbtn')!;
     shoot.addEventListener('pointerdown', (e) => { e.preventDefault(); shoot.classList.add('pressed'); input.setTouchButton('shoot', true); });
@@ -118,6 +121,7 @@ export class FreeKickScreen implements Screen {
     game.on((e) => {
       switch (e.type) {
         case 'kick': audio.kick(0.9); break;
+        case 'timing': showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'goal': showBanner(e.who === 'player' ? 'GOAL!<small>Top class</small>' : 'THEY SCORE<small>Rival levels it</small>', 2); audio.goal(); if (e.who === 'player' && state.settings.vibration && navigator.vibrate) navigator.vibrate(100); break;
         case 'miss': showBanner(e.who === 'player' ? 'MISS<small>' + e.how + '</small>' : 'RIVAL MISSES<small>' + e.how + '</small>', 2); if (e.how === 'post' || e.how === 'bar') audio.post(); else if (e.how === 'saved') { audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0), 1500); } break;
         case 'phase': if (e.phase === 'aim') showToast(`Round ${game.round + 1} · your kick`); if (e.phase === 'botThink') showToast('Rival steps up…'); pips(); break;
@@ -127,9 +131,13 @@ export class FreeKickScreen implements Screen {
     showBanner(`${home.short} <small>vs</small> ${away.short}<small>${Math.round(script.situation.distance)} m · ${script.situation.wallSize}-man wall</small>`, 2.2);
     app.stage.setScene(game.scene, (dt, t) => {
       game.update(dt, input, t);
-      const a = game.aimScreen(); reticle.style.left = `${a.x}px`; reticle.style.top = `${a.y}px`; reticle.style.display = game.phase === 'aim' ? 'block' : 'none';
+      const a = game.aimScreen(); reticle.style.left = `${a.x}px`; reticle.style.top = `${a.y}px`; reticle.style.display = game.phase === 'aim' || game.phase === 'runup' ? 'block' : 'none';
+      const meters = hud.querySelector('.fk-meters') as HTMLElement; meters.classList.toggle('show', game.phase === 'aim' || game.phase === 'runup');
+      (meters.querySelector('.fk-curl i') as HTMLElement).style.left = `${50 + game.curl * 50}%`;
+      const tm = game.timingBar(); const bar = meters.querySelector('.pen-timing') as HTMLElement; bar.style.visibility = tm ? 'visible' : 'hidden';
+      if (tm) { (bar.querySelector('i') as HTMLElement).style.left = `${tm.progress * 100}%`; const g = bar.querySelector('.green') as HTMLElement; g.style.left = `${tm.green[0] * 100}%`; g.style.width = `${(tm.green[1] - tm.green[0]) * 100}%`; }
       if (game.charging) { power.classList.add('show'); (power.firstElementChild as HTMLElement).style.width = `${game.power * 100}%`; } else power.classList.remove('show');
-      const hint = hud.querySelector('.controls-hint')!; const txt = game.phase === 'aim' ? (touch ? 'Drag to aim · hold Shoot · curl buttons' : 'Aim: WASD / stick · Curl: U / O or L1 / R1 · Hold L / ○ to shoot') : ''; if (hint.textContent !== txt) hint.textContent = txt;
+      const hint = hud.querySelector('.controls-hint')!; const txt = game.phase === 'aim' || game.phase === 'runup' ? (touch ? 'Drag to aim (springs back) · Curl buttons · Hold Shoot for power, tap again as he strikes it' : 'Aim: WASD / left stick · Curl: arrows / right stick, or U / O, L1 / R1 (all spring back) · Hold L / ○ for power, press again as he strikes it') : ''; if (hint.textContent !== txt) hint.textContent = txt;
       const cur = hud.querySelector('.curl')!; cur.querySelectorAll('.tbtn').forEach((b, i) => (b as HTMLElement).style.opacity = (i === 0 ? game.curl < -0.2 : game.curl > 0.2) ? '1' : '0.6');
       if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) banner.classList.remove('show'); }
       if (toastT > 0) { toastT -= dt; if (toastT <= 0) toast.classList.remove('show'); }
