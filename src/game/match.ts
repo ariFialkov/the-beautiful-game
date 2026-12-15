@@ -28,7 +28,9 @@ export type Phase = 'kickoff' | 'play' | 'dead' | 'goal' | 'restart' | 'halftime
 /** Controller settings: how much the game helps passes and shots, and when it switches player for you. */
 export interface ControlPrefs { pass: 'assisted' | 'semi'; shot: 'assisted' | 'semi'; switching: 'auto' | 'air' | 'manual'; }
 
-export type CelebStyle = 'slide' | 'pump' | 'leap' | 'plane';
+/** The scorer's celebration: a knee slide, a double fist pump and roar, a jump and punch at the sky, the aeroplane
+ *  run, pointing to the sky, a hand cupped to the ear at the fans, a thump of the badge, or arms spread wide. */
+export type CelebStyle = 'slide' | 'pump' | 'leap' | 'plane' | 'sky' | 'ear' | 'badge' | 'wide';
 export type SetPieceKind = 'kickoff' | 'throw' | 'corner' | 'goalkick' | 'freekick' | 'penalty';
 /** An in-match free kick, set up FIFA style: a wall sized by the danger, the keeper shading off it, and the taker
  *  lining it up (an aim point on the goal for a shooting chance, a direction for one that can only be played in). */
@@ -3015,7 +3017,7 @@ export class Match {
       const theirs = att.a && free && this.ogAt !== this.ball.lastTouchTime && (lt.isGK ? since < 6 : shot && since < 3.5);
       if (theirs) scorer = att.a; else if (this.time - this.ball.lastTouchTime < 4) og = lt;
     }
-    this.phase = 'goal'; this.phaseTimer = 4.6; this.lastConceded = teamIdx === 0 ? 1 : 0; this.setPiece = null;
+    this.phase = 'goal'; this.phaseTimer = Match.CELEBRATION; this.lastConceded = teamIdx === 0 ? 1 : 0; this.setPiece = null;
     this.ball.owner = null; this.ball.inFlightShot = null;
     for (const a of this.agents) { a.hasBall = false; a.pendingKick = null; if (a.action?.type === 'kick') a.action = null; }
     this.startCelebration(teamIdx, scorer);
@@ -3023,75 +3025,113 @@ export class Match {
     this.emit({ type: 'goal', team: teamIdx, scorer, ownGoal: og });
   }
 
-  /** The goal celebration: the scorer wheels away toward the corner and finishes with a knee slide, a fist pump, a
-   *  jumping punch or an airplane run; team-mates chase after and mob them; the other side slumps. */
-  celebration: { team: number; scorer: Agent | null; style: CelebStyle; spot: V2; t0: number } | null = null;
+  /** The goal celebration, in four beats. The scorer wheels away and sprints off toward the fans at the nearer corner;
+   *  his moment there (a knee slide, a fist-pumping roar, a jump and punch, the aeroplane, a point to the sky, a hand
+   *  cupped to the ear, a thump of the badge, arms spread wide) faces back toward the pitch and the camera; his
+   *  team-mates chase after him and close round him in a huddle, arms round each other; then they break up and jog
+   *  back for the restart. The other side slumps. Any button skips to the replay (see skipCelebration). */
+  static CELEBRATION = 8.2;
+  celebration: { team: number; scorer: Agent | null; style: CelebStyle; spot: V2; t0: number; stage: 'run' | 'finale' | 'mob' | 'back'; finaleAt: number; mobAt: number; face: V2 } | null = null;
   lastGoalAt = -99;
+  /** Cut the celebration short (a button pressed): on to the replay and the restart. */
+  skipCelebration() { if (this.phase === 'goal' && this.celebration && this.time - this.celebration.t0 > 1.2 && this.phaseTimer > 0.05) this.phaseTimer = 0.05; }
   private startCelebration(team: number, scorer: Agent | null) {
     const { length: L, width: W } = this.pitch; const sc = this.pitch.futsal ? 0.45 : 1;
-    const styles: CelebStyle[] = ['slide', 'pump', 'leap', 'plane'];
-    let spot: V2 = { x: 0, z: 0 }; let style: CelebStyle = 'pump';
+    const styles: CelebStyle[] = ['slide', 'pump', 'leap', 'plane', 'sky', 'ear', 'badge', 'wide'];
+    let spot: V2 = { x: 0, z: 0 }; let style: CelebStyle = 'pump'; let face: V2 = { x: -this.teams[team].attackDir, z: 0 };
     if (scorer) {
-      // off toward the nearer corner flag at that end (in front of the fans), not too far
+      // off toward the fans at the nearer corner of that end: a good long run, but not the length of the touchline
       const end = this.teams[team].attackDir * L / 2; const zs = Math.sign(scorer.pos.z || (Math.random() - 0.5));
-      const corner = { x: end - Math.sign(end) * 5 * sc, z: zs * (W / 2 - 3 * sc) };
+      const corner = { x: end - Math.sign(end) * 6 * sc, z: zs * (W / 2 - 3.5 * sc) };
       const to = v2.sub(corner, scorer.pos); const d = v2.len(to);
-      spot = d > 22 * sc ? v2.add(scorer.pos, v2.scale(v2.norm(to), 22 * sc)) : corner;
+      spot = d > 18 * sc ? v2.add(scorer.pos, v2.scale(v2.norm(to), 18 * sc)) : corner;
+      // (already out by the corner: along the line toward the halfway, in front of the stand)
+      if (v2.dist(spot, scorer.pos) < 6 * sc) spot = { x: scorer.pos.x - Math.sign(end) * 9 * sc, z: zs * (W / 2 - 3.5 * sc) };
       style = styles[Math.floor(Math.random() * styles.length)];
-      if (style === 'slide' && v2.dist(spot, scorer.pos) < 7 * sc) style = 'pump'; // a knee slide needs a run-up
+      if (style === 'slide' && (v2.dist(spot, scorer.pos) < 8 * sc || this.surface.slide < 0.5)) style = 'pump'; // (a knee slide needs a run-up, and grass or a court to slide on)
+      // the finale faces back in toward the pitch (and the camera), the fans behind him; a knee slide goes the way he ran
+      face = v2.norm({ x: -Math.sign(end) * 0.8, z: -zs });
       scorer.action = null; scorer.pendingKick = null;
       scorer.startAction('celebrate', 30, Math.random() < 0.5 ? 1 : -1, { role: 'scorer', style, ft: -1 });
     }
-    this.celebration = { team, scorer, style, spot, t0: this.time };
+    this.celebration = { team, scorer, style, spot, t0: this.time, stage: 'run', finaleAt: -1, mobAt: -1, face };
     let k = 0;
     for (const a of this.agents) {
       if (a === scorer) continue;
       if (a.action?.type === 'kick') a.action = null;
       if (a.action && a.action.type !== 'celebrate') continue; // (let a diving keeper land)
       const mine = a.team === team;
-      a.startAction('celebrate', 30, k++ % 2 ? 1 : -1, mine ? { role: 'mate', slot: k, delay: 0.25 + Math.random() * 0.6, near: false } : { role: 'sad', variant: a.isGK ? 2 : Math.floor(Math.random() * 3) });
+      // (the nearest team-mates get there first; a keeper celebrates on his own, a long way off)
+      const far = scorer ? v2.dist(a.pos, scorer.pos) : 99;
+      a.startAction('celebrate', 30, k++ % 2 ? 1 : -1, mine ? { role: a.isGK ? 'keeperJoy' : 'mate', slot: k, delay: 0.3 + Math.random() * 0.5 + Math.min(0.6, far / 60), near: false, hug: false }
+        : { role: 'sad', variant: a.isGK ? 3 : Math.floor(Math.random() * 4) });
     }
   }
 
   private applyCelebration() {
     const c = this.celebration; if (!c) return;
-    const el = this.time - c.t0; const s = c.scorer;
+    const el = this.time - c.t0; const s = c.scorer; const sc = this.pitch.futsal ? 0.6 : 1;
+    // the beats: the run, his moment, the huddle, back to the halfway
+    if (c.stage === 'finale' && this.time - c.finaleAt > (c.style === 'slide' ? 2.3 : 1.9)) { c.stage = 'mob'; c.mobAt = this.time; }
+    if (c.stage === 'mob' && this.time - c.mobAt > 2.6) c.stage = 'back';
+    const huddle = c.stage === 'mob' || (c.stage === 'finale' && this.time - c.finaleAt > 1.2);
+    let close = 0;
     for (const a of this.agents) {
       a.intent.steer = null; a.intent.jockey = false;
       const act = a.action; const d = act?.type === 'celebrate' ? act.data : null;
       if (!d) { if (!a.busy()) a.intent.move = { x: 0, z: 0 }; continue; }
+      const back = { x: -this.teams[a.team].attackDir * 6 * sc + (a.pos.x * 0.1), z: a.pos.z * 0.75 }; // (toward his own half, for the kick-off)
       if (d.role === 'scorer') {
         const to = v2.sub(c.spot, a.pos); const dist = v2.len(to);
-        if (d.ft < 0) {
-          // the run: away toward the fans
+        d.stage = c.stage; d.mobT = c.mobAt > 0 ? this.time - c.mobAt : -1;
+        d.backT = c.stage === 'back' ? this.time - c.mobAt - 2.6 : -1;
+        if (c.stage === 'run') {
+          // wheeling away and off toward the fans
           a.intent.move = dist > 0.3 ? v2.norm(to) : { x: 0, z: 0 }; a.intent.sprint = true; a.intent.face = null;
-          const trigger = c.style === 'slide' ? dist < 5 && a.speed() > 4 : c.style === 'plane' ? el > 2.6 || dist < 1 : dist < 1.6;
-          if (trigger || el > 3.2) {
-            d.ft = act!.t;
-            if (c.style === 'slide') { const sp = Math.max(5, a.speed()); d.slideV = v2.scale(v2.norm(a.vel), sp); }
+          const trigger = c.style === 'slide' ? dist < 5.5 * sc && a.speed() > 4 : c.style === 'plane' ? dist < 1.2 : dist < 1.8 * sc;
+          if (trigger || el > 3.4) {
+            d.ft = act!.t; c.stage = 'finale'; c.finaleAt = this.time;
+            if (c.style === 'slide') { const sp = Math.max(5.5, a.speed()); d.slideV = v2.scale(v2.norm(a.vel), sp); c.face = v2.norm(a.vel); }
           }
+        } else if (c.stage === 'back') {
+          const tb = v2.sub(back, a.pos); a.intent.move = v2.scale(v2.norm(tb), 0.42); a.intent.sprint = false; a.intent.face = null;
         } else {
-          // the finale, on the spot (facing back toward the pitch and the cameras)
-          if (!d.slideV) { a.intent.move = { x: 0, z: 0 }; a.intent.sprint = false; }
-          if (!d.faceDir) d.faceDir = v2.norm({ x: -this.teams[c.team].attackDir * 0.6, z: -Math.sign(a.pos.z || 1) });
-          if (!d.slideV) a.intent.face = d.faceDir;
+          // his moment, on the spot, facing in (a knee slide carries on the way he ran)
+          if (!d.slideV) { a.intent.move = { x: 0, z: 0 }; a.intent.sprint = false; a.intent.face = c.face; }
         }
       } else if (d.role === 'mate') {
-        // chase the scorer and mob them (each to their own place round them)
+        // chase after him, and close round him in a huddle: each to his own place, arms round the nearest
         if (!s || el < d.delay) { a.intent.move = { x: 0, z: 0 }; continue; }
-        const ang = d.slot * 2.39996; const spot = v2.add(s.pos, { x: Math.cos(ang) * (0.95 + (d.slot % 3) * 0.35), z: Math.sin(ang) * (0.95 + (d.slot % 3) * 0.35) });
+        if (c.stage === 'back') { const tb = v2.sub(back, a.pos); a.intent.move = v2.scale(v2.norm(tb), 0.42); a.intent.sprint = false; a.intent.face = null; d.hug = false; d.near = false; continue; }
+        // (round the back and sides of him: the side he faces - the camera's - is left open, so he's seen among them)
+        const ring = huddle ? (d.slot <= 3 ? 0.68 : 1.25) : 2.2 + (d.slot % 3) * 0.6;
+        const ang = Math.atan2(-c.face.z, -c.face.x) + (((d.slot * 0.618034) % 1) - 0.5) * 3.6;
+        const spot = v2.add(s.pos, { x: Math.cos(ang) * ring, z: Math.sin(ang) * ring });
         const to = v2.sub(spot, a.pos); const dist = v2.len(to);
-        a.intent.move = dist > 0.25 ? v2.scale(v2.norm(to), Math.min(1, dist / 2)) : { x: 0, z: 0 }; a.intent.sprint = dist > 4;
-        d.near = v2.dist(a.pos, s.pos) < 2.4;
+        a.intent.move = dist > 0.2 ? v2.scale(v2.norm(to), Math.min(1, dist / 2.5)) : { x: 0, z: 0 }; a.intent.sprint = dist > 5;
+        d.near = v2.dist(a.pos, s.pos) < 2.6; d.hug = huddle && v2.dist(a.pos, s.pos) < 1.05;
+        d.low = c.style === 'slide'; // (he's on his knees: they come down over him)
+        if (d.hug) close++;
         a.intent.face = d.near ? v2.sub(s.pos, a.pos) : null;
+        d.toward = { x: s.pos.x - a.pos.x, z: s.pos.z - a.pos.z };
+      } else if (d.role === 'keeperJoy') {
+        // the keeper celebrates at his end: a run out a few yards, then a punch of the air
+        if (c.stage === 'back') { a.intent.move = { x: 0, z: 0 }; continue; }
+        const own = { x: -this.teams[a.team].attackDir * (this.pitch.length / 2 - 10 * sc), z: 0 };
+        const to = v2.sub(own, a.pos); a.intent.move = el > 0.4 && v2.len(to) > 1 ? v2.scale(v2.norm(to), 0.8) : { x: 0, z: 0 }; a.intent.sprint = false;
       } else {
-        // the other side: a slow, heavy walk back, or standing with hands on head
+        // the other side: a heavy walk back, standing with hands on head or hips, or down on their haunches
         if (a.isGK) { a.intent.move = { x: 0, z: 0 }; continue; }
         const home = { x: -this.teams[a.team].attackDir * 4, z: a.pos.z * 0.8 };
-        const to = v2.sub(home, a.pos);
-        a.intent.move = d.variant === 1 && el > 1 ? v2.scale(v2.norm(to), 0.28) : { x: 0, z: 0 }; a.intent.sprint = false;
-        a.intent.face = d.variant === 1 && el > 1 ? null : v2.sub(c.spot, a.pos);
+        const to = v2.sub(home, a.pos); const walk = (d.variant === 1 && el > 1.2) || c.stage === 'back';
+        a.intent.move = walk ? v2.scale(v2.norm(to), 0.26) : { x: 0, z: 0 }; a.intent.sprint = false;
+        a.intent.face = walk ? null : v2.sub(c.spot, a.pos);
       }
+    }
+    if (s?.action?.type === 'celebrate') {
+      // (how many have him, and the two nearest of them: his arms go round them)
+      const hug = this.agents.filter((a) => a.team === c.team && a !== s && a.action?.type === 'celebrate' && a.action.data.hug).sort((p, q) => v2.dist(p.pos, s.pos) - v2.dist(q.pos, s.pos));
+      s.action.data.mob = close; s.action.data.hugAt = hug.slice(0, 2).filter((a, i, l) => i === 0 || v2.dist(a.pos, l[0].pos) > 0.6).map((a) => ({ x: a.pos.x, z: a.pos.z }));
     }
   }
 

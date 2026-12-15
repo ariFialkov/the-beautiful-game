@@ -332,11 +332,13 @@ export class MatchView {
     if (this.replay) { this.playReplay(dt, time); return; }
     const record = m.time - (this.rec.length ? this.rec[this.rec.length - 1].t : -1) >= 1 / 30 - 1e-4;
     if (record && !this.recAgents.length) this.recAgents = Array.from(this.humanoids.keys());
-    const snap: Array<Float32Array | null> = [];
+    const snap: Array<Float32Array | null> = []; const camPos = this.stage.camera.position;
     for (const [a, h] of this.humanoids) {
       const x = a.prevPos.x + (a.pos.x - a.prevPos.x) * al, z = a.prevPos.z + (a.pos.z - a.prevPos.z) * al;
       const ang = lerpAngle(a.prevHeadingAngle, Math.atan2(a.heading.z, a.heading.x), al);
       h.place(x, z, Math.atan2(Math.cos(ang), Math.sin(ang)));
+      // (a celebration shot down at pitch level: nobody walks right through the lens)
+      h.root.visible = !(this.goalShot > 0 && a !== m.lastScorer && Math.hypot(x - camPos.x, z - camPos.z) < 1.6);
       if (a.motion) h.applyPose(this.pose.lerp(a.motion.prev, a.motion.pose, al));
       const sel = a === m.controlled && m.humanTeam !== null && !this.cinematic && m.phase !== 'goal';
       h.setSelected(sel, m.autopilot ? 0xf7c948 : 0x19f5a4);
@@ -367,14 +369,7 @@ export class MatchView {
     const playDir = owner ? m.teams[owner.team].attackDir * (owner.isGK ? 0.4 : 1) : 0;
     const lead = new THREE.Vector3(playDir, 0, 0);
     if (m.phase === 'goal') { this.goalCamT += dt; this.wasGoal = true; } else if (this.wasGoal) { this.wasGoal = false; this.goalCamT = 0; this.rig.softBlend(1.4); }
-    if (m.phase === 'goal' && m.lastScorer && this.goalCamT > 0.9 && !this.cinematic) {
-      // on the pitch side of the scorer (they turn to face it for the finale, with the fans behind them)
-      const s = m.lastScorer; const sp = new THREE.Vector3(s.pos.x, 1.1, s.pos.z);
-      const L = m.pitch.length, W = m.pitch.width; const sc = m.pitch.futsal ? 0.7 : 1;
-      const inward = new THREE.Vector3(-s.pos.x * 0.35, 0, -s.pos.z).normalize(); const side = new THREE.Vector3(-inward.z, 0, inward.x);
-      const cam = sp.clone().addScaledVector(inward, 4.3 * sc).addScaledVector(side, 1.3 * sc).setY(1.55);
-      cam.x = THREE.MathUtils.clamp(cam.x, -L / 2 + 1, L / 2 - 1); cam.z = THREE.MathUtils.clamp(cam.z, -W / 2 + 1, W / 2 - 1);
-      this.rig.moveTo(dt, cam, sp.setY(0.95), 0.6, 0.9);
+    if (this.goalCamera(dt, time)) { /* the celebration, shot like television: see goalCamera */
     } else if (this.cinematic) this.rig.cinematic(dt, target, new THREE.Vector3(b.vx, 0, b.vz).normalize(), time);
     else if (this.freeKickCamera(dt, target)) { /* third person behind the free-kick taker */ }
     else if (this.cornerCamera(dt, new THREE.Vector3(bx, by, bz))) { /* behind the corner flag, looking across the box */ }
@@ -384,6 +379,75 @@ export class MatchView {
     this.sun.position.set(target.x - 40, 70, target.z - 50); this.sun.target.position.set(target.x, 0, target.z); this.sun.target.updateMatrixWorld();
     this.stadium.update(dt, time, this.stage.camera, m);
     this.weather.update(dt, this.stage.camera.position, time);
+  }
+
+  /** The celebration, cut like a broadcast: the wide shot as it goes in, then a long lens picking up the scorer's run,
+   *  a hard cut to a low close-up in front of him for the finale (sliding in toward the lens, or the leap shot from
+   *  below), and a slow orbit round the huddle when his team-mates get to him. Hard cuts between shots, smooth within
+   *  them, a touch of hand-held drift on the close ones, and the lens set so the framing holds whatever the distance. */
+  private goalShot = -1; private shotT = 0; private shotAnchor = new THREE.Vector3(); private shotDir = new THREE.Vector3(); private shotSide = 1;
+  private goalCamera(dt: number, time: number): boolean {
+    const m = this.match; const s = m.lastScorer; const c = m.celebration;
+    if (m.phase !== 'goal' || !s || !c || c.scorer !== s || this.cinematic) { this.goalShot = -1; return false; }
+    const want = this.goalCamT < 1.1 ? 0 : c.stage === 'run' ? 1 : c.stage === 'finale' ? 2 : 3;
+    // (every shot holds long enough to read: no flicker of cuts when one stage follows hard on another)
+    const shot = this.goalShot > 0 && want > this.goalShot && this.shotT < 0.75 ? this.goalShot : want;
+    if (shot === 0) return false; // the broadcast camera, as the net bulges
+    const L = m.pitch.length / 2 - 0.6, W = m.pitch.width / 2 - 0.6; const sc = m.pitch.futsal ? 0.8 : 1;
+    const cam = this.stage.camera; const portrait = cam.aspect < 1;
+    const base = (cam.userData.baseFov as number | undefined) ?? cam.fov;
+    // a lens that shows `frame` metres of height at distance d (more in portrait, where the picture is narrow)
+    const lens = (d: number, frame: number) => THREE.MathUtils.clamp((2 * Math.atan((frame * (portrait ? 1.5 : 1)) / (2 * d)) * 180) / Math.PI / base, 0.22, 1.1);
+    const sp = new THREE.Vector3(s.pos.x, 0, s.pos.z); const face = new THREE.Vector3(c.face.x, 0, c.face.z).normalize();
+    const cut = shot !== this.goalShot;
+    if (cut) {
+      this.goalShot = shot; this.shotT = 0; this.shotSide = Math.random() < 0.5 ? -1 : 1;
+      if (shot === 1) {
+        // (alongside his run, on the in-field side: he's heading for the corner, so there's no room in front of him)
+        const run = new THREE.Vector3(c.spot.x - s.pos.x, 0, c.spot.z - s.pos.z); if (run.lengthSq() < 1) run.set(s.vel.x, 0, s.vel.z); run.normalize();
+        const perp = new THREE.Vector3(-run.z, 0, run.x); if (perp.dot(face) < 0) perp.negate();
+        this.shotDir.copy(run); this.shotAnchor.copy(perp);
+      }
+      if (shot === 2) {
+        // (sliding: frame where he'll stop, so he comes in toward the lens rather than through it)
+        const v = Math.hypot(s.vel.x, s.vel.z); const slide = c.style === 'slide';
+        this.shotAnchor.copy(sp); if (slide && v > 1) this.shotAnchor.add(new THREE.Vector3(s.vel.x / v, 0, s.vel.z / v).multiplyScalar(Math.min(9, (v * v) / 8.4)));
+      }
+      if (shot !== 1) this.shotDir.copy(face);
+    }
+    this.shotT += dt; const t = this.shotT;
+    const pos = new THREE.Vector3(), look = new THREE.Vector3(); let frame = 3, smooth = 0.5;
+    if (shot === 1) {
+      // the long lens tracking alongside him as he wheels away, a step ahead of him
+      pos.copy(sp).addScaledVector(this.shotDir, 3.5 * sc).addScaledVector(this.shotAnchor, 9 * sc).setY(1.7);
+      look.set(s.pos.x + s.vel.x * 0.12, 1.05, s.pos.z + s.vel.z * 0.12);
+      frame = 3.6; smooth = 0.3;
+    } else if (shot === 2) {
+      // low, in front of him, pushing in slowly and drifting round
+      const slide = c.style === 'slide', leap = c.style === 'leap';
+      const a = this.shotSide * 0.38 + this.shotSide * t * 0.07; const d = slide ? 5 - Math.min(1, t / 3) * 0.8 : 4.6 - Math.min(1, t / 3) * 1.1;
+      const dir = this.shotDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+      const anchor = slide ? this.shotAnchor : sp;
+      pos.copy(anchor).addScaledVector(dir, d).setY(slide ? 0.7 : leap ? 0.85 : 1.15);
+      look.set(s.pos.x, slide ? 0.85 : leap ? 1.35 : 1.25, s.pos.z);
+      frame = slide ? 2.6 : 2.9; smooth = 0.35;
+    } else {
+      // round the huddle (and wider, with him, as they head back for the restart)
+      const back = c.stage === 'back'; const a = this.shotSide * (0.95 + t * 0.12);
+      const dir = this.shotDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+      pos.copy(sp).addScaledVector(dir, back ? 8.5 : 6.2).setY(back ? 3 : 2.3);
+      look.set(s.pos.x, c.style === 'slide' && !back ? 0.8 : 1.05, s.pos.z);
+      frame = back ? 5.5 : 4.2; smooth = 0.6;
+    }
+    pos.x = THREE.MathUtils.clamp(pos.x, -L, L); pos.z = THREE.MathUtils.clamp(pos.z, -W, W);
+    // hand-held: the slight, slow drift of a camera on a shoulder
+    const hh = shot === 3 ? 0.6 : 1;
+    pos.x += Math.sin(time * 1.3) * 0.05 * hh; pos.y += Math.sin(time * 1.7 + 1) * 0.035 * hh; pos.z += Math.cos(time * 1.1) * 0.05 * hh;
+    look.x += Math.sin(time * 0.9 + 2) * 0.03 * hh; look.y += Math.sin(time * 1.45) * 0.02 * hh;
+    if (cut) this.rig.cutTo(pos, look); else this.rig.moveTo(dt, pos, look, smooth);
+    // (the lens follows the real distance, so the framing holds through the push-ins and pans)
+    this.rig.setZoom(lens(cam.position.distanceTo(look), frame));
+    return true;
   }
 
   /** Play back the last goal: from a few seconds before it, side-on and following the ball, then (as the shot goes
@@ -434,7 +498,7 @@ export class MatchView {
     let cam: THREE.Vector3, look: THREE.Vector3;
     if (shot === 0) { cam = new THREE.Vector3(bx - r.side * 9 * sc, 5.5 * sc + 1.5, Math.max(-W / 2 - 6, bz - 15 * sc)); look = ball.clone().setY(Math.max(0.6, by * 0.6)); }
     else { cam = new THREE.Vector3(r.side * (L / 2 + 10 * sc), 3.6 * sc + 1, THREE.MathUtils.clamp(bz * 0.35 + 3 * sc, -W / 2, W / 2)); look = ball.clone().setY(Math.max(0.8, by)); }
-    if (shot !== r.shot) { r.shot = shot; this.rig.cutTo(cam, look); }
+    if (shot !== r.shot) { r.shot = shot; this.rig.cutTo(cam, look); this.rig.setZoom(shot === 1 ? 0.7 : 0.8); }
     this.rig.moveTo(dt, cam, look, 0.25, shot === 1 ? 0.7 : 0.8);
     m.controlBasis = groundBasis(this.stage.camera);
     this.stadium.update(dt, time, this.stage.camera);

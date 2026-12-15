@@ -180,6 +180,8 @@ export class CameraRig {
     this.apply(p, l, dt);
   }
 
+  /** Change lens at once (base × factor), for a hard cut to a new shot. */
+  setZoom(factor: number) { this.zoom = factor; this.zoomV.v = 0; this.camera.fov = this.baseFov * factor; this.camera.updateProjectionMatrix(); }
   /** Ease the field of view toward base × factor. */
   private zoomTo(factor: number, dt: number, smoothTime: number) {
     this.zoom = smoothDamp(this.zoom, factor, this.zoomV, smoothTime + 0.6 * Math.min(1, this.blend / 1.2), 0.6, dt);

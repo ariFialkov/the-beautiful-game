@@ -220,7 +220,24 @@ Settling reports the result shown and collects the round from the platform; leav
 - **Cards:** a reckless foul (a slide, especially from behind) gets a yellow card; a second yellow is a red. A slide that brings down an attacker through on goal with only the keeper to beat (the last man) is a straight red, and a very reckless one sometimes is too. The card is shown on screen and pops up in 3D over the offender. A booked player's name tag turns yellow with a small card beside it, and a player sent off walks to the touchline: his side plays on a man down, with a red card marked by the team's name on the scoreboard.
 - **Stoppage time:** at the end of each half the fourth official's board goes up: one to three minutes at half time (one more if an attack is building), two to five at full time (one more if the result is still open; one to three in futsal). It's shown next to the clock and announced, and the half lasts that long (the first half can run on a moment to finish a move).
 - **Kick-offs:** both sides line up in their own halves, the defending side outside the centre circle, and nobody moves until the ball is played. Taking it yourself, press pass as soon as the whistle goes; bots play it a moment after.
-- **Goals:** the scorer wheels away toward the corner flag and finishes with a knee slide (on the knees, leaning back with the arms flung wide), a double fist pump and roar, a jumping punch at the sky, or an airplane run; team-mates chase after them and mob them, and the other side stands with hands on heads or hips, or bent over. The camera comes round in front of the scorer.
+- **Goals:** the scorer wheels away toward the nearer corner flag and finishes with one of eight celebrations, each a keyframed performance with anticipation, a held pose and follow-through:
+  - a **knee slide**: on the knees, leaning back, arms flung wide (where the run is long enough and the surface lets him slide);
+  - a **roar**: crouched, fists clenched, then up with flexed arms;
+  - a **jumping punch** at the sky, the landing taken in the legs;
+  - an **airplane** run, banking into the turns;
+  - **pointing to the sky** with both hands;
+  - a hand cupped to the ear to **hush the crowd**;
+  - a hand on the **badge**, the other pointing at the fans;
+  - arms spread **wide**, soaking it in.
+
+  Throughout he breathes hard, his weight shifts, and his head looks round at the crowd. Team-mates chase after him, arms up or pointing, and join a huddle: the nearest wrap their arms round his shoulders (down over him if he's on his knees), he puts his arms round them, and the group bounces together. The others clap or roar at the edge. Then they jog back for the restart. The keeper punches the air out at the edge of his box, and the other side stands with hands on heads or hips, bent over, or (the keeper) down on his haunches.
+  - **The camera** cuts it like a broadcast, with widescreen bars sliding in:
+    1. the wide shot as the ball goes in;
+    2. a long-lens tracking shot alongside the scorer's run;
+    3. a hard cut to a low close-up in front of him for the finish (sliding in toward the lens, or the leap shot from below), pushing in slowly and drifting round;
+    4. a slow orbit of the huddle.
+
+    The lens is set from the real distance so the framing holds through the moves. A slight hand-held drift keeps it alive, and anyone who wanders onto the lens is kept out of the shot. Any button (Space on a keyboard) or a tap on "Skip" cuts the celebration short, on to the replay.
 - **Instant replay:** after the celebration, the goal is replayed from a few seconds before: side-on following the build-up, then behind the goal in slow motion for the finish. Any button (or a tap) skips it. It's played from a recording of everything as it was drawn (positions, every pose, the ball), so it's exactly what happened.
 - **Goalkeeper:** aim a pass back at your keeper and he's a ready outlet (the 12th man). With the ball (a catch, a back pass, a goal kick) you control him.
   - **In his hands:** he can walk with it (inside the box). Pass rolls it out along the floor, cross throws it overarm, shoot drop-kicks it upfield (held for distance), and through ball drops it at his feet to play it like an outfield player.

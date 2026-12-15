@@ -74,10 +74,12 @@ export class MatchScreen implements Screen {
       <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="controls-hint"></div>
       <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div>
+      <div class="letterbox top"></div><div class="letterbox bottom"><span class="skip"></span></div>
       <div class="pausebtn"></div>`;
     hud.querySelector('.pausebtn')!.appendChild(button('II', 'small', () => this.togglePause()));
     this.minimap = new Minimap(match, [hk.primary, ak.primary]); hud.appendChild(this.minimap.el);
     hud.querySelector('.replay-tag')!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.view.endReplay(); });
+    hud.querySelector('.letterbox.bottom .skip')!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.match.skipCelebration(); });
     this.banner = hud.querySelector('.banner')!; this.toast = hud.querySelector('.toast')!; this.power = hud.querySelector('.power')!;
     root.appendChild(hud);
     const showTouch = state.settings.showTouch === 'on' || (state.settings.showTouch === 'auto' && isTouchDevice());
@@ -136,7 +138,10 @@ export class MatchScreen implements Screen {
 
   private replayDue = false;
   private replayDone() { this.hud.classList.remove('replaying'); this.match.setPaused(this.paused); audio.whistle(); }
-  private updateSkipHint() { const l = input.buttonLabels(); (this.hud.querySelector('.replay-tag .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Tap to skip' : 'Space / Esc to skip'; }
+  private updateSkipHint() {
+    const l = input.buttonLabels(); (this.hud.querySelector('.replay-tag .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Tap to skip' : 'Space / Esc to skip';
+    (this.hud.querySelector('.letterbox .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Skip ›' : 'Space to skip';
+  }
 
   private frame(dt: number, time: number) {
     const m = this.match;
@@ -147,6 +152,10 @@ export class MatchScreen implements Screen {
       return;
     }
     if (input.pause.justPressed && !this.ended) this.togglePause();
+    // the celebration: shot in widescreen, and any button cuts it short (on to the replay)
+    const celeb = m.phase === 'goal' && !!m.celebration && !this.paused;
+    if (celeb !== this.hud.classList.contains('celebrating')) { this.hud.classList.toggle('celebrating', celeb); if (celeb) this.updateSkipHint(); }
+    if (celeb && (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed)) m.skipCelebration();
     if (!this.paused) m.update(dt, input);
     this.view.frame(dt, time);
     // what the scoreline stands for right now, told to the platform whenever it changes (your side ahead: the round

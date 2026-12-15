@@ -188,6 +188,15 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: 0.02em; margin: 0
 .hud .card-pop div { display: flex; flex-direction: column; gap: 3px; }
 .hud .card-pop b { font-family: var(--font-display); font-size: 15px; letter-spacing: 0.14em; color: #fff; }
 .hud .card-pop small { font-size: 12px; color: rgba(255,255,255,0.75); }
+/* the celebration in widescreen: bars slide in, the radar and hints step aside */
+.hud .letterbox { position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height 0.45s cubic-bezier(.3,.7,.3,1); overflow: hidden; }
+.hud .letterbox.top { top: 0; } .hud .letterbox.bottom { bottom: 0; }
+.hud.celebrating .letterbox { height: 9vh; }
+.hud .letterbox .skip { position: absolute; right: calc(18px + var(--safe-r, 0px)); top: 50%; transform: translateY(-50%); font-family: var(--font-display); font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(255,255,255,0.6); pointer-events: auto; cursor: pointer; padding: 8px 4px; }
+.hud .minimap, .hud .controls-hint, .hud .stake-tag { transition: opacity 0.3s; }
+.hud.celebrating .minimap, .hud.celebrating .controls-hint, .hud.celebrating .stake-tag { opacity: 0; }
+.hud .scoreboard { transition: top 0.45s cubic-bezier(.3,.7,.3,1); }
+.hud.celebrating .scoreboard { top: calc(9vh + 8px); }
 .hud .minimap { position: absolute; left: 50%; bottom: calc(26px + var(--safe-b)); transform: translateX(-50%); pointer-events: none; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.35)); }
 .hud .minimap.top { left: calc(10px + var(--safe-l)); top: calc(46px + var(--safe-t)); bottom: auto; transform: none; }
 .hud .pen-panel { position: absolute; left: 50%; bottom: calc(76px + var(--map-h, 0px) + var(--safe-b)); transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }

@@ -38,6 +38,116 @@ const newTargets = (): Targets => ({
   arm: { L: { x: 0, y: 0, z: 0, elbow: 0, ik: null, ikW: 0 }, R: { x: 0, y: 0, z: 0, elbow: 0, ik: null, ikW: 0 } },
 });
 
+/** A celebration pose: the hips' drop (× height), pelvis pitch / roll, spine pitch / roll / twist, head pitch / yaw
+ *  (radians; pitch forward is +, so the head thrown back is -), and the main and other arm as [raise (−3 straight up),
+ *  out to the side, elbow bend, twist]. Mirrored for a left-sided player. */
+interface CPose { drop: number; pp: number; pr: number; sp: number; sr: number; sy: number; hp: number; hy: number; M: number[]; O: number[] }
+type CKey = Partial<CPose> & { t: number };
+const HANG = [0.12, 0.22, 0.35, 0];
+/** Ease between the keys either side of u (each key carries on what it doesn't change from the one before). */
+function sampleCeleb(keys: CPose[] & { t?: never } | (CPose & { t: number })[], u: number): CPose {
+  const ks = keys as (CPose & { t: number })[];
+  let i = 0; while (i < ks.length - 1 && ks[i + 1].t <= u) i++;
+  const a = ks[i], b = ks[Math.min(i + 1, ks.length - 1)];
+  const w = b === a ? 0 : ease((u - a.t) / (b.t - a.t));
+  const L = (p: number, q: number) => p + (q - p) * w;
+  return { drop: L(a.drop, b.drop), pp: L(a.pp, b.pp), pr: L(a.pr, b.pr), sp: L(a.sp, b.sp), sr: L(a.sr, b.sr), sy: L(a.sy, b.sy), hp: L(a.hp, b.hp), hy: L(a.hy, b.hy),
+    M: a.M.map((v, j) => L(v, b.M[j] ?? 0)), O: a.O.map((v, j) => L(v, b.O[j] ?? 0)) };
+}
+function celebKeys(keys: CKey[]): (CPose & { t: number })[] {
+  let prev: CPose & { t: number } = { t: 0, drop: 0, pp: 0, pr: 0, sp: 0, sr: 0, sy: 0, hp: 0, hy: 0, M: HANG, O: HANG };
+  return keys.map((k) => (prev = { ...prev, ...k, M: k.M ?? prev.M, O: k.O ?? prev.O }));
+}
+const FIST_UP = [-0.4, 1.4, 2.0, 0.6], ROAR_DOWN = [0.3, 0.35, 1.95], OPEN = [-0.3, 0.9, 0.3, -0.7], V_UP = [-2.6, 0.6, 0.15], SKY = [-2.95, 0.22, 0.04];
+const BADGE = [-0.6, -0.2, 2.1, -0.5], BADGE_OFF = [-0.75, -0.25, 1.85, -0.5], EAR = [-0.6, 1.2, 2.65, 0.75];
+/** Each celebration's moment, from the instant he arrives (seconds). */
+const CELEB: Record<string, (CPose & { t: number })[]> = {
+  // a double fist pump, down to the hips, crouched and roaring; then up, chest out, fists clenched; then arms open
+  pump: celebKeys([
+    { t: 0, drop: 0.08, sp: 0.15, hp: -0.1, M: [-1.35, 0.45, 2.3], O: [0.1, 0.45, 1.3] },
+    { t: 0.22, drop: 0.1, sp: 0.4, hp: 0.05, M: ROAR_DOWN, O: [0.25, 0.5, 1.5] },
+    { t: 0.42, drop: 0.07, sp: 0.28, M: [-1.2, 0.45, 2.3] },
+    { t: 0.62, drop: 0.11, sp: 0.42, hp: 0.05, M: ROAR_DOWN },
+    { t: 0.95, drop: 0.06, sp: -0.22, hp: -0.45, M: FIST_UP, O: FIST_UP },
+    { t: 1.5, drop: 0.05, sp: -0.3, hp: -0.55, sr: 0.08, M: [-0.45, 1.45, 2.15, 0.65], O: [-0.35, 1.35, 1.95, 0.55] },
+    { t: 1.95, drop: 0.03, sp: -0.12, hp: -0.25, sr: 0, M: OPEN, O: OPEN },
+  ]),
+  // the dip, the jump with a punch at the sky (see celebFeet for the legs), the landing, then arms up in a V
+  leap: celebKeys([
+    { t: 0, drop: 0.12, sp: 0.42, hp: 0.1, M: [0.55, 0.3, 0.7], O: [0.55, 0.3, 0.7] },
+    { t: 0.2, drop: 0.1, sp: 0.1, hp: -0.2, M: [-2.0, 0.25, 1.2], O: [-0.9, 0.45, 1.3] },
+    { t: 0.46, drop: 0, sp: -0.18, hp: -0.55, M: [-3.05, 0.1, 0.0], O: [-0.3, 0.7, 1.7] },
+    { t: 0.74, drop: 0.14, sp: 0.32, hp: -0.1, M: [-1.6, 0.4, 2.0], O: [0.1, 0.5, 1.3] },
+    { t: 1.0, drop: 0.05, sp: -0.2, hp: -0.5, M: V_UP, O: V_UP },
+    { t: 1.6, drop: 0.04, sp: -0.28, hp: -0.55, M: FIST_UP, O: FIST_UP },
+    { t: 2.0, drop: 0.03, sp: -0.1, hp: -0.25, M: OPEN, O: OPEN },
+  ]),
+  // on his knees and sliding: leaning back, arms flung wide and up, head back; then sat up, fists clenched, roaring
+  slide: celebKeys([
+    { t: 0, pp: -0.15, sp: -0.35, hp: -0.4, M: [-1.8, 1.15, 0.2], O: [-1.8, 1.15, 0.2] },
+    { t: 0.5, pp: -0.25, sp: -0.62, hp: -0.6, M: [-2.35, 1.05, 0.12], O: [-2.35, 1.05, 0.12] },
+    { t: 1.15, pp: -0.2, sp: -0.55, hp: -0.55, M: [-2.4, 0.95, 0.1], O: [-2.4, 0.95, 0.1] },
+    { t: 1.5, pp: 0, sp: 0.05, hp: -0.35, M: FIST_UP, O: FIST_UP },
+    { t: 1.72, sp: 0.3, hp: -0.1, M: ROAR_DOWN, O: ROAR_DOWN },
+    { t: 1.95, sp: -0.15, hp: -0.5, M: FIST_UP, O: FIST_UP },
+    { t: 2.3, sp: -0.05, hp: -0.3, M: OPEN, O: OPEN },
+  ]),
+  // the aeroplane comes in to land: arms still out, then both pointing up at the sky
+  plane: celebKeys([
+    { t: 0, sp: -0.1, sr: 0.12, hp: -0.2, M: [-0.1, 1.45, 0.1], O: [-0.1, 1.45, 0.1] },
+    { t: 0.45, sp: -0.1, sr: -0.05, hp: -0.3, M: [-0.25, 1.5, 0.1], O: [-0.25, 1.5, 0.1] },
+    { t: 0.95, sp: -0.22, sr: 0, hp: -0.6, M: SKY, O: SKY },
+    { t: 1.7, sp: -0.25, hp: -0.65, M: [-2.85, 0.3, 0.1], O: [-2.85, 0.3, 0.1] },
+    { t: 2.1, sp: -0.1, hp: -0.3, M: OPEN, O: OPEN },
+  ]),
+  // pointing up to the sky with both hands, looking up; a kiss of the fingers; pointing up again
+  sky: celebKeys([
+    { t: 0, drop: 0.03, sp: -0.05, hp: -0.3, M: [-2.2, 0.3, 0.6], O: [-1.6, 0.35, 0.8] },
+    { t: 0.4, sp: -0.25, hp: -0.75, M: SKY, O: SKY },
+    { t: 1.2, sp: -0.3, hp: -0.8, M: [-2.9, 0.28, 0.06], O: [-2.9, 0.28, 0.06] },
+    { t: 1.45, sp: 0, hp: -0.1, M: [-1.55, -0.05, 2.55], O: [-0.5, 0.4, 1.0] },
+    { t: 1.75, sp: -0.25, hp: -0.7, M: SKY, O: [-2.4, 0.4, 0.2] },
+    { t: 2.2, sp: -0.1, hp: -0.3, M: OPEN, O: OPEN },
+  ]),
+  // a hand cupped to his ear at the fans, turned toward them, the other arm out: louder! then both arms waving them on
+  ear: celebKeys([
+    { t: 0, drop: 0.03, sy: 0.15, hy: 0.3, M: EAR, O: [-0.4, 1.1, 0.4] },
+    { t: 0.35, drop: 0.05, sp: 0.12, pr: 0.06, sy: 0.4, hy: 0.7, hp: 0.05, M: [-0.65, 1.25, 2.7, 0.8], O: [-0.35, 1.25, 0.3] },
+    { t: 1.1, drop: 0.05, sp: 0.15, pr: 0.08, sy: 0.45, hy: 0.75, M: [-0.65, 1.25, 2.7, 0.8], O: [-0.35, 1.25, 0.3] },
+    { t: 1.4, drop: 0.05, sp: -0.15, pr: 0, sy: 0, hy: 0, hp: -0.35, M: [-2.3, 0.8, 1.3], O: [-2.3, 0.8, 1.3] },
+    { t: 1.65, M: [-2.85, 0.6, 0.4], O: [-2.85, 0.6, 0.4] },
+    { t: 1.9, M: [-2.3, 0.8, 1.3], O: [-2.3, 0.8, 1.3] },
+    { t: 2.15, sp: -0.1, hp: -0.25, M: OPEN, O: OPEN },
+  ]),
+  // two thumps of the badge (his hand to his chest), pointing to the fans; then arms up
+  badge: celebKeys([
+    { t: 0, drop: 0.03, sp: 0.05, hp: -0.1, sy: -0.1, M: BADGE, O: [-1.35, 0.85, 0.12] },
+    { t: 0.22, sp: -0.08, M: BADGE_OFF },
+    { t: 0.4, sp: 0.05, M: BADGE },
+    { t: 0.58, sp: -0.08, M: BADGE_OFF },
+    { t: 0.8, sp: -0.15, hp: -0.4, M: BADGE },
+    { t: 1.4, sp: -0.2, hp: -0.45, sy: 0, M: BADGE, O: [-1.5, 0.8, 0.1] },
+    { t: 1.75, sp: -0.25, hp: -0.55, M: V_UP, O: V_UP },
+    { t: 2.2, sp: -0.1, hp: -0.3, M: OPEN, O: OPEN },
+  ]),
+  // arms spread wide, chest out, soaking it up, turning slowly to take it in; then beckoning them on
+  wide: celebKeys([
+    { t: 0, drop: 0.02, sp: -0.1, hp: -0.2, M: [-0.35, 1.3, 0.3, -0.6], O: [-0.35, 1.3, 0.3, -0.6] },
+    { t: 0.5, sp: -0.3, hp: -0.45, sy: 0.18, M: [-0.45, 1.4, 0.2, -0.8], O: [-0.45, 1.4, 0.2, -0.8] },
+    { t: 1.2, sp: -0.32, hp: -0.45, sy: -0.18, M: [-0.45, 1.4, 0.2, -0.8], O: [-0.45, 1.4, 0.2, -0.8] },
+    { t: 1.5, sp: -0.15, hp: -0.3, sy: 0, M: [-0.9, 1.35, 1.1], O: [-0.9, 1.35, 1.1] },
+    { t: 1.7, M: [-0.4, 1.35, 0.4], O: [-0.4, 1.35, 0.4] },
+    { t: 1.9, M: [-0.9, 1.35, 1.1], O: [-0.9, 1.35, 1.1] },
+    { t: 2.2, M: OPEN, O: OPEN },
+  ]),
+};
+/** The run away, before his moment: what the arms are doing at a sprint (undefined: the stride's own arm swing). */
+const CELEB_RUN: Record<string, { M?: number[]; O?: number[]; swing?: number; hp?: number }> = {
+  slide: { hp: -0.2 }, plane: {}, pump: { M: [-1.6, 0.25, 0.1], swing: 0.1, hp: -0.25 }, leap: { M: [-2.75, 0.2, 0.15], swing: 0.12, hp: -0.3 },
+  sky: { M: [-2.8, 0.22, 0.08], O: [-2.8, 0.22, 0.08], swing: 0.08, hp: -0.4 }, ear: { M: EAR, hp: -0.15 },
+  badge: { M: BADGE, swing: 0.04, hp: -0.2 }, wide: { M: [-0.4, 1.3, 0.3, -0.6], O: [-0.4, 1.3, 0.3, -0.6], swing: 0.06, hp: -0.25 },
+};
+
 /** Procedural motion for one player: a planted-foot running gait with balance, plus actions driven by IK targets.
  *  It runs inside the simulation so the colliders used for ball contact are exactly the limbs that are drawn. */
 export class Motion {
@@ -148,7 +258,7 @@ export class Motion {
       }
     }
     const kickHold = !!kick && !this.kickRel;
-    const frozen = atype === 'skill' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'header' || (atype === 'celebrate' && (act!.data?.style === 2 || ((act!.data?.style === 'slide' || act!.data?.style === 'leap') && act!.data?.ft >= 0)));
+    const frozen = atype === 'skill' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'header' || (atype === 'celebrate' && (act!.data?.style === 2 || ((act!.data?.style === 'slide' || act!.data?.style === 'leap') && act!.data?.ft >= 0 && !(act!.data?.backT > 0.45))));
     // A planted foot the body has run away from (he sped up, or cut, after it was put down) comes off sooner: the
     // stride quickens rather than the leg being dragged.
     let hurry = 1;
@@ -559,64 +669,7 @@ export class Motion {
         break;
       }
       case 'celebrate': {
-        // (showcase poses pass a numbered style: a finished celebration)
-        const legacy = typeof d.style === 'number';
-        const role: string = d.role ?? 'scorer';
-        const style: string = legacy ? ['plane', 'pump', 'slide', 'leap'][d.style % 4] : d.style ?? 'pump';
-        const ft: number = legacy ? 0 : d.ft ?? -1; const u = ft >= 0 ? t - ft : -1; const tt = this.time;
-        const arm = (s: Side, ax: number, az: number, el: number, k = 1) => { const ar = T.arm[s]; ar.x = lerp(ar.x, ax, k); ar.z = lerp(ar.z, sideSign(s) * az, k); ar.elbow = lerp(ar.elbow, el, k); ar.ik = null; ar.ikW = 0; };
-        const main: Side = act.dir > 0 ? 'R' : 'L'; const off: Side = main === 'R' ? 'L' : 'R';
-        if (role === 'scorer') {
-          if (u < 0) {
-            // the run away: arms already going
-            if (style === 'plane') { arm('L', -0.1, 1.45, 0.08); arm('R', -0.1, 1.45, 0.08); }
-            else if (style === 'leap') { arm(main, -2.75, 0.15, 0.12); T.headPitch = lerp(T.headPitch, -0.3, 0.6); }
-            else if (style === 'slide') { arm('L', -1.0 + Math.sin(tt * 9) * 0.3, 0.85, 0.5); arm('R', -1.0 - Math.sin(tt * 9) * 0.3, 0.85, 0.5); T.headPitch = lerp(T.headPitch, -0.2, 0.5); }
-            else { arm(main, -1.9, 0.35, 2.2); T.headPitch = lerp(T.headPitch, -0.25, 0.5); }
-            break;
-          }
-          if (style === 'slide') {
-            // down on the knees and sliding, leaning back, arms flung wide; then fists clenched, roaring
-            const k = ease(u / 0.2);
-            T.pelvis.y = lerp(T.pelvis.y, 0.5 * h, k); T.pelvis.z -= 0.05 * h * k;
-            for (const s of ['L', 'R'] as Side[]) { const f = T.foot[s]; f.pos.lerp(this.v6.set(x - fw.x * 0.43 * h + lw.x * sideSign(s) * 0.13 * h, this.body.ankleHeight, z - fw.z * 0.43 * h + lw.z * sideSign(s) * 0.13 * h), k); f.pitch = lerp(f.pitch, -1.45, k); }
-            const back = u < 1.4 ? 1 : Math.max(0.35, 1 - (u - 1.4) * 0.8);
-            T.pPitch = lerp(T.pPitch, -0.25 * back, k); T.sPitch = lerp(T.sPitch, -0.55 * back, k); T.headPitch = lerp(T.headPitch, -0.55 * back, k);
-            if (u < 1.4) { arm('L', -2.2, 1.05, 0.15, k); arm('R', -2.2, 1.05, 0.15, k); }
-            else { const p = 0.5 + 0.5 * Math.sin((u - 1.4) * 9); arm('L', -1.35 - p * 0.3, 0.75, 2.1); arm('R', -1.35 - p * 0.3, 0.75, 2.1); T.sPitch = lerp(T.sPitch, 0.1, 0.5); }
-          } else if (style === 'pump') {
-            // feet planted wide, knees bent, two hard fist pumps down to the hip, then the roar with both fists clenched
-            const k = ease(u / 0.15);
-            T.pelvis.y -= 0.12 * h * k; T.sPitch = lerp(T.sPitch, 0.3, k); T.headPitch = lerp(T.headPitch, -0.3, k);
-            const pumps = u < 1.1; const ph = (u % 0.55) / 0.55; const pull = ph < 0.35 ? ease(ph / 0.35) : 1 - ease((ph - 0.35) / 0.65);
-            if (pumps) { arm(main, lerp(-2.3, -0.45, pull), 0.3, lerp(2.3, 1.5, pull)); arm(off, 0.35, 0.55, 0.6); T.sPitch += 0.15 * pull; T.pelvis.y -= 0.04 * h * pull; }
-            else { const kk = ease((u - 1.1) / 0.25); arm('L', -1.25, 1.0, 2.2, kk); arm('R', -1.25, 1.0, 2.2, kk); T.sPitch = lerp(T.sPitch, -0.15, kk); T.headPitch = lerp(T.headPitch, -0.45, kk); }
-          } else if (style === 'leap') {
-            // a jump with a punch at the sky at the top, then arms up in a V
-            const jt = 0.62; const j = u < jt ? Math.sin(Math.PI * u / jt) : 0;
-            if (u < jt) {
-              T.pelvis.y += 0.4 * h * j;
-              for (const s of ['L', 'R'] as Side[]) { const f = T.foot[s]; f.pos.set(x - fw.x * 0.12 * h + lw.x * sideSign(s) * 0.11 * h, T.pelvis.y - (0.82 - 0.25 * j) * h, z - fw.z * 0.12 * h + lw.z * sideSign(s) * 0.11 * h); f.pitch = -0.7 * j; }
-              arm(main, lerp(-1.6, -3.05, j), 0.12, lerp(2.0, 0.0, j)); arm(off, -0.9, 0.5, 1.6); T.headPitch = -0.5 * j; T.sPitch = -0.2 * j;
-            } else { const kk = ease((u - jt) / 0.25); arm('L', -2.55, 0.55, 0.2, kk); arm('R', -2.55, 0.55, 0.2, kk); T.headPitch = lerp(T.headPitch, -0.45, kk); T.sPitch = lerp(T.sPitch, -0.2, kk); }
-          } else {
-            // the airplane run ends with both arms pointing to the sky
-            const kk = ease(u / 0.35); arm('L', lerp(-0.1, -2.85, kk), lerp(1.45, 0.3, kk), 0.1); arm('R', lerp(-0.1, -2.85, kk), lerp(1.45, 0.3, kk), 0.1); T.headPitch = lerp(T.headPitch, -0.55, kk);
-          }
-        } else if (role === 'mate') {
-          // running in with arms up, then arms round the scorer
-          if (d.near) { arm('L', -1.5, -0.05, 1.05, 0.6); arm('R', -1.5, -0.05, 1.05, 0.6); T.sPitch = lerp(T.sPitch, 0.2, 0.5); T.headPitch = lerp(T.headPitch, 0.1, 0.5); }
-          else if (t > (d.delay ?? 0)) { arm('L', -2.4, 0.55, 0.35); arm('R', -2.4, 0.55, 0.35); T.headPitch = lerp(T.headPitch, -0.2, 0.5); }
-        } else {
-          // dejected: hands on head, hands on hips, or bent over with hands on knees
-          const k = ease(t / 0.6); const v = d.variant ?? 0;
-          if (v === 0) { arm('L', -2.35, 1.05, 2.45, k); arm('R', -2.35, 1.05, 2.45, k); T.headPitch = lerp(T.headPitch, -0.35, k); }
-          else if (v === 1) { arm('L', 0.35, 0.8, 1.75, k); arm('R', 0.35, 0.8, 1.75, k); T.headPitch = lerp(T.headPitch, 0.55, k); }
-          else {
-            T.pelvis.y -= 0.14 * h * k; T.pPitch = lerp(T.pPitch, 0.45, k); T.sPitch = lerp(T.sPitch, 0.45, k); T.headPitch = lerp(T.headPitch, 0.1, k);
-            for (const s of ['L', 'R'] as Side[]) { const ar = T.arm[s]; ar.ik = V().set(x + fw.x * 0.28 * h + lw.x * sideSign(s) * 0.16 * h, 0.5 * h, z + fw.z * 0.28 * h + lw.z * sideSign(s) * 0.16 * h); ar.ikW = k; }
-          }
-        }
+        this.celebrate(T, act, x, z, fw, lw, h);
         break;
       }
       case 'throw': {
@@ -627,6 +680,139 @@ export class Motion {
       }
     }
     void dt;
+  }
+
+  /** A goal celebration, as timed keyframes (see CELEB): the body eases between them, and on top of that he breathes
+   *  hard, shifts his weight and looks about, so he's never a held pose. Team-mates run in with arms up and wrap their
+   *  arms round him in the huddle, bouncing together; the other side slumps. */
+  private celebrate(T: Targets, act: NonNullable<Agent['action']>, x: number, z: number, fw: THREE.Vector3, lw: THREE.Vector3, h: number) {
+    const d = act.data ?? {}; const t = act.t; const tt = this.time;
+    const legacy = typeof d.style === 'number'; // (showcase poses pass a numbered style: a finished celebration)
+    const role: string = d.role ?? 'scorer';
+    const style: string = legacy ? ['plane', 'pump', 'slide', 'leap'][d.style % 4] : d.style ?? 'pump';
+    const ft: number = legacy ? 1.6 : d.ft ?? -1; const u = ft >= 0 ? (legacy ? ft : t - ft) : -1;
+    const mir = act.dir > 0 ? 1 : -1; const main: Side = mir > 0 ? 'R' : 'L'; const off: Side = main === 'R' ? 'L' : 'R';
+    const seed = (this.agent.index + this.agent.team * 11) * 1.37;
+    const setArm = (s: Side, v: number[], k: number) => { const ar = T.arm[s]; ar.x = lerp(ar.x, v[0], k); ar.z = lerp(ar.z, sideSign(s) * v[1], k); ar.elbow = lerp(ar.elbow, v[2], k); ar.y = lerp(ar.y, sideSign(s) * (v[3] ?? 0), k); ar.ik = null; ar.ikW = 0; };
+    const body = (c: CPose, k: number) => {
+      T.pelvis.y -= c.drop * h * k; T.pPitch = lerp(T.pPitch, c.pp, k); T.pRoll = lerp(T.pRoll, c.pr * mir, k);
+      T.sPitch = lerp(T.sPitch, c.sp, k); T.sRoll = lerp(T.sRoll, c.sr * mir, k); T.sYaw = lerp(T.sYaw, c.sy * mir, k);
+      T.headPitch = lerp(T.headPitch, c.hp, k); T.headYaw = lerp(T.headYaw, c.hy * mir, k);
+      setArm(main, c.M, k); setArm(off, c.O, k);
+    };
+    // breathing hard, and a little life in the head and the weight (never a statue)
+    const alive = (k: number, pant = 1) => {
+      T.sPitch += Math.sin(tt * 7.2 + seed) * 0.03 * pant * k; T.pelvis.y += Math.sin(tt * 7.2 + seed) * 0.006 * h * pant * k;
+      T.headYaw += Math.sin(tt * 1.3 + seed) * 0.12 * k; T.headPitch += Math.sin(tt * 2.1 + seed * 2) * 0.04 * k;
+      T.pRoll += Math.sin(tt * 1.7 + seed) * 0.03 * k;
+    };
+    if (role === 'scorer') {
+      const stage: string = d.stage ?? 'finale';
+      if (u < 0) {
+        // the run away: a sprint, with the arms already telling you what's coming
+        const run = CELEB_RUN[style]; if (!run) return;
+        const k = ease(t / 0.45); const sw = Math.sin(tt * 9 + seed);
+        if (style === 'plane') { const bank = clamp(-this.sw.r * 1.6, -0.35, 0.35); T.sRoll += bank; T.pRoll += bank * 0.5; setArm('L', [-0.1 + sw * 0.08, 1.45, 0.1], k); setArm('R', [-0.1 - sw * 0.08, 1.45, 0.1], k); }
+        else { if (run.M) setArm(main, [run.M[0] + sw * (run.swing ?? 0), run.M[1], run.M[2], run.M[3] ?? 0], k); if (run.O) setArm(off, [run.O[0] - sw * (run.swing ?? 0), run.O[1], run.O[2], run.O[3] ?? 0], k); }
+        T.headPitch = lerp(T.headPitch, run.hp ?? -0.15, k);
+        return;
+      }
+      if (stage === 'back') {
+        // up and jogging back, still buzzing: a couple of claps
+        const bt = d.backT ?? 0; const k = 1 - ease(bt / 0.5);
+        if (k > 0) body(sampleCeleb(CELEB[style] ?? CELEB.pump, 99), k);
+        if (style === 'slide' || style === 'leap') this.celebFeet(T, style === 'slide' ? 'kneel' : 'stand', x, z, fw, lw, h, k, 0);
+        const cl = bt > 0.3 && bt < 1.5 ? Math.max(0, Math.sin((bt - 0.3) * 13)) : 0;
+        if (bt > 0.3 && bt < 1.5) for (const s2 of ['L', 'R'] as Side[]) { const ar = T.arm[s2]; ar.ik = V().set(x + fw.x * 0.32 * h + lw.x * sideSign(s2) * (0.03 + 0.12 * cl), 1.18 * h, z + fw.z * 0.32 * h + lw.z * sideSign(s2) * (0.03 + 0.12 * cl)); ar.ikW = 1; }
+        return;
+      }
+      const keys = CELEB[style] ?? CELEB.pump; const k = ease(u / 0.22);
+      const c = sampleCeleb(keys, u);
+      if (stage === 'mob' && !legacy) {
+        // in the huddle: arms round the team-mates who have him, all bouncing together
+        const mt = d.mobT ?? 0; const mk = ease(mt / 0.5);
+        const hug: CPose = { ...c, sp: style === 'slide' ? 0.15 : 0.12, hp: -0.25, sy: 0, sr: 0, M: [-1.35, 1.05, 1.1], O: [-1.35, 1.05, 1.1] };
+        const blend = (a2: number, b2: number) => lerp(a2, b2, mk);
+        const m2: CPose = { drop: blend(c.drop, style === 'slide' ? c.drop : 0.06), pp: blend(c.pp, hug.pp), pr: blend(c.pr, 0), sp: blend(c.sp, hug.sp), sr: blend(c.sr, 0), sy: blend(c.sy, 0), hp: blend(c.hp, hug.hp), hy: blend(c.hy, 0),
+          M: c.M.map((v, i) => blend(v, hug.M[i] ?? 0)), O: c.O.map((v, i) => blend(v, hug.O[i] ?? 0)) };
+        body(m2, k);
+        // (an arm round each team-mate who has hold of him, on that side)
+        for (const p of (d.hugAt ?? []) as { x: number; z: number }[]) {
+          const rx = p.x - x, rz = p.z - z; const s2: Side = rx * lw.x + rz * lw.z > 0 ? 'L' : 'R'; const l = Math.hypot(rx, rz) || 1;
+          const ar = T.arm[s2]; ar.ik = V().set(x + rx / l * Math.min(l, 0.75) + lw.x * sideSign(s2) * 0.05 * h, (style === 'slide' ? 1.05 : 1.36) * h, z + rz / l * Math.min(l, 0.75) + lw.z * sideSign(s2) * 0.05 * h); ar.ikW = mk;
+        }
+        if (style !== 'slide') T.pelvis.y += Math.max(0, Math.sin(tt * 7.5)) * 0.05 * h * mk * ((d.mob ?? 0) > 1 ? 1 : 0.4);
+      } else body(c, k);
+      alive(k, style === 'slide' && u < 1.3 ? 0.3 : 1);
+      if (style === 'slide') this.celebFeet(T, 'kneel', x, z, fw, lw, h, ease(u / 0.18), 0);
+      if (style === 'leap') {
+        // the jump: a dip, up with the knees tucked, the punch at the top, and the landing taken in the legs
+        const air = u > 0.2 && u < 0.72 ? Math.sin(Math.PI * (u - 0.2) / 0.52) : 0;
+        this.celebFeet(T, 'stand', x, z, fw, lw, h, ease(u / 0.15), air);
+      }
+      return;
+    }
+    if (role === 'mate') {
+      const k = ease((t - (d.delay ?? 0)) / 0.35);
+      if (d.hug && d.toward) {
+        // arms round him (round his shoulders; down over him if he's on his knees), leaning in, bouncing together
+        const tw = d.toward as { x: number; z: number }; const l = Math.hypot(tw.x, tw.z) || 1; const nx = tw.x / l, nz = tw.z / l;
+        const low = !!d.low; const reach = Math.min(l, 0.9);
+        T.sPitch = lerp(T.sPitch, low ? 0.55 : 0.28, 0.8); T.pelvis.y -= (low ? 0.2 : 0.03) * h; T.headPitch = lerp(T.headPitch, low ? 0.2 : 0.05, 0.8);
+        for (const s2 of ['L', 'R'] as Side[]) { const sg = sideSign(s2); const ar = T.arm[s2]; ar.ik = V().set(x + nx * reach + -nz * sg * 0.2 * h, (low ? 1.02 : 1.38) * h, z + nz * reach + nx * sg * 0.2 * h); ar.ikW = 1; }
+        T.pelvis.y += Math.max(0, Math.sin(tt * 7.5)) * 0.05 * h * (low ? 0 : 1);
+        return;
+      }
+      if (d.near) {
+        // at the edge of the huddle: arms up, or clapping him, roaring along
+        const sw = Math.sin(tt * 7 + seed);
+        if (seed % 2) { setArm('L', [-2.55 + sw * 0.12, 0.55, 0.35], k); setArm('R', [-2.55 - sw * 0.12, 0.55, 0.35], k); }
+        else { const cl = Math.max(0, Math.sin(tt * 11 + seed)); for (const s2 of ['L', 'R'] as Side[]) { const ar = T.arm[s2]; ar.ik = V().set(x + fw.x * 0.32 * h + lw.x * sideSign(s2) * (0.03 + 0.12 * cl), 1.25 * h, z + fw.z * 0.32 * h + lw.z * sideSign(s2) * (0.03 + 0.12 * cl)); ar.ikW = k; } }
+        T.headPitch = lerp(T.headPitch, -0.2, k); alive(k); return;
+      }
+      if (t > (d.delay ?? 0)) {
+        // running in: arms up, or pointing at him, shouting
+        const sw = Math.sin(tt * 8 + seed); const v = (this.agent.index + this.agent.team * 11) % 3;
+        if (v === 0) { setArm('L', [-2.5 + sw * 0.1, 0.5, 0.3], k); setArm('R', [-2.5 - sw * 0.1, 0.5, 0.3], k); }
+        else if (v === 1) { setArm(main, [-1.55, 0.25, 0.1], k); }
+        else { setArm(main, [-2.7 + sw * 0.15, 0.3, 0.4], k); }
+        T.headPitch = lerp(T.headPitch, -0.25, k);
+      }
+      return;
+    }
+    if (role === 'keeperJoy') {
+      const k = ease((t - 0.6) / 0.3); const p = 0.5 + 0.5 * Math.sin(t * 6);
+      setArm(main, [lerp(-1.4, -2.95, p), 0.3, lerp(2.1, 0.2, p)], k); setArm(off, [-1.2, 0.9, 2.1], k); T.headPitch = lerp(T.headPitch, -0.4, k); alive(k);
+      return;
+    }
+    // dejected: hands on head, hands on hips, bent over with hands on knees, or down on his haunches (a keeper)
+    const k = ease((t - 0.25) / 0.7); const v = d.variant ?? 0;
+    if (v === 0) { setArm('L', [-2.35, 1.05, 2.45], k); setArm('R', [-2.35, 1.05, 2.45], k); T.headPitch = lerp(T.headPitch, -0.3 + Math.sin(tt * 0.9 + seed) * 0.15, k); T.headYaw += Math.sin(tt * 1.6 + seed) * 0.25 * k; }
+    else if (v === 1) { setArm('L', [0.35, 0.8, 1.75], k); setArm('R', [0.35, 0.8, 1.75], k); T.headPitch = lerp(T.headPitch, 0.55, k); }
+    else if (v === 2) {
+      T.pelvis.y -= 0.14 * h * k; T.pPitch = lerp(T.pPitch, 0.45, k); T.sPitch = lerp(T.sPitch, 0.45, k); T.headPitch = lerp(T.headPitch, 0.1, k);
+      for (const s2 of ['L', 'R'] as Side[]) { const ar = T.arm[s2]; ar.ik = V().set(x + fw.x * 0.28 * h + lw.x * sideSign(s2) * 0.16 * h, 0.5 * h, z + fw.z * 0.28 * h + lw.z * sideSign(s2) * 0.16 * h); ar.ikW = k; }
+    } else {
+      T.pelvis.y -= 0.3 * h * k; T.pPitch = lerp(T.pPitch, 0.35, k); T.sPitch = lerp(T.sPitch, 0.55, k); T.headPitch = lerp(T.headPitch, 0.45, k);
+      for (const s2 of ['L', 'R'] as Side[]) { const ar = T.arm[s2]; ar.ik = V().set(x + fw.x * 0.3 * h + lw.x * sideSign(s2) * 0.13 * h, 0.38 * h, z + fw.z * 0.3 * h + lw.z * sideSign(s2) * 0.13 * h); ar.ikW = k; }
+    }
+    alive(k * 0.4, 0.5);
+  }
+
+  /** The legs for a celebration that leaves the stride: on his knees (sliding, shins flat on the turf), or a two-footed
+   *  stance, sprung off the ground by `air` (0..1) with the knees tucked up under him. */
+  private celebFeet(T: Targets, how: 'kneel' | 'stand', x: number, z: number, fw: THREE.Vector3, lw: THREE.Vector3, h: number, k: number, air: number) {
+    if (how === 'kneel') {
+      T.pelvis.y = lerp(T.pelvis.y, 0.5 * h, k); T.pelvis.z -= 0.05 * h * k;
+      for (const s of ['L', 'R'] as Side[]) { const f = T.foot[s]; f.pos.lerp(this.v6.set(x - fw.x * 0.43 * h + lw.x * sideSign(s) * 0.13 * h, this.body.ankleHeight, z - fw.z * 0.43 * h + lw.z * sideSign(s) * 0.13 * h), k); f.pitch = lerp(f.pitch, -1.45, k); }
+      return;
+    }
+    T.pelvis.y += 0.42 * h * air;
+    for (const s of ['L', 'R'] as Side[]) {
+      const f = T.foot[s]; const tuck = air * air;
+      f.pos.lerp(this.v6.set(x - fw.x * (0.04 + 0.2 * tuck) * h + lw.x * sideSign(s) * 0.12 * h, this.body.ankleHeight + air * 0.3 * h + tuck * 0.12 * h, z - fw.z * (0.04 + 0.2 * tuck) * h + lw.z * sideSign(s) * 0.12 * h), k);
+      f.pitch = lerp(f.pitch, -0.9 * tuck, k);
+    }
   }
 
   /** Build the pose from targets: pelvis/spine/head by angle, legs and (optionally) arms by IK - inside what hips,
