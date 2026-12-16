@@ -337,80 +337,104 @@ shootout.end|L|3|And they've won it on penalties!
 shootout.end|L|3|That's it! They win the shootout!
 
 # --- exchanges: the two voices trading, in the lulls ----------------------------------------------------------
-x.early.1|L|1|It's been a lively start.
-x.early.1|C|1|It has. Both teams want the ball, both teams want to play.
-x.early.2|L|1|Still feeling each other out, this.
-x.early.2|C|1|Yeah, nobody wants to make the first mistake.
+# The lead is Neil, the co-commentator Callum (both made up). A line can start with a cue saying how it comes in
+# after the line before it: [-0.2] starts 0.2 s before that one ends (talking over its last moment, the way a
+# reply comes "without missing a beat"), [0.3] leaves a 0.3 s pause, and [cut 0.8] cuts in 80% of the way through
+# it, the first voice giving way. Without a cue the turn comes after a quick, natural beat.
+x.early.1|L|1|It's been a lively start, Callum.
+x.early.1|C|1|[-0.15]It has. Both teams want the ball, both teams want to play.
+x.early.2|L|1|Still feeling each other out, this. What do you make of it so far?
+x.early.2|C|1|[-0.1]Yeah, nobody wants to make the first mistake, do they?
+x.early.2|L|1|[-0.05]Not in a game like this.
 x.early.3|L|1|Plenty of noise around the ground tonight.
-x.early.3|C|1|Fantastic atmosphere. The players will feed off that.
-x.goalless.1|L|1|Still goalless.
-x.goalless.1|C|1|It needs a moment of quality. One pass, one run, and it opens up.
+x.early.3|C|1|[-0.3]Oh, fantastic atmosphere. The players will feed off that.
+x.early.4|L|1|Bright start from both sides.
+x.early.4|C|1|[-0.1]Yeah, no feeling-out period here. Straight into it.
+x.early.4|L|1|[0.05]Long may it continue.
+x.early.5|L|1|They look sharp this evening, don't they, Callum?
+x.early.5|C|1|[-0.25]Raring to go. You could see it in the warm-up, and you can see it in the first few tackles.
+x.early.6|C|1|I was saying before the game, this lot don't like being pressed, and if you get in their faces early, you'll see the...
+x.early.6|L|1|[cut 0.82]Mistakes, yes.
+x.early.6|C|1|[-0.05]Mistakes! Exactly that.
+x.goalless.1|L|1|Still goalless. What's it going to take, Callum?
+x.goalless.1|C|1|[-0.05]A moment of quality. One pass, one run, and it opens up.
 x.goalless.2|L|1|Chances have been few and far between.
-x.goalless.2|C|1|Both defences on top. You've got to be patient in a game like this.
+x.goalless.2|C|1|[-0.2]Both defences on top. You've got to be patient in a game like this.
 x.goalless.3|L|1|Still waiting for that first goal.
-x.goalless.3|C|1|And whoever gets it, I think it'll change the whole game.
-x.level.1|L|1|Very little to separate them.
-x.level.1|C|1|No. It's finely balanced. Next goal is massive.
-x.level.2|L|1|It's anyone's game.
-x.level.2|C|1|It is, and that's what makes it so watchable.
-x.leading.1|L|1|One side in control now.
-x.leading.1|C|1|They're managing it well. Keeping the ball, making the other lot run.
-x.leading.2|L|1|Can the side behind find a way back?
-x.leading.2|C|1|They have to be braver. Get bodies into the box, take a few risks.
-x.leading.3|L|1|The pressure's mounting.
-x.leading.3|C|1|You can feel it. One goal and it's a different game.
-x.late.1|L|2|Into the closing stages now.
-x.late.1|C|1|Tired legs out there. Whoever's got the most left in the tank.
-x.late.2|L|2|The clock is ticking.
-x.late.2|C|1|This is where you find out about a team's character.
-x.general.1|L|1|Patient build-up.
-x.general.1|C|1|Good. Move it, move it, wait for the gap.
-x.general.2|L|1|They're pressing high.
-x.general.2|C|1|And it's working. They're forcing mistakes.
-x.general.3|L|1|Lot of the ball being played through the middle.
-x.general.3|C|1|That's where the space is. The full-backs are pushing on and leaving gaps.
-x.general.4|L|1|Bit of a lull in proceedings.
-x.general.4|C|1|Somebody needs to grab this game by the scruff of the neck.
-x.general.5|L|1|Good tempo to this game.
-x.general.5|C|1|Lovely to watch. Both teams committed to playing football.
-x.general.6|L|1|Interesting battle in the middle of the park.
-x.general.6|C|1|Yeah, that's where this is being won and lost. Whoever controls the tempo...
-x.general.6|L|1|Controls the game.
-x.general.7|L|1|They seem happy to let the other lot have the ball.
-x.general.7|C|1|Sit in, stay compact, and hit them on the break. It's a plan.
-x.general.8|L|1|Lots of chat between the players out there.
-x.general.8|C|1|Communication's so important. The best teams never stop talking.
-x.general.9|L|1|How are you seeing it so far?
-x.general.9|C|1|Honestly? I think there's more to come from both sides. They've not really clicked yet.
-x.general.10|L|1|The full-backs are getting forward at every opportunity.
-x.general.10|C|1|That's the modern game. But it leaves space in behind, and someone will exploit it.
-x.general.10|L|1|Something to keep an eye on.
-x.general.11|L|1|The referee letting things flow.
-x.general.11|C|1|Which I like. Nobody pays to watch free kicks.
-x.general.12|L|1|Not much in it.
-x.general.12|C|1|No. It might take a set piece, or a mistake, to separate them.
-x.general.13|L|1|A word on the conditions.
-x.general.13|C|1|Pitch looks superb. Ball's zipping across it. That suits the technical players.
+x.goalless.3|C|1|[-0.25]And whoever gets it, I think it'll change the whole game.
 x.goalless.4|L|1|No breakthrough yet.
-x.goalless.4|C|1|It'll come. One of these forwards will find a yard of space, and then it's down to the finish.
+x.goalless.4|C|1|[-0.15]It'll come. One of these forwards will find a yard of space, and then it's down to the finish.
 x.goalless.5|L|1|Keepers have had a quiet time of it.
-x.goalless.5|C|1|They have. Plenty of possession, not much penetration.
-x.goalless.5|L|1|Somebody needs to be brave.
+x.goalless.5|C|1|[-0.2]They have. Plenty of possession, not much penetration.
+x.goalless.5|L|1|[-0.1]Somebody needs to be brave.
+x.goalless.6|C|1|If I'm the manager, I'm telling my wide players, get to the byline, pull it back, because these centre-halves...
+x.goalless.6|L|1|[cut 0.8]Don't like it on the turn?
+x.goalless.6|C|1|[-0.1]Hate it. Absolutely hate it.
+x.level.1|L|1|Very little to separate them.
+x.level.1|C|1|[-0.2]No. It's finely balanced. Next goal is massive.
+x.level.2|L|1|It's anyone's game, Callum.
+x.level.2|C|1|[-0.25]It is, and that's what makes it so watchable.
 x.level.3|L|1|Back and forth, this.
-x.level.3|C|1|It's a proper game of football. You can't take your eyes off it.
+x.level.3|C|1|[-0.3]Oh, it's a proper game of football. You can't take your eyes off it.
 x.level.4|L|1|Who's going to blink first?
 x.level.4|C|1|I fancy whoever's got the stronger bench. Fresh legs will tell.
+x.leading.1|L|1|One side in control now.
+x.leading.1|C|1|[-0.2]They're managing it well. Keeping the ball, making the other lot run.
+x.leading.2|L|1|Can the side behind find a way back, do you think?
+x.leading.2|C|1|They can, but they have to be braver. Get bodies into the box, take a few risks.
+x.leading.3|L|1|The pressure's mounting.
+x.leading.3|C|1|[-0.25]You can feel it. One goal and it's a different game.
 x.leading.4|L|1|The side in front look comfortable.
-x.leading.4|C|1|They do. But a one-goal lead is never safe. One lapse, and it's gone.
-x.leading.5|L|1|Plenty of time for a response.
-x.leading.5|C|1|There is. But they need to start creating, and quickly.
-x.leading.5|L|1|The clock's their enemy now.
-x.leading.6|L|1|Is the game safe?
-x.leading.6|C|1|I wouldn't say that just yet. Football does funny things.
+x.leading.4|C|1|[-0.1]They do. But a lead is never safe. One lapse, and it's gone.
+x.leading.5|L|1|Still time for a response?
+x.leading.5|C|1|[-0.1]There is. But they need to start creating, and quickly.
+x.leading.5|L|1|[-0.1]The clock's their enemy now.
+x.leading.6|L|1|Is the game safe, Callum?
+x.leading.6|C|1|[-0.05]I wouldn't say that just yet. Football does funny things.
+x.late.1|L|2|Into the closing stages now.
+x.late.1|C|1|[-0.2]Tired legs out there. Whoever's got the most left in the tank.
+x.late.2|L|2|The clock is ticking.
+x.late.2|C|1|[-0.25]This is where you find out about a team's character.
 x.late.3|L|2|Can anyone find a winner?
 x.late.3|C|1|Somebody will have a chance. It's whether they've got the composure left to take it.
 x.late.4|L|2|Nerves jangling now.
-x.late.4|C|1|You can feel it in the stands. Every touch matters.
-x.early.4|L|1|Bright start from both sides.
-x.early.4|C|1|Yeah, no feeling-out period here. Straight into it.
-x.early.4|L|1|Long may it continue.
+x.late.4|C|1|[-0.3]You can feel it in the stands. Every touch matters.
+x.general.1|L|1|Patient build-up here.
+x.general.1|C|1|[-0.2]Good. Move it, move it, wait for the gap.
+x.general.2|L|1|They're pressing high, Callum.
+x.general.2|C|1|[-0.25]And it's working. They're forcing mistakes.
+x.general.3|L|1|Lot of the ball being played through the middle. Why's that, do you think?
+x.general.3|C|1|[-0.1]Well, that's where the space is. The full-backs are pushing on and leaving gaps.
+x.general.4|L|1|Bit of a lull in proceedings.
+x.general.4|C|1|[-0.2]Somebody needs to grab this game by the scruff of the neck.
+x.general.4|L|1|[-0.1]Couldn't agree more.
+x.general.5|L|1|Good tempo to this game.
+x.general.5|C|1|[-0.3]Lovely to watch. Both teams committed to playing football.
+x.general.6|L|1|Interesting battle in the middle of the park.
+x.general.6|C|1|[-0.1]Yeah, that's where this is being won and lost. Whoever controls the tempo...
+x.general.6|L|1|[-0.15]Controls the game.
+x.general.7|L|1|They seem happy to let the other lot have the ball.
+x.general.7|C|1|[-0.1]Sit in, stay compact, and hit them on the break. It's a plan, Neil.
+x.general.7|L|1|[0.05]Whether it's a good one, we'll find out.
+x.general.8|L|1|Lots of chat between the players out there.
+x.general.8|C|1|[-0.2]Communication's so important. The best teams never stop talking.
+x.general.8|L|1|[-0.1]A bit like us, then.
+x.general.8|C|1|[-0.15]Fair point, fair point.
+x.general.9|L|1|How are you seeing it so far, Callum?
+x.general.9|C|1|Honestly? I think there's more to come from both sides. They've not really clicked yet.
+x.general.10|L|1|The full-backs are getting forward at every opportunity.
+x.general.10|C|1|[-0.15]That's the modern game. But it leaves space in behind, and someone will exploit it.
+x.general.10|L|1|[-0.05]Something to keep an eye on.
+x.general.11|L|1|The referee letting things flow.
+x.general.11|C|1|[-0.25]Which I like. Nobody pays to watch free kicks.
+x.general.12|L|1|Not much in it.
+x.general.12|C|1|[-0.2]No. It might take a set piece, or a mistake, to separate them.
+x.general.13|L|1|A word on the conditions, Callum.
+x.general.13|C|1|[-0.1]Pitch looks superb. Ball's zipping across it. That suits the technical players.
+x.general.14|C|1|The thing about this system is, when it works it looks brilliant, but the moment you lose the ball in midfield, you've got...
+x.general.14|L|1|[cut 0.8]Nobody behind it.
+x.general.14|C|1|[-0.1]Nobody behind it! That's the risk.
+x.general.15|L|1|You played in games like this, Callum. What's going through their heads?
+x.general.15|C|1|Concentration. Don't switch off, don't give the ball away cheaply, and wait for your moment.
+x.general.16|C|1|I'll be honest with you, Neil, I'm enjoying this.
+x.general.16|L|1|[-0.2]So am I. Proper contest.

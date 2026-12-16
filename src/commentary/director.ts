@@ -3,23 +3,47 @@ import type { Agent } from '../game/player';
 
 /** The two voices: L calls the play (the lead), C is the co-commentator who reads the game. */
 export type Who = 'L' | 'C';
+/** How a line comes in after the one before it (written into lines.txt for the exchanges): `gap` seconds after it
+ *  ends (negative: over its last moments, the way a reply comes without missing a beat), or `cut` in that fraction of
+ *  the way through it, the first voice giving way. */
+export type Cue = { gap: number } | { cut: number };
 /** One clip in a sprite: which file, byte offset and length, seconds. */
-export interface Clip { who: Who; file: string; o: number; n: number; d: number }
-/** One utterance: clips played back to back, `gap` seconds of silence before each. */
-export interface Part { clip: Clip; gap: number }
+export interface Clip { who: Who; file: string; o: number; n: number; d: number; cue?: Cue }
+/** One utterance: clips one after another, each `gap` seconds after the one before ends (negative: overlapping it);
+ *  `cut`: this one cuts in, and the one before fades out under it. */
+export interface Part { clip: Clip; gap: number; cut?: boolean }
+/** How a player's name is said: in passing as he gets the ball (the voice carrying on), called out (the scorer), or
+ *  leading straight into what he does ("Zimmermann... shoots!"). */
+export type NameForm = 'passing' | 'call' | 'lead';
+
+/** When each part of an utterance starts, and when the whole of it ends (seconds from its start). */
+export function timeline(parts: Part[]): { start: number[]; end: number } {
+  const start: number[] = [];
+  parts.forEach((p, i) => start.push(i === 0 ? 0 : Math.max(0, start[i - 1] + parts[i - 1].clip.d + p.gap)));
+  // (a part cut in on stops where the cut comes, after its fade)
+  const end = Math.max(...parts.map((p, i) => parts[i + 1]?.cut ? Math.min(start[i] + p.clip.d, start[i + 1] + CUT_FADE) : start[i] + p.clip.d));
+  return { start, end };
+}
+/** How long a voice that's cut in on takes to fade away (seconds). */
+export const CUT_FADE = 0.15;
+/** The gap before a part, by its cue: a cut is turned into the (negative) gap that starts it that far into the last. */
+function cued(prev: Clip, cue: Cue): { gap: number; cut?: boolean } {
+  return 'cut' in cue ? { gap: -(1 - cue.cut) * prev.d, cut: true } : { gap: cue.gap };
+}
 
 /** What the director can say: the line bank, and the names of the players and teams on the pitch. */
 export interface Bank {
   lines(cat: string): Clip[];
-  /** A player's name, said in passing (`hot` false) or called out (a shot, a goal). */
-  name(a: Agent, hot: boolean): Clip | null;
+  name(a: Agent, form: NameForm): Clip | null;
   team(teamId: string, as: 'home' | 'away'): Clip | null;
 }
 /** Plays utterances. The director keeps its own timeline from the clip lengths, so this only has to make sound. */
 export interface Voice { play(parts: Part[]): void; stop(): void }
 
-interface Item { parts: Part[]; prio: number; at: number; until: number; group?: string }
+interface Item { parts: Part[]; prio: number; at: number; until: number; group?: string; jump: number }
 
+/** The most a reaction comes in over the end of what the other voice is saying (seconds). */
+const OVERLAP = 0.25;
 /** Priorities: what may cut in on what. A goal (5) stops anything; the run of play (1) waits for silence. */
 const P = { name: 1, minor: 2, colour: 2.6, lull: 0.8, setpiece: 3, chance: 4, big: 4.5, goal: 5 };
 
@@ -27,7 +51,9 @@ const P = { name: 1, minor: 2, colour: 2.6, lull: 0.8, setpiece: 3, chance: 4, b
  * The commentary box. It hears the match's events, and watches the play (who's on the ball, breaks, the clock),
  * and decides who says what and when: the lead calls the action as it happens (dropping a call if the moment has
  * passed), the co-commentator follows up on the bigger moments and fills the lulls with the lead, and nothing is
- * said twice in a row. One voice at a time, with a natural beat between them; a bigger moment cuts in on a smaller.
+ * said twice in a row. They talk like two people in a booth: one picks up quickly from the other, the co-commentator
+ * often coming in over the end of the lead's call, and in the exchanges they hand over, finish each other's sentences
+ * and cut in. A voice never talks over itself; a bigger moment cuts in on a smaller.
  */
 export class CommentaryDirector {
   private t = 0;
@@ -60,21 +86,28 @@ export class CommentaryDirector {
   update(dt: number) {
     this.t += dt;
     if (!this.inReplay) this.watch();
-    if (this.t < this.busyUntil) return;
+    if (this.t < this.busyUntil - OVERLAP) return;
     this.queue = this.queue.filter((q) => q.until >= this.t);
-    // the most important thing waiting whose moment has come (ties: first in), after a breath between speakers
+    // the most important thing waiting whose moment has come (ties: first in), when its turn comes
     let best: Item | null = null;
     for (const q of this.queue) if (q.at <= this.t && (!best || q.prio > best.prio)) best = q;
     if (!best) return;
-    const beat = best.parts[0].clip.who === this.lastWho ? 0.22 : 0.42;
-    if (this.t < this.busyUntil + beat && best.prio < P.goal) return;
+    if (this.t < this.busyUntil + (best.prio >= P.goal ? 0 : this.turn(best))) return;
     this.queue.splice(this.queue.indexOf(best), 1);
     this.start(best);
+  }
+  /** How soon after the last voice stops the next comes in (negative: over its end). The same voice takes a breath;
+   *  the other picks up quickly, as people talking do (a tenth to a third of a second), and a reaction from the
+   *  co-commentator to what the lead has just called often comes in over its last moment. */
+  private turn(q: Item) {
+    if (q.parts[0].clip.who === this.lastWho) return 0.18 + q.jump * 0.14;
+    const reaction = q.parts[0].clip.who === 'C' && q.prio >= P.colour && q.prio < P.chance && this.currentPrio >= P.minor;
+    return reaction ? -OVERLAP + q.jump * 0.35 : 0.1 + q.jump * 0.22;
   }
   private start(q: Item) {
     this.voice.play(q.parts);
     for (const p of q.parts) { const o = this.origin.get(p.clip); if (o) this.heard(...o); }
-    const len = q.parts.reduce((s, p) => s + p.gap + p.clip.d, 0);
+    const len = timeline(q.parts).end;
     this.busyUntil = this.t + len; this.lastSpoke = this.busyUntil; this.currentPrio = q.prio;
     if (q.prio > P.name) this.lastLine = this.busyUntil; // (a passing name isn't talk: the lulls are judged without them)
     this.lastWho = q.parts[q.parts.length - 1].clip.who;
@@ -83,9 +116,13 @@ export class CommentaryDirector {
    *  enough moment cuts off whatever is being said. */
   private say(parts: (Clip | null)[], prio: number, fresh: number, delay = 0, group?: string) {
     const clips = parts.filter((c): c is Clip => !!c); if (!clips.length) return false;
-    const ps: Part[] = clips.map((clip, i) => ({ clip, gap: i === 0 ? 0 : clips[i - 1].who === clip.who ? 0.06 : 0.4 }));
+    // within an utterance: a line's own cue, else the same voice runs straight on (a name into what he does), and
+    // the other voice picks up after a quick beat
+    const ps: Part[] = clips.map((clip, i) => i === 0 ? { clip, gap: 0 }
+      : clip.cue ? { clip, ...cued(clips[i - 1], clip.cue) }
+      : { clip, gap: clips[i - 1].who === clip.who ? 0.03 : 0.1 + this.rand() * 0.2 });
     const at = this.t + delay;
-    this.queue.push({ parts: ps, prio, at, until: at + fresh, group });
+    this.queue.push({ parts: ps, prio, at, until: at + fresh, group, jump: this.rand() });
     // (cut in, unless what's being said is about to finish anyway)
     if (prio >= P.chance && this.busyUntil - this.t > 0.4 && this.currentPrio < prio && delay === 0) { this.voice.stop(); this.busyUntil = this.t; }
     return true;
@@ -122,7 +159,7 @@ export class CommentaryDirector {
         if (e.kind === 'shoot') {
           this.lastShot = { team: e.agent.team, t: this.t };
           if (this.t - this.lastPenalty < 15) break; // (the penalty has its own build-up)
-          const name = this.chance(0.7) ? this.bank.name(e.agent, true) : null;
+          const name = this.chance(0.7) ? this.bank.name(e.agent, 'lead') : null;
           this.say(name ? [name, this.pick('shot.tail')] : [this.pick('shot')], P.chance, 0.35);
         } else if (e.kind === 'through') { if (this.chance(0.35) && this.ready('through', 6)) this.say([this.pick('pass.through')], P.minor, 0.5); }
         else if (e.kind === 'lob') {
@@ -136,7 +173,7 @@ export class CommentaryDirector {
         const a = e.agent; const goalX = m.teams[a.team].attackDir * m.pitch.length / 2;
         if (Math.abs(goalX - a.pos.x) < 22 && Math.abs(a.pos.z) < 16) {
           this.lastShot = { team: a.team, t: this.t };
-          const name = this.chance(0.6) ? this.bank.name(a, true) : null;
+          const name = this.chance(0.6) ? this.bank.name(a, 'lead') : null;
           this.say(name ? [name, this.pick('header.tail')] : [this.pick('header')], P.chance - 0.2, 0.4);
         }
         break;
@@ -247,7 +284,7 @@ export class CommentaryDirector {
       this.say([this.pick('goal.own.colour')], P.big, 8, 0.4);
     } else {
       const sc = e.scorer; const n = sc ? (this.goalsBy.get(sc) ?? 0) + 1 : 0; if (sc) this.goalsBy.set(sc, n);
-      this.say([this.pick('goal.call'), sc ? this.bank.name(sc, true) : null], P.goal, 2);
+      this.say([this.pick('goal.call'), sc ? this.bank.name(sc, 'call') : null], P.goal, 2);
       const pen = this.t - this.lastPenalty < 15; this.lastPenalty = -99;
       const late = m.frac > 0.9 && (m.half >= 2);
       const ctx = n === 3 ? 'goal.hattrick' : pen ? 'goal.penalty' : late && s - o === 1 ? 'goal.late' : s === o ? 'goal.level'
@@ -270,7 +307,7 @@ export class CommentaryDirector {
       const attackX = m.teams[own.team].attackDir * own.pos.x;
       const quiet = !this.talking && this.t - this.lastSpoke > 0.7 && !this.queue.some((q) => q.at <= this.t + 0.3);
       if (quiet && !own.isGK && this.t - (this.named.get(own) ?? -99) > 7 && this.chance(attackX > m.pitch.length * 0.15 ? 0.6 : 0.35)) {
-        if (this.say([this.bank.name(own, false)], P.name, 0.45)) this.named.set(own, this.t);
+        if (this.say([this.bank.name(own, 'passing')], P.name, 0.45)) this.named.set(own, this.t);
       }
     }
     this.lastOwner = own;

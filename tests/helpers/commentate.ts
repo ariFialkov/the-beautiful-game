@@ -6,7 +6,7 @@ import { generateMatchScript } from '../../shared/script';
 import { Rng } from '../../shared/rng';
 import { TEAM_BY_ID, rosterOf, startingXI } from '../../shared/teams';
 const futsalFive = (xi: ReturnType<typeof startingXI>) => [xi[0], xi[2], xi[8], xi[10], xi[9]];
-import { CommentaryDirector, type Part, type Voice } from '../../src/commentary/director';
+import { CommentaryDirector, timeline, type Part, type Voice } from '../../src/commentary/director';
 import { CommentaryVoices, type Manifest } from '../../src/commentary/voices';
 
 export const manifest = JSON.parse(readFileSync(new URL('../../public/commentary/manifest.json', import.meta.url), 'utf8')) as Manifest;
@@ -27,11 +27,11 @@ function run(mode: 'kickoff' | 'futsal', seed: string, minutes: number) {
   // every clip labelled with what it is, so the log reads as a transcript
   const bank = CommentaryVoices.fromManifest(manifest); const label = new Map<string, string>();
   for (const cat of Object.keys(manifest.lines)) for (const c of bank.lines(cat)) label.set(`${c.file}@${c.o}`, cat);
-  for (const a of m.agents) for (const hot of [false, true]) { const c = bank.name(a, hot); if (c) label.set(`${c.file}@${c.o}`, `name:${a.card.shortName}${hot ? '!' : ''}`); }
+  for (const a of m.agents) for (const form of ['passing', 'call', 'lead'] as const) { const c = bank.name(a, form); if (c) label.set(`${c.file}@${c.o}`, `name:${a.card.shortName}${form === 'passing' ? '' : form === 'call' ? '!' : '...'}`); }
   for (const id of [home.id, away.id]) for (const as of ['home', 'away'] as const) { const c = bank.team(id, as); if (c) label.set(`${c.file}@${c.o}`, `team:${id}`); }
-  let t = 0; const said: { t: number; len: number; what: string[]; keys: string[]; who: string; stoppedAt?: number }[] = []; const goals: number[] = [];
+  let t = 0; const said: { t: number; len: number; first: string; last: string; parts: Part[]; what: string[]; keys: string[]; who: string; stoppedAt?: number }[] = []; const goals: number[] = [];
   const voice: Voice = {
-    play(parts: Part[]) { said.push({ t, len: parts.reduce((s, p) => s + p.gap + p.clip.d, 0), what: parts.map((p) => label.get(`${p.clip.file}@${p.clip.o}`) ?? '?'), keys: parts.map((p) => `${p.clip.file}@${p.clip.o}`), who: parts.map((p) => p.clip.who).join('') }); },
+    play(parts: Part[]) { said.push({ t, len: timeline(parts).end, first: parts[0].clip.who, last: parts[parts.length - 1].clip.who, parts, what: parts.map((p) => label.get(`${p.clip.file}@${p.clip.o}`) ?? '?'), keys: parts.map((p) => `${p.clip.file}@${p.clip.o}`), who: parts.map((p) => p.clip.who).join('') }); },
     stop() { const last = said[said.length - 1]; if (last && last.t + last.len > t && last.stoppedAt === undefined) last.stoppedAt = t; },
   };
   const rng = new Rng(seed + 'c'); const d = new CommentaryDirector(m, bank, voice, () => rng.next());

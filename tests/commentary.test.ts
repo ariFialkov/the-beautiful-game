@@ -5,11 +5,19 @@ import { commentate, manifest } from './helpers/commentate';
 test('the commentary box: one voice at a time, every goal called, no line twice running', () => {
   for (const [mode, seed] of [['kickoff', 'c1'], ['futsal', 'c2']] as const) {
     const { said, goals, t } = commentate(mode, seed);
-    // nobody talks over anybody (a bigger moment cuts the last line short instead)
+    // a voice never talks over itself, and the two only overlap a moment (one coming in over the end of the other's
+    // line); a bigger moment cuts the last line short instead
     for (let i = 1; i < said.length; i++) {
-      const p = said[i - 1]; const end = p.stoppedAt ?? p.t + p.len;
-      assert.ok(said[i].t >= end - 1e-6, `${mode}: "${said[i].what.join(' ')}" at ${said[i].t.toFixed(2)} talks over "${p.what.join(' ')}"`);
+      const p = said[i - 1]; const end = p.stoppedAt ?? p.t + p.len; const over = end - said[i].t;
+      if (over <= 1e-6) continue;
+      assert.notEqual(said[i].first, p.last, `${mode}: "${said[i].what.join(' ')}" at ${said[i].t.toFixed(2)}: the same voice over itself`);
+      assert.ok(over <= 0.25 + 1e-6, `${mode}: "${said[i].what.join(' ')}" at ${said[i].t.toFixed(2)} talks ${over.toFixed(2)} s over "${p.what.join(' ')}"`);
     }
+    // they pick up from each other quickly: when one voice follows the other (within a second: a longer silence is the
+    // game going quiet, not a handover), mostly within a third of a second
+    const turns = said.slice(1).map((s, i) => [said[i], s] as const).filter(([p, s]) => p.last !== s.first && p.stoppedAt === undefined && s.t - (p.t + p.len) < 1).map(([p, s]) => s.t - (p.t + p.len));
+    assert.ok(turns.filter((g) => g <= 0.34).length / turns.length > 0.6, `${mode}: handovers ${turns.map((g) => g.toFixed(2)).join(' ')}`);
+    assert.ok(turns.some((g) => g < 0), `${mode}: one sometimes comes in over the end of the other`);
     // the welcome, with both teams named
     assert.deepEqual(said[0].what.slice(1), ['team:lon-royals', 'team:mad-blancos'], `${mode}: the intro names the teams`);
     // every goal: the call comes at once
@@ -46,4 +54,27 @@ test('the commentary audio: every file the manifest points into exists, and is f
       assert.ok(bytes[o] === 0xff || (bytes[o] === 0x49 && bytes[o + 1] === 0x44), `${f}: the clip at ${o} starts on an MP3 frame or ID3 tag`);
     }
   }
+});
+
+test('the exchanges: a cue in lines.txt times the reply, a cut-in silences the voice it cuts', async () => {
+  const { CommentaryDirector, timeline } = await import('../src/commentary/director');
+  const { CommentaryVoices } = await import('../src/commentary/voices');
+  const bank = CommentaryVoices.fromManifest(manifest);
+  // the cues made it through the manifest
+  const cues = Object.entries(manifest.lines).filter(([c]) => c.startsWith('x.')).flatMap(([, l]) => l.map((e) => e[4]).filter(Boolean));
+  assert.ok(cues.some((c) => c && 'gap' in c && c.gap < 0), 'some replies come in over the line before');
+  assert.ok(cues.some((c) => c && 'cut' in c), 'and some cut in');
+  // an exchange with a cut: played as the director plays it
+  const lines = bank.lines('x.general.14'); assert.equal(lines.length, 3);
+  const played: { gap: number; cut?: boolean }[][] = [];
+  const voice = { play: (p: { gap: number; cut?: boolean }[]) => played.push(p.map(({ gap, cut }) => ({ gap, cut }))), stop() {} };
+  const m = { on: () => () => {}, phase: 'kickoff', teams: [{ score: 0 }, { score: 0 }], half: 1, frac: 0.5, pitch: { futsal: false }, ball: { owner: null } };
+  const d = new CommentaryDirector(m as never, bank, voice, () => 0.5);
+  (d as unknown as { say: (c: unknown[], p: number, f: number) => void }).say(lines, 0.8, 2); for (let i = 0; i < 30 && !played.length; i++) d.update(1 / 60);
+  const p = played[0]; assert.ok(p, 'the exchange was said');
+  const cut = (lines[1].cue as { cut: number }).cut;
+  assert.ok(p[1].cut && Math.abs(p[1].gap + (1 - cut) * lines[0].d) < 1e-9, 'the interruption comes that far into the first line');
+  const parts = lines.map((clip, i) => ({ clip, ...p[i] }));
+  const { start, end } = timeline(parts);
+  assert.ok(Math.abs(start[1] - cut * lines[0].d) < 1e-9 && end >= start[2] + lines[2].d - 1e-9, `timeline ${start.map((x) => x.toFixed(2))} end ${end.toFixed(2)}`);
 });

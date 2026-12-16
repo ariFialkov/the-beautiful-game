@@ -30,7 +30,7 @@ CACHE = os.path.join(HERE, '.cache')
 MODELS = os.environ.get('KOKORO_DIR', os.path.join(HERE, '.models'))
 RELEASE = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
 SR = 24000
-VERSION = 2  # bump to force every clip to be rebuilt (processing changes)
+VERSION = 3  # bump to force every clip to be rebuilt (processing changes)
 
 sys.path.insert(0, HERE)
 from emotion import PRESETS, preset, emote  # noqa: E402
@@ -101,19 +101,25 @@ def style(v: dict):
 
 _voices = None
 def clip(text: str, who: str, energy: int, emotion: str | None = None) -> bytes:
-    """One clip as MP3 bytes (a complete file), from the cache when it's been made before."""
+    return make(text, who, energy, emotion)[0]
+
+
+def make(text: str, who: str, energy: int, emotion: str | None = None) -> tuple[bytes, float]:
+    """One clip as MP3 bytes (a complete file) and its length in seconds, from the cache when it's been made before.
+    (The length is the audio's own, not the MP3's: an MP3 is padded at both ends, which the browser trims off.)"""
     global _tts, _voices
     v = VOICES[who]; speed, gain = ENERGY[energy]
     mood = preset(emotion or BY_ENERGY[energy], text, who)
     key = hashlib.sha1(json.dumps([VERSION, text, v, speed, gain, mood]).encode()).hexdigest()[:20]
     os.makedirs(CACHE, exist_ok=True); path = os.path.join(CACHE, key + '.mp3')
-    if os.path.exists(path): return open(path, 'rb').read()
+    if os.path.exists(path) and os.path.exists(path + '.len'): return open(path, 'rb').read(), float(open(path + '.len').read())
     if _tts is None: _tts = models(); _voices = np.load(os.path.join(MODELS, 'voices-v1.0.bin'))
     audio, sr = _tts.create(text, voice=style(v), speed=v['speed'] * speed, lang='en-gb')
     audio = np.asarray(audio, dtype=np.float32)
-    # trim the silence either side (a clip starts the instant it's played), keeping a breath of room
+    # trim the silence either side (a clip starts the instant it's played), keeping only a breath at the end; a name
+    # leading into what he does ("Zimmermann... shoots!") keeps almost none, so the two run on
     loud = np.where(np.abs(audio) > 0.01)[0]
-    if len(loud): audio = audio[max(0, loud[0] - int(0.03 * sr)): loud[-1] + int(0.08 * sr)]
+    if len(loud): audio = audio[max(0, loud[0] - int(0.015 * sr)): loud[-1] + int((0.02 if emotion == 'lead-in' else 0.05) * sr)]
     audio = emote(audio, sr, mood)
     with tempfile.TemporaryDirectory() as d:
         a, b = os.path.join(d, 'a.wav'), os.path.join(d, 'b.wav')
@@ -129,24 +135,21 @@ def clip(text: str, who: str, energy: int, emotion: str | None = None) -> bytes:
         x = x * (10 ** ((-19 + gain) / 20) / max(rms, 1e-4))
         peak = float(np.max(np.abs(x))) if len(x) else 1
         if peak > 0.97: x = x * (0.97 / peak)
+        # soft edges: no click as a clip starts, and it dies away rather than stopping dead
+        fi, fo = min(len(x), int(0.006 * SR)), min(len(x), int(0.03 * SR))
+        x[:fi] *= np.linspace(0, 1, fi); x[len(x) - fo:] *= np.linspace(1, 0, fo) ** 2
         sf.write(a, x, SR)
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', a, '-c:a', 'libmp3lame', '-b:a', '40k', '-ac', '1', '-ar', str(SR), path], check=True)
-    return open(path, 'rb').read()
-
-
-def duration(mp3: bytes) -> float:
-    with tempfile.NamedTemporaryFile(suffix='.mp3') as f:
-        f.write(mp3); f.flush()
-        out = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f.name], capture_output=True, text=True).stdout
-    return round(float(out.strip()), 3)
+        open(path + '.len', 'w').write(f'{len(x) / SR:.3f}')
+    return open(path, 'rb').read(), round(len(x) / SR, 3)
 
 
 class Sprite:
     """Clips end to end in one file: [byte offset, byte length, seconds] each."""
     def __init__(self, name):
         self.name, self.data = name, bytearray()
-    def add(self, mp3: bytes):
-        entry = [len(self.data), len(mp3), duration(mp3)]; self.data += mp3; return entry
+    def add(self, made: tuple[bytes, float]):
+        mp3, dur = made; entry = [len(self.data), len(mp3), dur]; self.data += mp3; return entry
     def write(self):
         p = os.path.join(OUT, self.name); os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, 'wb').write(self.data); return self.name
@@ -161,10 +164,15 @@ def read_lines():
         s = raw.strip()
         if not s or s.startswith('#'): continue
         parts = [p.strip() for p in s.split('|')]
+        # a cue in front of the text: how the line comes in after the one before it (see the exchanges in lines.txt)
+        cue = None; mc = re.match(r'^\[(cut\s+)?([+-]?\d*\.?\d+)\]\s*', parts[3]) if len(parts) >= 4 else None
+        if mc:
+            cue = {'cut': float(mc.group(2))} if mc.group(1) else {'gap': float(mc.group(2))}; parts[3] = parts[3][mc.end():]
+            if 'cut' in cue and not 0 < cue['cut'] < 1: sys.exit(f'lines.txt:{n}: a cut comes between 0 and 1 of the way through the line before')
         if len(parts) not in (4, 5) or parts[1] not in VOICES or not parts[2].isdigit() or int(parts[2]) not in ENERGY:
             sys.exit(f'lines.txt:{n}: expected "category | L or C | 0-3 | text" (and optionally "| delivery")')
         if len(parts) == 5 and parts[4] not in PRESETS: sys.exit(f'lines.txt:{n}: no delivery called "{parts[4]}" (there are {", ".join(PRESETS)})')
-        rows.append((parts[0], parts[1], int(parts[2]), parts[3], parts[4] if len(parts) == 5 else emotion_for(parts[0], int(parts[2]))))
+        rows.append((parts[0], parts[1], int(parts[2]), parts[3], parts[4] if len(parts) == 5 else emotion_for(parts[0], int(parts[2])), cue))
     return rows
 
 
@@ -175,18 +183,19 @@ def main():
     # hash: each file's content, which the game adds to its URL (a cached manifest always finds the audio it was made with)
     manifest = {'version': VERSION, 'voices': {k: v['voice'] for k, v in VOICES.items()}, 'files': {}, 'hash': {}, 'lines': {}, 'teams': {}}
     sprites = {who: Sprite(f'lines-{who}.mp3') for who in VOICES}
-    for i, (cat, who, energy, text, mood) in enumerate(rows):
-        manifest['lines'].setdefault(cat, []).append([who, *sprites[who].add(clip(text, who, energy, mood))])
+    for i, (cat, who, energy, text, mood, cue) in enumerate(rows):
+        manifest['lines'].setdefault(cat, []).append([who, *sprites[who].add(make(text, who, energy, mood)), *([cue] if cue else [])])
         if i % 25 == 0: print(f'lines {i}/{len(rows)}', flush=True)
     for who, s in sprites.items(): manifest['files'][who] = s.write(); manifest['hash'][s.name] = s.hash()
     for ti, team in enumerate(roster):
         s = Sprite(f'names/{team["id"]}.mp3'); t = {'file': None, 'home': None, 'away': None, 'players': {}}
-        t['home'] = s.add(clip(f'{spoken(team["name"])}, against...', 'L', 1))
-        t['away'] = s.add(clip(f'{spoken(team["name"])}.', 'L', 1))
+        t['home'] = s.add(make(f'{spoken(team["name"])}, against...', 'L', 1, 'carry'))
+        t['away'] = s.add(make(f'{spoken(team["name"])}.', 'L', 1))
         for p in team['players']:
             say = spoken(p['name'])
-            # said in passing as he gets the ball, and called out (a shot, a goal)
-            t['players'][p['id']] = [s.add(clip(f'{say}.', 'L', 1)), s.add(clip(f'{say}!', 'L', 3, 'excited'))]
+            # said in passing as he gets the ball (the voice carrying on, not a full stop), called out (the scorer),
+            # and leading straight into what he does ("Zimmermann... shoots!")
+            t['players'][p['id']] = [s.add(make(f'{say}.', 'L', 1, 'carry')), s.add(make(f'{say}!', 'L', 3, 'excited')), s.add(make(f'{say}!', 'L', 3, 'lead-in'))]
         t['file'] = s.write(); manifest['hash'][s.name] = s.hash(); manifest['teams'][team['id']] = t
         print(f'names {ti + 1}/{len(roster)} {team["name"]}', flush=True)
     with open(os.path.join(OUT, 'manifest.json'), 'w') as f: json.dump(manifest, f, separators=(',', ':'))
@@ -196,31 +205,46 @@ def main():
 
 
 def demos(rows, roster):
-    """Two short listening samples for the asset catalog: a passage of play, and a goal with the replay talk."""
+    """Three short listening samples for the asset catalog: a passage of play, a goal with the replay talk, and the
+    two of them talking in a lull. Timed the way the game times them (see timeline in src/commentary/director.ts)."""
     line = {}
-    for cat, who, energy, text, mood in rows: line.setdefault(cat, []).append((who, energy, text, mood))
+    for cat, who, energy, text, mood, cue in rows: line.setdefault(cat, []).append((who, energy, text, mood, cue))
     team = {t['id']: t for t in roster}; home, away = team['lon-royals'], team['mad-blancos']
-    def L(cat, i=0): w, e, t, m = line[cat][i]; return clip(t, w, e, m)
-    def name(t, i, hot=False): return clip(f"{spoken(t['players'][i]['name'])}{'!' if hot else '.'}", 'L', 3 if hot else 1, 'excited' if hot else None)
+    def L(cat, i=0, gap=None):
+        w, e, t, m, cue = line[cat][i]; return (gap, make(t, w, e, m), cue)
+    def name(t, i, form='carry', gap=None):
+        say = spoken(t['players'][i]['name'])
+        return (gap, make(f'{say}.', 'L', 1, 'carry') if form == 'carry' else make(f'{say}!', 'L', 3, form), None)
+    def x(cat): return [L(cat, i) for i in range(len(line[cat]))]
     def render(path, seq):
-        out = []
-        for gap, mp3 in seq:
+        clips, at, prev = [], 0.0, None
+        for gap, (mp3, dur), cue in seq:
             with tempfile.NamedTemporaryFile(suffix='.mp3') as f:
-                f.write(mp3); f.flush(); x, _ = sf.read(f.name, dtype='float32')
-            out += [np.zeros(int(gap * SR), np.float32), x]
+                f.write(mp3); f.flush(); a, _ = sf.read(f.name, dtype='float32')
+            if prev is not None:
+                if cue and 'cut' in cue:
+                    # cutting in: the voice before gives way, fading under the new one
+                    start = prev[0] + cue['cut'] * prev[2]; a0 = prev[1]; k = int(start * SR) - prev[3]
+                    if 0 < k < len(a0): fade = np.ones(len(a0)); n = min(len(a0) - k, int(0.15 * SR)); fade[k:k + n] = np.linspace(1, 0, n); fade[k + n:] = 0; a0 *= fade.astype(np.float32)
+                    at = start
+                else: at = prev[0] + prev[2] + (cue['gap'] if cue and 'gap' in cue else gap if gap is not None else 0.2)
+            prev = (at, a, dur, int(at * SR)); clips.append(prev)
+        out = np.zeros(max(c[3] + len(c[1]) for c in clips) + SR // 4, np.float32)
+        for _, a, _, o in clips: out[o:o + len(a)] += a
         with tempfile.TemporaryDirectory() as d:
-            w = os.path.join(d, 'demo.wav'); sf.write(w, np.concatenate(out), SR)
+            w = os.path.join(d, 'demo.wav'); sf.write(w, np.clip(out, -1, 1), SR)
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', w, '-c:a', 'libmp3lame', '-b:a', '64k', path], check=True)
     os.makedirs(os.path.join(OUT, 'samples'), exist_ok=True)
     render(os.path.join(OUT, 'samples', 'play.mp3'), [
-        (0, L('intro.open')), (0.06, clip(f"{spoken(home['name'])}, against...", 'L', 1)), (0.06, clip(f"{spoken(away['name'])}.", 'L', 1)),
-        (0.25, L('intro.after')), (0.45, L('intro.colour', 2)), (0.8, L('kickoff.first')), (1.2, name(home, 4)), (0.9, name(home, 9)),
-        (0.3, L('pass.through')), (0.6, name(home, 11, True)), (0.06, L('shot.tail', 2)), (0.4, L('save.parry', 1)), (0.45, L('save.colour', 4)),
-        (0.6, L('corner', 2)), (0.45, L('corner.colour', 1))])
+        L('intro.open', 0, 0), (0.04, make(f"{spoken(home['name'])}, against...", 'L', 1, 'carry'), None), (0.04, make(f"{spoken(away['name'])}.", 'L', 1), None),
+        L('intro.after', 0, 0.25), L('intro.colour', 2, 0.15), L('kickoff.first', 0, 0.8), name(home, 4, gap=1.2), name(home, 9, gap=0.8),
+        L('pass.through', 0, 0.2), name(home, 11, 'lead-in', 0.5), L('shot.tail', 2, 0.02), L('save.parry', 1, 0.3), L('save.colour', 4, -0.15),
+        L('corner', 2, 0.6), L('corner.colour', 1, 0.15)])
     render(os.path.join(OUT, 'samples', 'goal.mp3'), [
-        (0, name(home, 2)), (0.7, L('cross', 1)), (0.3, name(home, 16, True)), (0.06, L('header.tail', 2)), (0.2, L('goal.call', 1)),
-        (0.06, name(home, 16, True)), (0.15, L('goal.opener', 1)), (0.3, L('score.1-0.h')), (0.45, L('goal.colour', 1)),
-        (1.2, L('replay', 2)), (0.45, L('replay.colour', 0))])
+        name(home, 2, gap=0), L('cross', 1, 0.6), name(home, 16, 'lead-in', 0.25), L('header.tail', 2, 0.02), L('goal.call', 1, 0.15),
+        name(home, 16, 'excited', 0.04), L('goal.opener', 1, 0.1), L('score.1-0.h', 0, 0.3), L('goal.colour', 1, -0.1),
+        L('replay', 2, 1.2), L('replay.colour', 0, 0.15)])
+    render(os.path.join(OUT, 'samples', 'booth.mp3'), [*x('x.general.8'), (0.9, *L('x.general.14')[1:]), *x('x.general.14')[1:], (0.9, *L('x.early.2')[1:]), *x('x.early.2')[1:]])
 
 
 if __name__ == '__main__':

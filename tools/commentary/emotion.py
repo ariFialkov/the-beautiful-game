@@ -11,6 +11,8 @@ Each delivery is a few numbers:
              ('peak', a)     starts a semitones higher and eases off (a call that bursts out: "Goal!")
              ('fall', a, b)  from a to b, quickly at first (a groan: "Oh, off the post")
              ('rise', a, b)  from a to b, mostly near the end (anticipation: "Through ball...")
+  carry    the end of the clip eased onto this many semitones above its median instead of falling to a full stop:
+           a name said as the ball arrives ("Zimmermann..."), or leading into what he does ("Zimmermann... shoots!")
   hold     the main vowel held this many times longer ("Gooal", "Ohh")
   tempo    the whole clip this many times longer (> 1 slower)
   accel    the end this many times quicker than the start (pressing on)
@@ -30,6 +32,8 @@ PRESETS = {
     'anguish': dict(shift=2.5, rng=1.35, tempo=1.05, contour=('fall', 4.0, -3.5), hold=1.8, bright=1.5),
     'rue':     dict(shift=0.5, rng=1.3, tempo=1.03, contour=('fall', 1.5, -2.0)),
     'gloom':   dict(shift=-1.2, rng=0.85, tempo=1.05, contour=('fall', 0.5, -2.0)),
+    'carry':   dict(shift=0.6, rng=1.2, carry=1.0),
+    'lead-in': dict(shift=3.0, rng=1.35, carry=3.0, bright=2),
 }
 # no clip goes more than an octave above its own median
 CEILING = 12.0
@@ -69,11 +73,22 @@ def emote(audio: np.ndarray, sr: int, p: dict) -> np.ndarray:
     if voiced.sum() < 6: return np.asarray(audio, dtype=np.float32)
     med = float(np.median(f0[voiced])); tn = times / dur
     st = 12 * np.log2(np.where(voiced, f0, med) / med)
+    # the melody (smoothed over ~60 ms of voicing) is what gets widened; the small wobble on top of it stays as it
+    # was, or the widening would make the voice warble
+    melody = st.copy(); vi = np.where(voiced)[0]
+    if len(vi) > 12: melody[vi] = np.convolve(np.pad(st[vi], 6, mode='edge'), np.ones(13) / 13, mode='valid')
+    st = melody * p['rng'] + (st - melody)
     c = p.get('contour'); add = np.zeros(len(times))
     if c and c[0] == 'rise': add = c[1] + (c[2] - c[1]) * tn ** 1.5
     elif c and c[0] == 'fall': add = c[1] + (c[2] - c[1]) * np.sqrt(tn)
     elif c and c[0] == 'peak': add = c[1] * np.exp(-np.maximum(0, times - times[voiced][0] - 0.15) / 0.6)
-    target = np.minimum(st * p['rng'] + p['shift'] + add, CEILING)
+    target = st + p['shift'] + add
+    if p.get('carry') is not None and len(vi) > 12:
+        # the last 40% of the voicing eased (smoothstep) from where it was onto the carry level
+        t0, t1 = times[vi[0]] + 0.6 * (times[vi[-1]] - times[vi[0]]), times[vi[-1]]
+        w = np.clip((times - t0) / max(t1 - t0, 1e-3), 0, 1); w = w * w * (3 - 2 * w)
+        target = target * (1 - w) + (p['carry'] + p['shift'] * 0.5) * w
+    target = np.minimum(target, CEILING)
     man = call(snd, 'To Manipulation', 0.005, 60, 500)
     tier = call('Create PitchTier', 'pitch', 0, dur)
     for t, s, v in zip(times[::2], target[::2], voiced[::2]):

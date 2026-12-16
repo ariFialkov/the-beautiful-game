@@ -1,6 +1,6 @@
 import { audio } from '../app/audio';
 import type { Agent } from '../game/player';
-import type { Bank, Clip, Part, Voice, Who } from './director';
+import { CUT_FADE, timeline, type Bank, type Clip, type Cue, type NameForm, type Part, type Voice, type Who } from './director';
 
 /** [byte offset, byte length, seconds] of a clip in its sprite. */
 type Span = [number, number, number];
@@ -9,8 +9,10 @@ export interface Manifest {
   files: Record<Who, string>;
   /** A content hash per file, added to its URL so a cached manifest and the audio it points into always match. */
   hash?: Record<string, string>;
-  lines: Record<string, [Who, number, number, number][]>;
-  teams: Record<string, { file: string; home: Span; away: Span; players: Record<string, [Span, Span]> }>;
+  /** Each line: who says it, its span, and (some exchange lines) how it comes in after the line before. */
+  lines: Record<string, ([Who, number, number, number] | [Who, number, number, number, Cue])[]>;
+  /** Each player's name: in passing, called out, leading into what he does (an older manifest has only the first two). */
+  teams: Record<string, { file: string; home: Span; away: Span; players: Record<string, Span[]> }>;
 }
 
 /**
@@ -50,13 +52,13 @@ export class CommentaryVoices implements Bank, Voice {
   /* ------------------------------------------------- the bank ------------------------------------------------- */
   lines(cat: string): Clip[] {
     let c = this.lineCache.get(cat);
-    if (!c) { c = (this.man.lines[cat] ?? []).map(([who, o, n, d]) => ({ who, file: this.man.files[who], o, n, d })); this.lineCache.set(cat, c); }
+    if (!c) { c = (this.man.lines[cat] ?? []).map(([who, o, n, d, cue]) => ({ who, file: this.man.files[who], o, n, d, ...(cue ? { cue } : {}) })); this.lineCache.set(cat, c); }
     return c;
   }
-  name(a: Agent, hot: boolean): Clip | null {
+  name(a: Agent, form: NameForm): Clip | null {
     const t = this.man.teams[a.card.teamId]; const p = t?.players[a.card.id];
     if (!t || !p || !this.bytes.has(t.file)) return null;
-    const [o, n, d] = p[hot ? 1 : 0]; return { who: 'L', file: t.file, o, n, d };
+    const [o, n, d] = p[form === 'passing' ? 0 : form === 'lead' ? (p.length > 2 ? 2 : 1) : 1]; return { who: 'L', file: t.file, o, n, d };
   }
   team(teamId: string, as: 'home' | 'away'): Clip | null {
     const t = this.man.teams[teamId]; if (!t || !this.bytes.has(t.file)) return null;
@@ -77,13 +79,17 @@ export class CommentaryVoices implements Bank, Voice {
     const token = ++this.token;
     Promise.all(parts.map((p) => this.decode(p.clip))).then((bufs) => {
       const bus = audio.voiceBus(); if (!bus || token !== this.token) return;
-      let at = bus.ctx.currentTime + 0.01; let end = at;
+      // (on the director's own timeline: overlaps, and a voice cut in on fading away under the other)
+      const t0 = bus.ctx.currentTime + 0.01; const { start, end: len } = timeline(parts); const end = t0 + len;
+      const nodes: ({ src: AudioBufferSourceNode; gain: GainNode } | null)[] = [];
       parts.forEach((p, i) => {
-        const b = bufs[i]; if (!b) return;
-        at += p.gap; const src = bus.ctx.createBufferSource(); src.buffer = b;
+        const b = bufs[i]; if (!b) { nodes.push(null); return; }
+        const at = t0 + start[i]; const src = bus.ctx.createBufferSource(); src.buffer = b;
         const gain = bus.ctx.createGain(); src.connect(gain).connect(bus.out); src.start(at);
-        this.playing.push({ src, gain }); src.onended = () => { this.playing = this.playing.filter((x) => x.src !== src); };
-        at += Math.min(b.duration, p.clip.d); end = at;
+        const node = { src, gain }; nodes.push(node);
+        this.playing.push(node); src.onended = () => { this.playing = this.playing.filter((x) => x.src !== src); };
+        const was = nodes[i - 1];
+        if (p.cut && was) { was.gain.gain.setValueAtTime(1, at); was.gain.gain.linearRampToValueAtTime(0, at + CUT_FADE); try { was.src.stop(at + CUT_FADE + 0.02); } catch { /* already stopped */ } }
       });
       audio.duck(true); if (this.duckTimer) clearTimeout(this.duckTimer);
       this.duckTimer = setTimeout(() => { if (!this.playing.length) audio.duck(false); }, (end - bus.ctx.currentTime) * 1000 + 150);
