@@ -97,7 +97,7 @@ export const STEP = 1 / 120;
 export type Special = 'bicycle' | 'scissor' | 'scorpion' | 'rabona' | 'trivela' | 'backheel' | 'turn';
 export const SPECIALS: readonly Special[] = ['bicycle', 'scissor', 'scorpion', 'rabona', 'trivela', 'backheel', 'turn'];
 /** How long each goes on after the strike (seconds): on the floor and back up from the acrobatic ones. */
-export const SPECIAL_AFTER: Record<Special, number> = { bicycle: 1.55, scissor: 1.15, scorpion: 1.2, rabona: 0.4, trivela: 0.35, backheel: 0.35, turn: 0.22 };
+export const SPECIAL_AFTER: Record<Special, number> = { bicycle: 1.55, scissor: 1.15, scorpion: 1.2, rabona: 0.32, trivela: 0.32, backheel: 0.32, turn: 0.32 }; // (the ground ones as long as an ordinary strike)
 /** What each costs: pace (shots), the aiming error (× the usual, plus an extra spread in radians), and a dip. */
 export const SPECIAL_STRIKE: Record<Special, { pace: number; err: number; extra: number; dip?: boolean }> = {
   bicycle: { pace: 0.92, err: 1.6, extra: 0.035, dip: true }, scissor: { pace: 1, err: 1.3, extra: 0.02 }, scorpion: { pace: 0.75, err: 1.8, extra: 0.05 },
@@ -1184,6 +1184,7 @@ export class Match {
     this.autopilot = this.idleTime > (this.freeKick?.taker === me ? 20 : this.setPiece?.taker === me && this.setPiece.kind === 'corner' ? 12 : this.setPiece?.taker === me && this.setPiece.kind === 'throw' ? 6 : 2.0); // a free kick can be lined up at leisure (and a corner or a throw gets a moment)
     if (this.autopilot) { this.charge = null; this.shotTap = null; this.flairHeld = false; return; }
     this.flairHeld = !!input.flair?.down;
+    if (input.pass.justPressed || input.shoot.justPressed) { const me0 = this.controlled; if (me0) this.pressRun = { dir: me0.speed() > 1.5 ? v2.norm(me0.vel) : { ...me0.heading }, at: this.time }; }
     if (this.shotTap && this.time - this.shotTap.at > 0.6) this.shotTap = null;
     me.intent.move = move; me.intent.sprint = input.sprint.down; me.intent.face = null; me.intent.jockey = false; this.stick = move;
     // Kick-off: any kick button plays the soft first pass (from just after the whistle is set; it goes by itself after
@@ -1531,6 +1532,8 @@ export class Match {
   queued: { agent: Agent; kind: KickKind; power: number; dir: V2; finesse?: boolean; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; at: number; settle?: boolean; flair?: boolean; face0?: V2 } | null = null;
   /** The skill modifier (LT / L2, H, or a touch button slid down) is held: a pass or shot is played with flair. */
   flairHeld = false;
+  /** The way he was running when pass or shoot was pressed (a skill strike across him or behind is judged against it). */
+  private pressRun: { dir: V2; at: number } | null = null;
   /** A queued action for a ball arriving at head height: the header (at goal, or on to a team-mate) it becomes. */
   headerIntent: { agent: Agent; q: NonNullable<Match['queued']>; until: number } | null = null;
   /** The release of a double-tapped pass is swallowed (the first tap's pass has become a bounce pass). */
@@ -1577,10 +1580,10 @@ export class Match {
 
   /* ------------------------------ kicking ------------------------------ */
   /** Request a kick. The player takes it as soon as the ball is in reach (approaching it if needed). */
-  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2; kickoff?: boolean; flair?: boolean; face0?: V2; accurate?: boolean; dropKick?: boolean; boot?: boolean }) {
+  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2; kickoff?: boolean; flair?: boolean; face0?: V2; run0?: V2; accurate?: boolean; dropKick?: boolean; boot?: boolean }) {
     if (a.busy()) return;
     // (the skill modifier held as you press: a pass or shot with flair - not at a set piece, not from the hands)
-    if ((kind === 'shoot' || kind === 'pass') && a === this.controlled && !this.autopilot && this.flairHeld && !opts.pen && !opts.fk && !opts.kickoff && !this.setPiece && !this.ball.held) opts = { face0: { ...a.heading }, ...opts, flair: true } as typeof opts;
+    if ((kind === 'shoot' || kind === 'pass') && a === this.controlled && !this.autopilot && this.flairHeld && !opts.pen && !opts.fk && !opts.kickoff && !this.setPiece && !this.ball.held) opts = { face0: { ...a.heading }, run0: this.pressRun && this.time - this.pressRun.at < 0.8 ? this.pressRun.dir : undefined, ...opts, flair: true } as typeof opts;
     if (a === this.controlled) this.shotTap = null;
     a.pendingKick = { kind, power, dir, opts, t0: this.time };
     this.charge = null;
@@ -1636,16 +1639,21 @@ export class Match {
     const q = this.queued; const pk = this.controlled?.pendingKick;
     const a = q?.flair ? q.agent : pk?.opts.flair && !this.ball.owner ? this.controlled : null;
     if (!a || a.busy() || this.ball.owner === a) return;
+    // (only for a ball coming in the air - which acrobatic strike it is depends on where it drops relative to him; one
+    // along the ground he steps in to meet like any other, so the skill version is no slower to get away)
+    let near = Infinity, high = false; for (const p of this.predicted()) { if (p.t > 0.7) break; const dd = Math.hypot(p.x - a.pos.x, p.z - a.pos.z); if (dd < near) { near = dd; high = p.y > 0.45; } }
+    if (!high) return;
     const face = q?.flair ? q.face0 : pk?.opts.face0; if (face) a.intent.face = face;
-    let near = Infinity; for (const p of this.predicted()) { if (p.t > 0.7) break; near = Math.min(near, Math.hypot(p.x - a.pos.x, p.z - a.pos.z)); }
     if (near < 1.4) a.intent.steer = { x: 0, z: 0 };
   }
 
   /** A skill strike: which one fits where the ball will be, relative to him, and when he meets it (`rel`: where the
    *  ball is from his body then, forward and to his right; he keeps it there as he goes up for it). */
-  private planSpecial(a: Agent, pk: { kind: KickKind; dir: V2; t0: number }): { special: Special; strike: number; side: Side; contact: V3; face: V2; rel: { f: number; lat: number } } | null {
+  private planSpecial(a: Agent, pk: { kind: KickKind; dir: V2; t0: number; opts?: any }): { special: Special; strike: number; side: Side; contact: V3; face: V2; rel: { f: number; lat: number } } | null {
     const b = this.ball; const mine = b.owner === a; const hd = a.heading;
-    const sts: number[] = []; if (mine) sts.push(0.22); else for (let st = 0.12; st <= 0.6; st += 0.04) sts.push(st);
+    // (off his feet, struck in the same time as the ordinary pass or shot would be: a skill strike is no slower to get away)
+    const own = pk.kind === 'shoot' ? 0.2 : a === this.controlled && !this.autopilot ? 0.16 : 0.13;
+    const sts: number[] = []; if (mine) sts.push(own); else for (let st = 0.09; st <= 0.6; st += 0.03) sts.push(st);
     const toMe = !mine ? ((a.pos.x - b.x) * b.vx + (a.pos.z - b.z) * b.vz) / Math.max(0.1, v2.dist(a.pos, { x: b.x, z: b.z })) : 0;
     for (const st of sts) {
       const c: V3 = mine ? { x: b.x + a.vel.x * st, y: b.y, z: b.z + a.vel.z * st } : this.ballAt(st);
@@ -1662,10 +1670,10 @@ export class Match {
         if (!mine && toMe > 2.5 && d < 1.0) special = 'turn';
         else if (f < -0.1) special = 'rabona';
         // (across him or behind him is judged against the way he's running - his momentum - since he turns to the stick at once)
-        else if (mine || b.speed() < 3) { const run = a.speed() > 1.5 ? v2.norm(a.vel) : hd; const ang = Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.norm(pk.dir), run)))); special = ang > 1.9 ? 'backheel' : ang > 0.6 ? 'rabona' : 'trivela'; }
+        else if (mine || b.speed() < 3) { const run = pk.opts?.run0 ?? (a.speed() > 1.5 ? v2.norm(a.vel) : hd); const ang = Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.norm(pk.dir), run)))); special = ang > 1.9 ? 'backheel' : ang > 0.6 ? 'rabona' : 'trivela'; }
       }
       if (!special) continue;
-      return { special, strike: mine && special === 'rabona' ? 0.26 : st, side: lat >= 0 ? 'R' : 'L', contact: c, face: { ...hd }, rel: { f, lat } };
+      return { special, strike: st, side: lat >= 0 ? 'R' : 'L', contact: c, face: { ...hd }, rel: { f, lat } };
     }
     return null;
   }
@@ -1679,11 +1687,11 @@ export class Match {
       if (d?.special) {
         // a skill strike: he keeps the ball where his body has to have it (overhead, behind, beside) until he meets it,
         // then he's on the floor or coming out of it - not running anywhere
-        if (act.fired || !d.rel) { a.intent.steer = { x: 0, z: 0 }; a.intent.face = d.face; continue; }
+        if (act.fired || !d.rel) { a.intent.steer = { x: 0, z: 0 }; a.intent.face = d.special === 'turn' ? d.dir : d.face; continue; }
         const fw = d.face, lf = { x: fw.z, z: -fw.x };
         const stand = { x: d.contact.x - fw.x * d.rel.f + lf.x * d.rel.lat, z: d.contact.z - fw.z * d.rel.f + lf.z * d.rel.lat };
         const to = v2.sub(stand, a.pos); const l = v2.len(to); const rem = Math.max(0.05, d.strike - act.t);
-        a.intent.steer = l > 0.04 ? v2.scale(v2.norm(to), Math.min(1, l / rem / 3)) : { x: 0, z: 0 }; a.intent.face = d.face;
+        a.intent.steer = l > 0.04 ? v2.scale(v2.norm(to), Math.min(1, l / rem / 3)) : { x: 0, z: 0 }; a.intent.face = d.special === 'turn' ? d.dir : d.face; // (the turn: swivelling onto it as it comes)
         continue;
       }
       if (act.fired) continue;
@@ -1702,12 +1710,10 @@ export class Match {
       if (pk.opts.flair && !b.held) {
         const sp = this.planSpecial(a, pk);
         if (sp) { a.startAction('kick', sp.strike + SPECIAL_AFTER[sp.special], sp.side === 'R' ? 1 : -1, { ...pk.opts, ...pk, ...sp, held: false, dir: pk.dir }); continue; }
-        // (nothing fits yet: a ball still on its way is waited for a moment; after that, an ordinary strike)
-        if (!mine && this.time - pk.t0 < 0.6) continue;
       }
       const held = mine && b.held;
       const throwing = a.throwHold; // (a throw-in: the full wind-up and heave)
-      const full = pk.opts.release ? 0.11 : throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13; // (released off the turn: a quick, short swing)
+      const full = throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13; // (released off the turn: a quick, short swing)
       // (a taker stepping up to a placed ball strikes it from where he actually is, not where his run-up would carry him)
       const placed = mine && this.setPiece?.taker === a && b.speed() < 0.3;
       // where the ball and the player will be at the moment of the strike. A ball arriving first time that would be
@@ -1721,6 +1727,8 @@ export class Match {
         inReach = held || throwing || (f > -0.05 && f < 0.95 && Math.abs(lat) < 0.6 && c.y < (pk.kind === 'shoot' ? 1.25 : 1.0) && d < 1.0);
         if (inReach) break;
       }
+      // (a skill strike still to come on a ball not yet on him: he keeps meeting it rather than strike it plainly)
+      if (inReach && pk.opts.flair && !mine && !held && this.time - pk.t0 < 0.6 && d > 0.7) inReach = false;
       if (inReach) {
         const side: Side = lat >= 0 ? 'R' : 'L'; // strike with the foot on the ball's side
         const relV = Math.hypot(b.vx - a.vel.x, b.vz - a.vel.z);
@@ -1943,16 +1951,7 @@ export class Match {
 
   private fireKick(a: Agent, d: any) {
     const b = this.ball; const kind: KickKind = d.kind; const team = this.teams[a.team]; const dir0: V2 = d.dir;
-    if (d.special === 'turn') {
-      // turn and release: the ball coming in is taken across him with one touch, turning him to where it's going,
-      // and played straight away (a short backlift: no touch to settle it first)
-      const ahead = { x: a.pos.x + dir0.x * 0.5, z: a.pos.z + dir0.z * 0.5 }; const sp0 = Math.max(1.2, a.speed() * 0.5 + 1);
-      b.strike({ x: (ahead.x - b.x) * 2 + dir0.x * sp0, y: 0, z: (ahead.z - b.z) * 2 + dir0.z * sp0 }, { x: 0, y: 0, z: 0 }, a, this.time); b.setRolling();
-      b.owner = a; a.hasBall = true; a.heading = { ...dir0 }; a.touchCooldown = 0;
-      const opts = { ...d.opts, flair: false, release: true }; delete (opts as any).special;
-      a.pendingKick = { kind, power: d.power, dir: dir0, opts, t0: this.time };
-      return;
-    }
+    if (d.special === 'turn') a.heading = { ...dir0 }; // (turn and release: one contact - he swivels onto it and plays it on, as quickly as a first-time ball)
     const human = a.isHuman && !this.autopilot; const skill = d.botSkill ?? 0.55;
     const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.15;
     const throwIn = this.setPiece?.kind === 'throw' && this.setPiece.taker === a && !this.pitch.futsal; // futsal restarts with a kick-in
