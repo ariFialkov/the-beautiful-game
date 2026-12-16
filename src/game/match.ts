@@ -1898,7 +1898,9 @@ export class Match {
         const pick = this.bestShot(from, a.team, 27, human ? side : 0);
         zHit += (pick.z - zHit) * assist; if (assist > 0.6) yHit = pick.y;
       }
-      const speed = style === 'low' ? 19 + power * 11 : style === 'finesse' ? 20 + power * 7 : 21 + power * 12;
+      // (from range it's hit harder: a strike from 28 m and more carries 8% more pace than one from the edge of the box)
+      const longK = Math.max(0, Math.min(1, (Math.hypot(gx - from.x, zHit - from.z) - 14) / 14));
+      const speed = (style === 'low' ? 19 + power * 11 : style === 'finesse' ? 20 + power * 7 : 21 + power * 12) * (1 + longK * 0.08);
       // curl for the finesse shot: back in toward the goal, against the run if he's cutting across, else from outside the post
       const toGoal = v2.norm({ x: gx - from.x, z: zHit - from.z }); const left = { x: -toGoal.z, z: toGoal.x };
       let side = gauss() * (style === 'power' ? 1.5 : 1);

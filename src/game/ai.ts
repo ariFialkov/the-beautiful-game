@@ -855,12 +855,17 @@ export function updateKeeper(m: Match, team: TeamState, k: Agent, dt: number) {
           const shooter = ball.lastTouchTeam ?? -1; const sure = mode === 'wall' || (shooter >= 0 && shooter !== team.index && !m.mods.goalAllowed[shooter]);
           const sigma = sure ? 0 : (0.14 + (1 - handling) * 0.45) * Math.min(1.3, ball.speed3() / 24);
           const g = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
-          rd = { key: shotKey, seeAt: m.time + keeperSavePlan(m, k, { t, y, z }).reaction, ez: g() * sigma, ey: g() * sigma * 0.5 };
+          // (struck from range, the ball moves in the air - the bend on a curler, the late swerve and dip on one that's
+          // hit hard - and he reads that late: how far it's from, for the rest of its flight)
+          const long = sure ? 0 : Math.max(0, Math.min(1, (Math.hypot(ball.x - gx, ball.z) - 14) / 10)) * (1.15 - handling * 0.3);
+          rd = { key: shotKey, seeAt: m.time + keeperSavePlan(m, k, { t, y, z }).reaction, ez: g() * sigma + g() * long * 0.55 * Math.min(1.3, ball.speed3() / 28), ey: g() * sigma * 0.5, long };
           reads.set(k, rd);
         }
         k.intent.face = v2.sub(ballPos, k.pos);
         if (m.time < rd.seeAt) { k.intent.move = { x: 0, z: 0 }; return; } // still reacting: set, weight on his toes
         const shrink = Math.min(1, t / 0.55); let ez = z + rd.ez * shrink; const ey = Math.max(0.2, Math.min(2.5, y + rd.ey * shrink));
+        // (the bend: he sees the line it's on now, and how much it's going to come back only as it does)
+        if (rd.long > 0 && Math.abs(ball.vx) > 1) { const zLin = ball.z + ball.vz * (px - ball.x) / ball.vx; ez += (zLin - z) * rd.long * 0.7 * Math.max(0, Math.min(1, (t - 0.1) / 0.5)); }
         // (he can misjudge how far across it is, never which side of him it's going)
         { const real = z - k.pos.z; if (Math.abs(real) > 0.3 && (ez - k.pos.z) * real < 0) ez = k.pos.z + Math.sign(real) * 0.15; }
         const plan = keeperSavePlan(m, k, { t, y: ey, z: ez });
@@ -976,7 +981,7 @@ export function updateKeeper(m: Match, team: TeamState, k: Agent, dt: number) {
 /** How long a dive takes, push-off to back on his feet. */
 function diveTime(k: Agent, d: any): number { const arc = diveArc(d, k.card.look.height / 1.8); return Math.max(1.1, Math.max(d.flight + 0.1, arc.tLand) + 0.5 + arc.flat * 0.65); }
 
-const reads = new WeakMap<Agent, { key: number; seeAt: number; ez: number; ey: number }>();
+const reads = new WeakMap<Agent, { key: number; seeAt: number; ez: number; ey: number; long: number }>();
 const guards = new WeakMap<Agent, V2>();
 
 /** Is the carrier (or the man the ball is on its way to, at `at`) through on goal: in front of it, close, with an
