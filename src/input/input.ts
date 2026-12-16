@@ -2,6 +2,7 @@
  *  Gamepad mapping follows the EA FC layout:
  *    Attack: A/Cross pass · B/Circle shoot · Y/Triangle through ball · X/Square cross/lob (tap = floated, hold = driven) · RT/R2 sprint · RB/R1 finesse
  *            (RB + pass = driven pass) · LB + Y lofted through ball · LB + B chip shot · double-tap A / Y bounce pass / bounce through ball · LT/L2 shield
+ *            · LT/L2 + A / B a skill pass / skill shot (bicycle, scissor, scorpion, rabona, trivela, backheel, turn and release)
  *    Defend: A/Cross contain · B/Circle standing tackle · X/Square slide tackle · LB/L1 switch player
  *    Menus: D-pad / left stick navigate · A select · B back · Start pause */
 
@@ -25,7 +26,7 @@ export type NavEvent = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'p
  *  K = A bottom), with U and O as LB and RB above them and H as LT.
  *    Left:  WASD move · Shift sprint (RT) · hold Space: WASD becomes the skill stick (the arrows work too)
  *    Right: K pass (defending: switch player, hold to contain) · L shoot / tackle · I through · J cross / slide
- *           · U loft (LB: chip, lofted through) · O finesse / driven (RB) · H shield (LT)
+ *           · U loft (LB: chip, lofted through) · O finesse / driven (RB) · H shield (LT), and H + K / L a skill pass / shot
  *  (Codes are physical key positions, so the layout is the same on any keyboard language.) */
 const KEYS = {
   up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
@@ -40,6 +41,9 @@ export class InputManager {
   aim: Vec2 = { x: 0, y: 0 }; // right stick
   sprint = new Button(); pass = new Button(); shoot = new Button(); through = new Button(); lob = new Button();
   switch = new Button(); slide = new Button(); finesse = new Button(); shield = new Button(); pause = new Button();
+  /** The skill-strike modifier: LT / L2 (the shield button) on a pad, H on a keyboard, or Pass / Shoot slid down on
+   *  touch. Held as a pass or shot is played, it's played with flair. */
+  flair = new Button();
   /** Space held on a keyboard: WASD is the skill stick for as long as it's down. */
   skillMod = new Button();
   private heldMove: Vec2 = { x: 0, y: 0 };
@@ -146,11 +150,12 @@ export class InputManager {
     this.sprint.update(sprint, dt); this.pass.update(pass, dt); this.shoot.update(shoot, dt); this.through.update(through, dt); this.lob.update(lob, dt);
     this.loft.update(sw || this.key('loft') || !!this.touchState.buttons.loft, dt);
     this.switch.update(sw, dt); this.slide.update(slide, dt); this.finesse.update(finesse, dt); this.shield.update(shield, dt); this.pause.update(pause, dt);
+    this.flair.update(shield || !!this.touchState.buttons.flair, dt);
   }
 
   buttonLabels() {
     const ps = this.gamepadKind === 'playstation';
-    return { pass: ps ? '✕' : 'A', shoot: ps ? '○' : 'B', through: ps ? '△' : 'Y', lob: ps ? '□' : 'X', sprint: ps ? 'R2' : 'RT', switch: ps ? 'L1' : 'LB', finesse: ps ? 'R1' : 'RB' };
+    return { pass: ps ? '✕' : 'A', shoot: ps ? '○' : 'B', through: ps ? '△' : 'Y', lob: ps ? '□' : 'X', sprint: ps ? 'R2' : 'RT', switch: ps ? 'L1' : 'LB', finesse: ps ? 'R1' : 'RB', flair: ps ? 'L2' : 'LT' };
   }
 }
 

@@ -236,6 +236,11 @@ foul|L|1|The whistle goes.
 foul|L|1|Free kick given.
 foul|L|1|Brought down.
 foul|L|1|He's caught him.
+advantage|L|2|Advantage played!
+advantage|L|2|The referee waves play on.
+advantage|L|2|Advantage, and they go on.
+advantage|L|1|Play on, says the referee.
+advantage|L|2|Good advantage there.
 foul.colour|C|1|Clumsy. Didn't need to go to ground there.
 foul.colour|C|1|He's late. That's a foul all day long.
 foul.colour|C|1|Cynical, but he's stopped the counter-attack.

@@ -247,6 +247,8 @@ export class MatchView {
       // a corner: the players are placed in the box straight away, so cut to it (as a broadcast does)
       // (with nobody playing - the highlights tape - the match camera frames the box; a human gets the corner camera)
       if (e.type === 'setpiece' && e.kind === 'corner' && !this.replay) this.rig.snapBroadcast(this.cornerFocus());
+      // any other restart well away from where the camera is (a foul brought back after the advantage was played): cut to it
+      else if (e.type === 'setpiece' && !this.replay && this.rig.focusDistance(match.ball.x, match.ball.z) > 15) this.rig.snapBroadcast(new THREE.Vector3(match.ball.x, 0.1, match.ball.z));
     });
   }
 

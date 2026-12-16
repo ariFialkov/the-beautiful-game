@@ -105,9 +105,9 @@ export function cardMini(card: PlayerCard | null, opts: { chem?: number; slot?: 
 
 export function controllerHint(): string {
   const l = input.buttonLabels();
-  return input.lastSource === 'gamepad' ? `${l.pass} Pass (${l.finesse}+ driven, ×2 bounce) · ${l.shoot} Shoot (${l.switch}+ chip) · ${l.through} Through (${l.switch}+ lofted, ×2 bounce) · ${l.lob} Cross (tap floated, hold driven) · ${l.sprint} Sprint · R-stick skills`
-    : input.lastSource === 'touch' ? 'Drag to move · swipe right side for skills · Finesse+Pass driven · Loft+Shoot chip · Loft+Through lofted · double-tap Pass/Through bounce'
-    : 'WASD move · Shift sprint · Space+WASD skills · K pass (O+ driven) · L shoot (U+ chip, O+ finesse) · I through (U+ lofted) · J cross · K switch (defending) · H shield';
+  return input.lastSource === 'gamepad' ? `${l.pass} Pass (${l.finesse}+ driven, ×2 bounce) · ${l.shoot} Shoot (${l.switch}+ chip) · ${l.flair}+${l.pass}/${l.shoot} skill pass/shot · ${l.through} Through (${l.switch}+ lofted, ×2 bounce) · ${l.lob} Cross (tap floated, hold driven) · ${l.sprint} Sprint · R-stick skills`
+    : input.lastSource === 'touch' ? 'Drag to move · swipe right side for skills · Pass/Shoot slid down: skill pass/shot · slide sideways: driven / finesse · slide up: chip / lofted · double-tap Pass/Through bounce'
+    : 'WASD move · Shift sprint · Space+WASD skills · K pass (O+ driven) · L shoot (U+ chip, O+ finesse) · H+K / H+L skill pass/shot · I through (U+ lofted) · J cross · K switch (defending) · H shield';
 }
 
 /** The keyboard layout at a glance: the left hand's keys and the right hand's diamond, each with what it does
@@ -124,7 +124,7 @@ export function keyboardDiagram(compact = false): HTMLElement {
     <div class="kb-hand"><div class="kb-title">Right hand · play</div>
       <div class="kb-grid right">
         ${key('U', 'Loft', 'chip · lofted', 'u')}${key('I', 'Through', '', 'i')}${key('O', 'Finesse', 'driven pass', 'o')}
-        ${key('H', 'Shield', '', 'h')}${key('J', 'Cross', 'slide tackle', 'j')}${key('K', 'Pass', 'switch · contain', 'k')}${key('L', 'Shoot', 'tackle', 'l')}
+        ${key('H', 'Shield', 'hold + K / L: skill pass / shot', 'h')}${key('J', 'Cross', 'slide tackle', 'j')}${key('K', 'Pass', 'switch · contain', 'k')}${key('L', 'Shoot', 'tackle', 'l')}
       </div></div>`;
   return wrap;
 }
@@ -145,6 +145,13 @@ export function cornerHint(): string {
   return input.lastSource === 'gamepad' ? `Stick moves the target (springs back to the spot) · ${l.lob} Cross: tap floated, hold driven · ${l.switch} call a man short · ${l.pass} Pass to him`
     : input.lastSource === 'touch' ? 'Drag to move the target (it springs back to the spot) · Cross: tap floated, hold driven · Short calls a man over · Pass rolls it to him'
     : 'WASD moves the target (springs back to the spot) · J cross: tap floated, hold driven · U call a man short · K pass to him';
+}
+/** The keeper with the ball in his hands. */
+export function keeperHint(): string {
+  const l = input.buttonLabels();
+  return input.lastSource === 'gamepad' ? `${l.pass} Throw · ${l.lob} Drop kick to who you aim at · ${l.shoot} Punt it long · ${l.through} Drop it at his feet`
+    : input.lastSource === 'touch' ? 'Throw · Drop kick to who you aim at · Punt it long · Drop it at his feet'
+    : 'K throw · J drop kick to who you aim at · L punt it long · I drop it at his feet';
 }
 /** Taking a throw-in: who it's for, the throw, the long throw. */
 export function throwHint(): string {

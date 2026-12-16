@@ -236,6 +236,8 @@ export class CameraRig {
 
   /** Frame a specific shot (celebrations, set pieces) with soft critically damped motion. */
   /** Cut straight back to the match camera framing `target` (e.g. after a replay). */
+  /** How far (m, on the pitch) the match camera's focus is from a point. */
+  focusDistance(x: number, z: number) { return Math.hypot(x - this.focusX, z - this.focusZ); }
   snapBroadcast(target: THREE.Vector3) {
     this.focusX = target.x; this.focusZ = target.z; this.fvx.v = 0; this.fvz.v = 0; this.lookY = 0.4; this.lookYV.v = 0; this.blend = 0; this.urgency = 0;
     const p = new THREE.Vector3(), l = new THREE.Vector3(); this.broadcastPose(p, l); this.cutTo(p, l);

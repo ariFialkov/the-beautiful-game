@@ -26,17 +26,21 @@ for (const [label, aspect, futsal] of [['landscape 11-a-side', 16 / 9, false], [
     const rig = new CameraRig(cam, pitch.length, pitch.width);
     rig.setFixed(new THREE.Vector3(0, 12, -(pitch.width / 2 + 9)), new THREE.Vector3(0, 0.4, -3));
     const dt = 1 / 60; const P: THREE.Vector3[] = []; const D: THREE.Vector3[] = []; let inPlay = 0, onScreen = 0;
+    // (as the match view does: a restart well away from where the camera is looking is a cut to it, not a pan - a cut
+    // isn't camera motion, so the frames either side of it aren't measured for smoothness)
+    let cut = false; const breaks = new Set<number>(); m.on((e) => { if (e.type === 'setpiece' && e.kind !== 'corner' && rig.focusDistance(m.ball.x, m.ball.z) > 15) cut = true; });
     for (let i = 0; i < 60 * 90; i++) {
       m.update(dt); const b = m.ball; const al = m.alpha;
+      if (cut) { cut = false; rig.snapBroadcast(new THREE.Vector3(b.x, 0.1, b.z)); breaks.add(P.length); }
       const t = new THREE.Vector3(b.px + (b.x - b.px) * al, b.py + (b.y - b.py) * al, b.pz + (b.z - b.pz) * al);
       rig.update(dt, t, new THREE.Vector3(b.owner ? m.teams[b.owner.team].attackDir : 0, 0, 0), i * dt);
       cam.updateMatrixWorld();
       if (i < 60) continue; // settle
       P.push(cam.position.clone()); const d = new THREE.Vector3(); cam.getWorldDirection(d); D.push(d);
-      if (m.phase === 'play') { inPlay++; const n = t.clone().project(cam); if (Math.abs(n.x) < 1 && Math.abs(n.y) < 1) onScreen++; }
+      if (m.phase === 'play' && !(m.kickoffPass && m.kickoffPass.passedAt < 0)) { inPlay++; const n = t.clone().project(cam); if (Math.abs(n.x) < 1 && Math.abs(n.y) < 1) onScreen++; } // (waiting for the kick-off's first pass isn't play yet)
     }
-    const acc: number[] = []; for (let i = 2; i < P.length; i++) acc.push(P[i].clone().sub(P[i - 1].clone().multiplyScalar(2)).add(P[i - 2]).length() / (dt * dt));
-    const aim: number[] = []; for (let i = 1; i < D.length; i++) aim.push((D[i].angleTo(D[i - 1]) / dt) * 180 / Math.PI);
+    const acc: number[] = []; for (let i = 2; i < P.length; i++) if (!breaks.has(i) && !breaks.has(i - 1)) acc.push(P[i].clone().sub(P[i - 1].clone().multiplyScalar(2)).add(P[i - 2]).length() / (dt * dt));
+    const aim: number[] = []; for (let i = 1; i < D.length; i++) if (!breaks.has(i)) aim.push((D[i].angleTo(D[i - 1]) / dt) * 180 / Math.PI);
     return { accP95: q(acc, 0.95), accP99: q(acc, 0.99), accMax: q(acc, 1), aimP99: q(aim, 0.99), aimMax: q(aim, 1), onScreen: onScreen / inPlay };
    });
    const mean = (k: 'accP95') => runs.reduce((s, r) => s + r[k], 0) / runs.length;

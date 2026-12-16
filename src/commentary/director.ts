@@ -213,7 +213,9 @@ export class CommentaryDirector {
         } else if (e.kind === 'penalty' && !m.shootout) { this.lastPenalty = this.t; this.say([this.pick('penalty.step')], P.setpiece, 6, 2.4); }
         break;
       }
+      case 'advantage': if (this.chance(0.9)) this.say([this.pick('advantage')], P.setpiece, 1); break;
       case 'foul': {
+        if (e.advantage) { if (e.card) this.say([this.pick(e.card === 'red' ? (e.secondYellow ? 'card.second' : 'card.red') : 'card.yellow')], P.chance, 3, 0.4); break; } // (booked after the advantage was played)
         if (e.penalty) { this.clearBelow(P.big); this.say([this.pick('penalty')], P.big, 1.2); }
         if (e.card) {
           const cat = e.card === 'red' ? (e.secondYellow ? 'card.second' : 'card.red') : 'card.yellow';

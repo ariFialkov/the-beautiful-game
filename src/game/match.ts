@@ -73,7 +73,7 @@ export type MatchEvent =
   | { type: 'post'; bar: boolean } | { type: 'save'; keeper: Agent; caught: boolean } | { type: 'kickoff'; half: number } | { type: 'halftime' } | { type: 'fulltime' } | { type: 'overtime'; size: number }
   | { type: 'out'; kind: 'throw' | 'corner' | 'goalkick' } | { type: 'kick'; kind: KickKind; power: number; agent: Agent }
   | { type: 'tackle'; success: boolean; agent: Agent } | { type: 'switch'; agent: Agent } | { type: 'cornerCall'; agent: Agent; called: boolean } | { type: 'touch'; agent: Agent; heavy: boolean }
-  | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor'; fk?: boolean } | { type: 'board'; speed: number } | { type: 'offside'; agent: Agent }
+  | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean; advantage?: boolean } | { type: 'advantage'; team: number; by: Agent; on: Agent; penalty: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor'; fk?: boolean } | { type: 'board'; speed: number } | { type: 'offside'; agent: Agent }
   | { type: 'addedTime'; half: number; minutes: number } | { type: 'extratime' } | { type: 'shootout'; first: number }
   | { type: 'shootoutKick'; team: number; scored: boolean; taker: Agent } | { type: 'shootoutEnd'; winner: number; home: number; away: number };
 
@@ -88,6 +88,21 @@ export class TeamState {
 
 /** Fixed simulation step. Rendering interpolates between steps (see `alpha`). */
 export const STEP = 1 / 120;
+
+/** Skill strikes (the skill modifier held with pass or shoot): which one is played depends on where the ball is
+ *  relative to him as he meets it. In the air: overhead (a bicycle kick), behind him (a scorpion) or in front or to the
+ *  side (a scissor kick). On the ground: one coming in to him is turned with a touch and released; at his feet, aimed
+ *  ahead it's struck with the outside of the boot (trivela), across him a rabona (also a loose ball just behind him),
+ *  and behind him a backheel. */
+export type Special = 'bicycle' | 'scissor' | 'scorpion' | 'rabona' | 'trivela' | 'backheel' | 'turn';
+export const SPECIALS: readonly Special[] = ['bicycle', 'scissor', 'scorpion', 'rabona', 'trivela', 'backheel', 'turn'];
+/** How long each goes on after the strike (seconds): on the floor and back up from the acrobatic ones. */
+export const SPECIAL_AFTER: Record<Special, number> = { bicycle: 1.55, scissor: 1.15, scorpion: 1.2, rabona: 0.4, trivela: 0.35, backheel: 0.35, turn: 0.22 };
+/** What each costs: pace (shots), the aiming error (× the usual, plus an extra spread in radians), and a dip. */
+export const SPECIAL_STRIKE: Record<Special, { pace: number; err: number; extra: number; dip?: boolean }> = {
+  bicycle: { pace: 0.92, err: 1.6, extra: 0.035, dip: true }, scissor: { pace: 1, err: 1.3, extra: 0.02 }, scorpion: { pace: 0.75, err: 1.8, extra: 0.05 },
+  rabona: { pace: 0.88, err: 1.25, extra: 0.02 }, trivela: { pace: 1, err: 1.1, extra: 0.012 }, backheel: { pace: 0.6, err: 1.3, extra: 0.03 }, turn: { pace: 1, err: 1, extra: 0 },
+};
 
 export class Match {
   ball = new Ball();
@@ -254,8 +269,9 @@ export class Match {
     }
     const taker = t.agents[t.agents.length - 1 - (this.pitch.futsal ? 0 : 1)] ?? t.agents[t.agents.length - 1];
     taker.pos = { x: -0.5 * t.attackDir, z: 0 }; taker.prevPos = { ...taker.pos };
-    const helper = t.agents[t.agents.length - 1];
-    if (helper !== taker) { helper.pos = { x: -1.5 * t.attackDir, z: 2.5 }; helper.prevPos = { ...helper.pos }; }
+    const helper = t.agents[t.agents.length - 1] !== taker ? t.agents[t.agents.length - 1] : t.agents.length > 2 ? t.agents[t.agents.length - 2] : taker; // (futsal: the other forward)
+    // (the team-mate the first pass goes to: square of the ball, a few yards off, so a soft pass gets to him cleanly)
+    if (helper !== taker) { helper.pos = { x: -0.9 * t.attackDir, z: this.pitch.futsal ? 3.2 : 4.2 }; helper.prevPos = { ...helper.pos }; helper.heading = v2.norm({ x: t.attackDir, z: -1.2 }); }
     this.kickoffHelper = helper !== taker ? helper : null;
     // the other side starts outside the centre circle, in its own half
     const R = this.centreCircle + 0.4;
@@ -265,6 +281,7 @@ export class Match {
     }
     this.setPiece = { kind: 'kickoff', team: teamIdx, taker, pos: { x: 0, z: 0 } };
     this.phase = 'kickoff'; this.phaseTimer = initial ? 1.8 : 1.2; this.kickoffAt = this.time;
+    this.kickoffPass = this.kickoffHelper ? { passedAt: -1, whistle: this.time + this.phaseTimer, taker, to: this.kickoffHelper } : null;
     this.possessionTeam = teamIdx; t.kickoffs++;
     if (this.humanTeam !== null) this.setControlled(this.humanTeam === teamIdx ? taker : this.closestToBall(this.humanTeam));
     this.emit({ type: 'kickoff', half: this.half });
@@ -720,11 +737,13 @@ export class Match {
       }
     }
     for (const a of this.agents) { a.intent.steer = null; a.intent.boost = false; }
+    this.kickoffPassStep();
+    this.advantageStep();
     for (const t of this.teams) updateTeamAI(this, t, h);
     if (this.shootout) this.shootoutPositions();
     this.applyPhaseConstraints();
     if (this.phase === 'goal') this.applyCelebration();
-    if (this.phase === 'play') { this.updatePendingKicks(); this.dribbleAssist(); this.scheduleTouch(); this.anticipate(); }
+    if (this.phase === 'play') { this.updatePendingKicks(); this.dribbleAssist(); this.scheduleTouch(); this.anticipate(); this.flairHold(); }
 
     this.driveSkills(h);
     for (const a of this.agents) {
@@ -767,6 +786,37 @@ export class Match {
   /** The centre circle's radius (kick-offs). */
   get centreCircle() { return this.pitch.futsal ? 3 : 9.15; }
   private kickoffHelper: Agent | null = null;
+  /** The kick-off's first pass (FIFA style): nobody moves until the taker has rolled a soft pass square to the
+   *  team-mate alongside him, and that man stays put until he has it. Then it's open play. */
+  kickoffPass: { passedAt: number; whistle: number; taker: Agent; to: Agent | null } | null = null;
+  /** Seconds after the kick-off is set that the first pass goes by itself if you haven't played it (a bot taker plays
+   *  it a moment after the whistle). */
+  static KICKOFF_AUTO = 5;
+
+  /** Play the kick-off's first pass: soft, along the ground, straight to the team-mate alongside. */
+  playKickoffPass() {
+    const sp = this.setPiece; const kp = this.kickoffPass; if (!sp || sp.kind !== 'kickoff' || !kp || kp.passedAt >= 0) return;
+    const t = sp.taker; const h = kp.to;
+    if (this.phase === 'kickoff') { this.phase = 'play'; this.phaseTimer = 0; }
+    if (this.ball.owner !== t) this.giveControl(t);
+    kp.passedAt = this.time;
+    if (!h) { this.kickoffPass = null; return; } // (nobody to pass to: he plays on himself)
+    this.startKick(t, 'pass', 0.3, v2.norm(v2.sub(h.pos, { x: this.ball.x, z: this.ball.z })), { targetAgent: h, kickoff: true });
+  }
+
+  /** The kick-off pass: due (from the bot taker, or by itself), and over once the man it's for has it. */
+  private kickoffPassStep() {
+    const kp = this.kickoffPass; if (!kp) return;
+    const sp = this.setPiece; const b = this.ball; const h = kp.to;
+    if (kp.passedAt < 0) {
+      if (!sp || sp.kind !== 'kickoff') { this.kickoffPass = null; return; }
+      const human = this.humanTeam === sp.team;
+      if (this.time >= (human ? this.kickoffAt + Match.KICKOFF_AUTO : kp.whistle + 0.5)) this.playKickoffPass();
+      return;
+    }
+    // (he has it, someone else touched it, or it never got there: open play)
+    if (!h || b.owner === h || (b.lastTouch && b.lastTouch !== h && b.lastTouch !== kp.taker) || this.time - kp.passedAt > 3.5) this.kickoffPass = null;
+  }
   private kickoffAt = 0;
 
   /** Radius opponents must keep from the ball at a set piece. */
@@ -860,6 +910,9 @@ export class Match {
   private applyPhaseConstraints() {
     if (this.phase === 'kickoff' || this.phase === 'halftime') { for (const a of this.agents) { a.intent.move = { x: 0, z: 0 }; a.intent.sprint = false; } return; }
     this.keeperRoom();
+    // the kick-off pass on its way: the man it's for stays where he is and lets it come to him
+    { const kp = this.kickoffPass; const h = kp?.to;
+      if (kp && kp.passedAt >= 0 && h && this.ball.owner !== h && !h.busy()) { h.intent.move = { x: 0, z: 0 }; h.intent.steer = { x: 0, z: 0 }; h.intent.sprint = false; h.intent.jockey = false; h.intent.face = v2.sub({ x: this.ball.x, z: this.ball.z }, h.pos); } }
     const sp = this.setPiece;
     if (!sp || (this.phase !== 'restart' && this.phase !== 'play')) return;
     if (this.phase === 'restart') {
@@ -871,7 +924,7 @@ export class Match {
     if (sp.kind === 'kickoff') {
       // nobody moves (and the other side stays out of the circle) until the ball is played
       for (const a of this.agents) {
-        if (a === sp.taker || a === this.kickoffHelper || a.isGK) continue;
+        if (a === sp.taker || a.isGK) { if (a === sp.taker && !a.pendingKick && a.action?.type !== 'kick') { a.intent.steer = { x: 0, z: 0 }; a.intent.move = { x: 0, z: 0 }; } continue; }
         a.intent.move = { x: 0, z: 0 }; a.intent.sprint = false; a.intent.steer = null; a.intent.face = v2.sub({ x: this.ball.x, z: this.ball.z }, a.pos);
       }
       return;
@@ -1105,7 +1158,7 @@ export class Match {
     const b = this.ball;
     b.held = a.isGK && this.setPiece?.kind !== 'goalkick' && this.inOwnBox(a, b.x, b.z);
     b.owner = a; b.lastTouch = a; b.lastTouchTeam = a.team; this.possessionTeam = a.team;
-    a.ai.nextDecision = this.time + (this.setPiece?.kind === 'kickoff' ? 0.1 : 0.35 + Math.random() * 0.3);
+    a.ai.nextDecision = this.time + (this.setPiece?.kind === 'kickoff' ? (this.kickoffPass ? 30 : 0.1) : 0.35 + Math.random() * 0.3); // (a kick-off is the soft first pass, played for him)
     this.aimUpfield(a);
   }
 
@@ -1129,12 +1182,17 @@ export class Match {
     const active = v2.len(move) > 0.1 || input.sprint.down || input.pass.down || input.shoot.down || input.through.down || input.lob.down || input.switch.down || !!input.loft?.down || input.slide.down;
     this.idleTime = active ? 0 : this.idleTime + dt;
     this.autopilot = this.idleTime > (this.freeKick?.taker === me ? 20 : this.setPiece?.taker === me && this.setPiece.kind === 'corner' ? 12 : this.setPiece?.taker === me && this.setPiece.kind === 'throw' ? 6 : 2.0); // a free kick can be lined up at leisure (and a corner or a throw gets a moment)
-    if (this.autopilot) { this.charge = null; this.shotTap = null; return; }
+    if (this.autopilot) { this.charge = null; this.shotTap = null; this.flairHeld = false; return; }
+    this.flairHeld = !!input.flair?.down;
     if (this.shotTap && this.time - this.shotTap.at > 0.6) this.shotTap = null;
     me.intent.move = move; me.intent.sprint = input.sprint.down; me.intent.face = null; me.intent.jockey = false; this.stick = move;
-    // Kick-off: the taker can play it as soon as the whistle has gone (no waiting for a timer)
-    if (this.phase === 'kickoff' && this.setPiece?.kind === 'kickoff' && this.setPiece.taker === me && this.time - this.kickoffAt > 0.45
-      && (input.pass.down || input.shoot.down || input.lob.down || input.through.justPressed)) { this.phase = 'play'; this.phaseTimer = 0; this.giveControl(me); }
+    // Kick-off: any kick button plays the soft first pass (from just after the whistle is set; it goes by itself after
+    // a few seconds anyway), and until it's played he doesn't move
+    if (this.kickoffPass && this.kickoffPass.passedAt < 0 && this.kickoffPass.taker === me && this.setPiece?.kind === 'kickoff') {
+      me.intent.move = { x: 0, z: 0 }; me.intent.sprint = false;
+      if (this.time - this.kickoffAt > 0.45 && (input.pass.justPressed || input.shoot.justPressed || input.lob.justPressed || input.through.justPressed)) this.playKickoffPass();
+      this.charge = null; return;
+    }
     if (this.phase !== 'play' && this.phase !== 'restart') return;
     if (this.freeKick?.taker === me) { this.freeKickInput(input, dt); return; }
     if (this.penalty) { if (this.penaltyInput(input, dt, me)) return; }
@@ -1234,6 +1292,7 @@ export class Match {
             : heldKind === 'pass' ? { agent: me, kind: 'pass', power: Math.min(1, Math.max(0.2, t) / 0.5), dir: aimDir, driven: input.finesse.down, at }
             : heldKind === 'through' ? { agent: me, kind: 'through', power: Math.min(1, Math.max(0.15, t) / 0.6), dir: aimDir, lofted: loftMod, at }
             : { agent: me, kind: 'lob', power: Math.min(1, Math.max(0.15, t) / 0.7), dir: aimDir, at };
+          if (this.queued && this.flairHeld && (heldKind === 'shoot' || heldKind === 'pass')) { this.queued.flair = true; this.queued.face0 = { ...me.heading }; }
           this.heldDone = heldKind; this.charge = null; // (the rest of this press is spent: letting go does nothing more)
         }
       }
@@ -1248,7 +1307,7 @@ export class Match {
           this.queued = null;
           // a ball arriving above waist height is headed (or volleyed, a little lower) - the press decides what with it
           const arr = this.ballAt(Math.max(0, Math.min(eta, 1.5)));
-          if (b.owner !== me && arr.y > 1.25) this.headerIntent = { agent: me, q, until: this.time + 1.5 };
+          if (b.owner !== me && arr.y > 1.25 && !q.flair) this.headerIntent = { agent: me, q, until: this.time + 1.5 }; // (with flair: an overhead kick, not a header)
           else this.playQueued(me, q);
           return;
         }
@@ -1273,6 +1332,7 @@ export class Match {
       else if (input.pass.justReleased) this.queued = { agent: me, kind: 'pass', power: Math.min(1, Math.max(0.2, c?.t ?? 0.2) / 0.5), dir: aimDir, driven: input.finesse.down, at };
       else if (input.through.justReleased) this.queued = { agent: me, kind: 'through', power: Math.min(1, Math.max(0.15, c?.t ?? 0.15) / 0.6), dir: aimDir, lofted: lobMod, at };
       else if (input.lob.justReleased) this.queued = { agent: me, kind: 'lob', power: Math.min(1, Math.max(0.15, c?.t ?? 0.15) / 0.7), dir: aimDir, at };
+      if (this.queued && this.flairHeld && (this.queued.kind === 'shoot' || this.queued.kind === 'pass')) { this.queued.flair = true; this.queued.face0 = { ...me.heading }; }
       // a press arriving just as he's already rising to a header still decides it
       const ha = me.action; if (this.queued && ha?.type === 'header' && !ha.data?.done) { ha.data.intent = this.queued; ha.data.control = false; this.queued = null; }
       if (!input.shoot.down && !input.pass.down && !input.lob.down && !input.through.down) this.charge = null;
@@ -1357,9 +1417,16 @@ export class Match {
     if (me.busy() || me.pendingKick) return;
     for (const k of ['pass', 'lob', 'shoot'] as const) if ((input as any)[k].down) { if (!this.charge || this.charge.kind !== k) this.charge = { kind: k, t: 0 }; else this.charge.t += dt; }
     const c = this.charge;
-    if (input.pass.justReleased) { const p = Math.min(1, Math.max(0.2, c?.t ?? 0.2) / 0.5); this.startKick(me, 'pass', p, aimDir, { targetAgent: this.pickPassTarget(me, aimDir, false, false, p) ?? undefined, keeperThrow: 'roll' }); this.charge = null; }
-    else if (input.lob.justReleased) { const p = Math.min(1, Math.max(0.15, c?.t ?? 0.15) / 0.7); this.startKick(me, 'lob', p, aimDir, { targetAgent: this.pickPassTarget(me, aimDir, false, true, 0.3 + p * 0.4) ?? undefined, keeperThrow: 'overarm' }); this.charge = null; }
-    else if (input.shoot.justReleased) { const p = Math.min(1, Math.max(0.25, c?.t ?? 0.3) / 0.9); this.startKick(me, 'lob', p, aimDir, { targetAgent: this.pickPassTarget(me, aimDir, false, true, p) ?? undefined, punt: true }); this.charge = null; }
+    // In his hands (FIFA style): pass throws it, accurately (rolled out to a man close by, thrown overarm to one further
+    // off); cross drop-kicks it to whoever (or wherever) he's aiming; shoot boots it as far as he can, to about halfway;
+    // through ball drops it at his feet, to play like an outfield player.
+    if (input.pass.justReleased) {
+      const p = Math.min(1, Math.max(0.2, c?.t ?? 0.2) / 0.5); const tgt = this.pickPassTarget(me, aimDir, false, false, p);
+      const far = !!tgt && v2.dist(tgt.pos, me.pos) > 18;
+      this.startKick(me, far ? 'lob' : 'pass', far ? 0.6 : p, aimDir, { targetAgent: tgt ?? undefined, keeperThrow: far ? 'overarm' : 'roll', accurate: true }); this.charge = null;
+    }
+    else if (input.lob.justReleased) { const p = Math.min(1, Math.max(0.15, c?.t ?? 0.15) / 0.7); this.startKick(me, 'lob', p, aimDir, { targetAgent: this.pickPassTarget(me, aimDir, false, true, 0.3 + p * 0.4) ?? undefined, punt: true, dropKick: true }); this.charge = null; }
+    else if (input.shoot.justReleased) { this.startKick(me, 'lob', 1, aimDir, { punt: true, boot: true }); this.charge = null; }
     else if (input.through.justPressed) {
       // drop it at his feet
       b.held = false; b.x = me.pos.x + me.heading.x * 0.45; b.z = me.pos.z + me.heading.z * 0.45; b.y = 0.6; b.vx = me.vel.x; b.vz = me.vel.z; b.vy = 0;
@@ -1461,7 +1528,9 @@ export class Match {
   }
 
   /** A first-time pass or shot queued while the ball was on its way. */
-  queued: { agent: Agent; kind: KickKind; power: number; dir: V2; finesse?: boolean; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; at: number; settle?: boolean } | null = null;
+  queued: { agent: Agent; kind: KickKind; power: number; dir: V2; finesse?: boolean; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; at: number; settle?: boolean; flair?: boolean; face0?: V2 } | null = null;
+  /** The skill modifier (LT / L2, H, or a touch button slid down) is held: a pass or shot is played with flair. */
+  flairHeld = false;
   /** A queued action for a ball arriving at head height: the header (at goal, or on to a team-mate) it becomes. */
   headerIntent: { agent: Agent; q: NonNullable<Match['queued']>; until: number } | null = null;
   /** The release of a double-tapped pass is swallowed (the first tap's pass has become a bounce pass). */
@@ -1485,14 +1554,14 @@ export class Match {
     // A ball going by out of his reach (played behind him, asked for too late) isn't swung at: he takes it down like
     // any other pass, and what was asked for is played with his next touch instead.
     const b = this.ball;
-    if (b.owner !== me && b.speed() > 3 && v2.dist(me.pos, { x: b.x, z: b.z }) > 1.0 && !this.meetPoint(me, q.dir)) {
+    if (!q.flair && b.owner !== me && b.speed() > 3 && v2.dist(me.pos, { x: b.x, z: b.z }) > 1.0 && !this.meetPoint(me, q.dir)) {
       this.queued = { ...q, at: this.time, settle: true }; this.firstHold = null; return;
     }
     // (if he had already shaped to control it, he hits it instead)
     if (me.action && (me.action.type === 'trap' || me.action.type === 'touch') && !me.action.data?.done) me.action = null;
     // the receiver is picked now, from where everyone is at the moment of the strike
-    const opts = q.kind === 'shoot' ? { finesse: q.finesse, chip: q.chip }
-      : { targetAgent: this.pickPassTarget(me, q.dir, q.kind === 'through', q.kind === 'lob' || !!q.lofted, q.power) ?? undefined, driven: q.driven, lofted: q.lofted, bounce: q.bounce };
+    const opts = q.kind === 'shoot' ? { finesse: q.finesse, chip: q.chip, flair: q.flair, face0: q.face0 }
+      : { targetAgent: this.pickPassTarget(me, q.dir, q.kind === 'through', q.kind === 'lob' || !!q.lofted, q.power) ?? undefined, driven: q.driven, lofted: q.lofted, bounce: q.bounce, flair: q.flair, face0: q.face0 };
     this.startKick(me, q.kind, q.power, q.dir, opts);
   }
   /** Double tap: turn the pass (or through ball) just asked for - not yet struck - into a bounce pass. */
@@ -1508,8 +1577,10 @@ export class Match {
 
   /* ------------------------------ kicking ------------------------------ */
   /** Request a kick. The player takes it as soon as the ball is in reach (approaching it if needed). */
-  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2 }) {
+  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2; kickoff?: boolean; flair?: boolean; face0?: V2; accurate?: boolean; dropKick?: boolean; boot?: boolean }) {
     if (a.busy()) return;
+    // (the skill modifier held as you press: a pass or shot with flair - not at a set piece, not from the hands)
+    if ((kind === 'shoot' || kind === 'pass') && a === this.controlled && !this.autopilot && this.flairHeld && !opts.pen && !opts.fk && !opts.kickoff && !this.setPiece && !this.ball.held) opts = { face0: { ...a.heading }, ...opts, flair: true } as typeof opts;
     if (a === this.controlled) this.shotTap = null;
     a.pendingKick = { kind, power, dir, opts, t0: this.time };
     this.charge = null;
@@ -1559,12 +1630,63 @@ export class Match {
     return { f: v2.dot(r, a.heading), lat: r.x * -a.heading.z + r.z * a.heading.x, d: v2.len(r) };
   }
 
+  /** A skill strike asked for on a ball still on its way: he keeps facing the way he was (where the ball is relative to
+   *  that decides which strike it is), and once it's nearly on him he holds his ground to meet it. */
+  private flairHold() {
+    const q = this.queued; const pk = this.controlled?.pendingKick;
+    const a = q?.flair ? q.agent : pk?.opts.flair && !this.ball.owner ? this.controlled : null;
+    if (!a || a.busy() || this.ball.owner === a) return;
+    const face = q?.flair ? q.face0 : pk?.opts.face0; if (face) a.intent.face = face;
+    let near = Infinity; for (const p of this.predicted()) { if (p.t > 0.7) break; near = Math.min(near, Math.hypot(p.x - a.pos.x, p.z - a.pos.z)); }
+    if (near < 1.4) a.intent.steer = { x: 0, z: 0 };
+  }
+
+  /** A skill strike: which one fits where the ball will be, relative to him, and when he meets it (`rel`: where the
+   *  ball is from his body then, forward and to his right; he keeps it there as he goes up for it). */
+  private planSpecial(a: Agent, pk: { kind: KickKind; dir: V2; t0: number }): { special: Special; strike: number; side: Side; contact: V3; face: V2; rel: { f: number; lat: number } } | null {
+    const b = this.ball; const mine = b.owner === a; const hd = a.heading;
+    const sts: number[] = []; if (mine) sts.push(0.22); else for (let st = 0.12; st <= 0.6; st += 0.04) sts.push(st);
+    const toMe = !mine ? ((a.pos.x - b.x) * b.vx + (a.pos.z - b.z) * b.vz) / Math.max(0.1, v2.dist(a.pos, { x: b.x, z: b.z })) : 0;
+    for (const st of sts) {
+      const c: V3 = mine ? { x: b.x + a.vel.x * st, y: b.y, z: b.z + a.vel.z * st } : this.ballAt(st);
+      const ap = v2.add(a.pos, v2.scale(a.vel, st * 0.5)); const r = v2.sub({ x: c.x, z: c.z }, ap);
+      const f = v2.dot(r, hd), lat = r.x * -hd.z + r.z * hd.x, d = v2.len(r);
+      let special: Special | null = null;
+      if (c.y > 0.45) {
+        if (mine || d > 1.3) continue;
+        if (c.y >= 1.25 && c.y <= 2.35 && f > -0.75 && f < 0.55 && Math.abs(lat) < 0.75) special = 'bicycle';
+        else if (c.y <= 1.4 && f <= -0.2 && f > -1.1 && Math.abs(lat) < 0.8) special = 'scorpion';
+        else if (c.y <= 1.55 && f > -0.2 && f < 1.1 && Math.abs(lat) < 1.1) special = 'scissor';
+      } else {
+        if (d > 1.1) continue;
+        if (!mine && toMe > 2.5 && d < 1.0) special = 'turn';
+        else if (f < -0.1) special = 'rabona';
+        // (across him or behind him is judged against the way he's running - his momentum - since he turns to the stick at once)
+        else if (mine || b.speed() < 3) { const run = a.speed() > 1.5 ? v2.norm(a.vel) : hd; const ang = Math.acos(Math.max(-1, Math.min(1, v2.dot(v2.norm(pk.dir), run)))); special = ang > 1.9 ? 'backheel' : ang > 0.6 ? 'rabona' : 'trivela'; }
+      }
+      if (!special) continue;
+      return { special, strike: mine && special === 'rabona' ? 0.26 : st, side: lat >= 0 ? 'R' : 'L', contact: c, face: { ...hd }, rel: { f, lat } };
+    }
+    return null;
+  }
+
   private updatePendingKicks() {
     const b = this.ball;
     // Into a kick he steps to the ball: his body goes to where the standing foot can be beside it with the hips square
     // to where it's going - a ball that's rolled out to one side of him is met, not reached for.
     for (const a of this.agents) {
-      const act = a.action; if (act?.type !== 'kick' || act.fired) continue; const d = act.data;
+      const act = a.action; if (act?.type !== 'kick') continue; const d = act.data;
+      if (d?.special) {
+        // a skill strike: he keeps the ball where his body has to have it (overhead, behind, beside) until he meets it,
+        // then he's on the floor or coming out of it - not running anywhere
+        if (act.fired || !d.rel) { a.intent.steer = { x: 0, z: 0 }; a.intent.face = d.face; continue; }
+        const fw = d.face, lf = { x: fw.z, z: -fw.x };
+        const stand = { x: d.contact.x - fw.x * d.rel.f + lf.x * d.rel.lat, z: d.contact.z - fw.z * d.rel.f + lf.z * d.rel.lat };
+        const to = v2.sub(stand, a.pos); const l = v2.len(to); const rem = Math.max(0.05, d.strike - act.t);
+        a.intent.steer = l > 0.04 ? v2.scale(v2.norm(to), Math.min(1, l / rem / 3)) : { x: 0, z: 0 }; a.intent.face = d.face;
+        continue;
+      }
+      if (act.fired) continue;
       if (!d || d.held || d.throwIn || d.keeperThrow || !d.contact || !d.dir) continue;
       const sg = d.side === 'L' ? 1 : -1; const left = { x: d.dir.z, z: -d.dir.x };
       const stand = { x: d.contact.x - d.dir.x * 0.22 - left.x * sg * 0.12, z: d.contact.z - d.dir.z * 0.22 - left.z * sg * 0.12 };
@@ -1577,9 +1699,15 @@ export class Match {
       const mine = b.owner === a;
       if (a.legsBusy() || (b.owner && !mine) || this.time - pk.t0 > 1.4) { a.pendingKick = null; continue; }
       if (a.action?.type === 'kick') continue;
+      if (pk.opts.flair && !b.held) {
+        const sp = this.planSpecial(a, pk);
+        if (sp) { a.startAction('kick', sp.strike + SPECIAL_AFTER[sp.special], sp.side === 'R' ? 1 : -1, { ...pk.opts, ...pk, ...sp, held: false, dir: pk.dir }); continue; }
+        // (nothing fits yet: a ball still on its way is waited for a moment; after that, an ordinary strike)
+        if (!mine && this.time - pk.t0 < 0.6) continue;
+      }
       const held = mine && b.held;
       const throwing = a.throwHold; // (a throw-in: the full wind-up and heave)
-      const full = throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13;
+      const full = pk.opts.release ? 0.11 : throwing ? 0.42 : held ? 0.2 : pk.kind === 'shoot' ? 0.2 : pk.kind === 'lob' ? 0.18 : a === this.controlled && !this.autopilot ? 0.16 : 0.13; // (released off the turn: a quick, short swing)
       // (a taker stepping up to a placed ball strikes it from where he actually is, not where his run-up would carry him)
       const placed = mine && this.setPiece?.taker === a && b.speed() < 0.3;
       // where the ball and the player will be at the moment of the strike. A ball arriving first time that would be
@@ -1609,7 +1737,7 @@ export class Match {
           if (p) meet = p;
           else if (a === this.controlled && !this.autopilot && !pk.opts.clear && !this.setPiece) { // (see `playQueued`)
             a.pendingKick = null; this.firstHold = null;
-            this.queued = { agent: a, kind: pk.kind, power: pk.power, dir: pk.dir, finesse: pk.opts.finesse, chip: pk.opts.chip, driven: pk.opts.driven, lofted: pk.opts.lofted, bounce: pk.opts.bounce, at: this.time, settle: true };
+            this.queued = { agent: a, kind: pk.kind, power: pk.power, dir: pk.dir, finesse: pk.opts.finesse, chip: pk.opts.chip, driven: pk.opts.driven, lofted: pk.opts.lofted, bounce: pk.opts.bounce, at: this.time, settle: true, flair: pk.opts.flair };
             continue;
           }
         }
@@ -1815,11 +1943,21 @@ export class Match {
 
   private fireKick(a: Agent, d: any) {
     const b = this.ball; const kind: KickKind = d.kind; const team = this.teams[a.team]; const dir0: V2 = d.dir;
+    if (d.special === 'turn') {
+      // turn and release: the ball coming in is taken across him with one touch, turning him to where it's going,
+      // and played straight away (a short backlift: no touch to settle it first)
+      const ahead = { x: a.pos.x + dir0.x * 0.5, z: a.pos.z + dir0.z * 0.5 }; const sp0 = Math.max(1.2, a.speed() * 0.5 + 1);
+      b.strike({ x: (ahead.x - b.x) * 2 + dir0.x * sp0, y: 0, z: (ahead.z - b.z) * 2 + dir0.z * sp0 }, { x: 0, y: 0, z: 0 }, a, this.time); b.setRolling();
+      b.owner = a; a.hasBall = true; a.heading = { ...dir0 }; a.touchCooldown = 0;
+      const opts = { ...d.opts, flair: false, release: true }; delete (opts as any).special;
+      a.pendingKick = { kind, power: d.power, dir: dir0, opts, t0: this.time };
+      return;
+    }
     const human = a.isHuman && !this.autopilot; const skill = d.botSkill ?? 0.55;
     const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.15;
     const throwIn = this.setPiece?.kind === 'throw' && this.setPiece.taker === a && !this.pitch.futsal; // futsal restarts with a kick-in
     const from: V3 = throwIn ? { x: b.x, y: Math.max(1.6, b.y), z: b.z } : d.keeperThrow === 'overarm' ? { x: a.pos.x + a.heading.x * 0.3, y: 2.1, z: a.pos.z + a.heading.z * 0.3 }
-      : d.keeperThrow === 'roll' ? { x: a.pos.x + a.heading.x * 0.5, y: 0.25, z: a.pos.z + a.heading.z * 0.5 } : d.held ? { x: a.pos.x + a.heading.x * 0.35, y: d.punt ? 0.55 : 1.0, z: a.pos.z + a.heading.z * 0.35 } : { x: b.x, y: b.y, z: b.z };
+      : d.keeperThrow === 'roll' ? { x: a.pos.x + a.heading.x * 0.5, y: 0.25, z: a.pos.z + a.heading.z * 0.5 } : d.held ? { x: a.pos.x + a.heading.x * 0.35, y: d.dropKick ? 0.18 : d.punt ? 0.55 : 1.0, z: a.pos.z + a.heading.z * 0.35 } : { x: b.x, y: b.y, z: b.z };
     const sprinting = a.speed() > a.maxSpeed * 0.75;
     let v: V3; let w: V3; let yawErr = 0, pitchErr = 0;
     if (kind === 'shoot' && d.pen && this.penalty) {
@@ -1936,7 +2074,7 @@ export class Match {
       const lofted = kind === 'lob' || throwIn || (d.held && kind !== 'pass') || loftThrough;
       const range = this.passRange(a); const rangeKick = range;
       const longThrow = throwIn && kind === 'lob'; const reach = throwIn ? this.throwRange(a) : 0;
-      const target: Agent | null = d.targetAgent ?? (d.clear ? null : throwIn ? this.pickThrowTarget(a, dir0, longThrow) : this.pickPassTarget(a, dir0, through, lofted));
+      const target: Agent | null = d.targetAgent ?? (d.clear || d.boot ? null : throwIn ? this.pickThrowTarget(a, dir0, longThrow) : this.pickPassTarget(a, dir0, through, lofted));
       d.inAir = lofted;
       d.passTarget = target;
       let aim: V2; let tFlight = 1;
@@ -1948,7 +2086,7 @@ export class Match {
       // driven pass (RB) fizzes in. Very short ones are taken off a little so they can be controlled.
       const firm = (semi ? 2 + 15 * d.power : d.driven ? 20 + 5 * d.power : 12 + 7 * d.power);
       const near = d.targetAgent ? Math.max(0.78, Math.min(1, 0.7 + v2.dist(d.targetAgent.pos, a.pos) / 28)) : 1;
-      const arrive = human && !through && !lofted && (d.targetAgent || !d.clear) ? Math.round(firm * near * 2) / 2 : 10;
+      const arrive = d.kickoff ? 4 : human && !through && !lofted && (d.targetAgent || !d.clear) ? Math.round(firm * near * 2) / 2 : 10; // (the kick-off pass: rolled softly to him)
       let throughSpeed = 0;
       let throughMax = Infinity; let throughLoft = 0;
       if (target && through) { const tp = this.throughPlan(a, target, dir0, d.power); aim = tp.spot; tFlight = tp.time; throughSpeed = loftThrough ? 0 : tp.speed; throughMax = tp.vMax; throughLoft = tp.loft; d.spot = tp.spot; d.run = tp.run; target.ai.expectBall = this.time + Math.min(4, tFlight + 1.4); }
@@ -1973,7 +2111,7 @@ export class Match {
         }
         if (d.deliver) aim = d.deliver; // (a corner: into the zone he's attacking, not where he is now)
         target.ai.expectBall = this.time + Math.min(3.5, tFlight + 0.9);
-      } else aim = v2.add(a.pos, v2.scale(dir0, throwIn ? (longThrow ? reach * (0.75 + 0.25 * d.power) : human ? 6 + 10 * d.power : 8) : d.clear ? 45 : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 18 + d.power * (range - 18) : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
+      } else aim = v2.add(a.pos, v2.scale(dir0, throwIn ? (longThrow ? reach * (0.75 + 0.25 * d.power) : human ? 6 + 10 * d.power : 8) : d.clear ? 45 : d.boot ? Math.min(62, Math.max(46, Math.abs(a.pos.x) + 4)) : d.punt ? 32 + d.power * 33 : d.keeperThrow === 'overarm' ? 18 + d.power * 16 : human ? (lofted ? 18 + d.power * (range - 18) : d.driven ? 20 + d.power * 30 : 8 + d.power * 40) : 12 + d.power * 16));
       const lim = { x: this.pitch.length / 2 + 2, z: this.pitch.width / 2 + 2 };
       // nobody can hit it further than his range: a ball asked to go beyond it comes down at full stretch, short
       const inRange = (p: V2): V2 => { if (d.clear || d.punt || d.keeperThrow) return p; const range = throwIn ? reach : rangeKick; const dd = v2.dist(p, { x: from.x, z: from.z }); return dd > range ? v2.add({ x: from.x, z: from.z }, v2.scale(v2.sub(p, { x: from.x, z: from.z }), range / dd)) : p; };
@@ -1988,7 +2126,7 @@ export class Match {
         // (a long ball is hit flatter: a 50 m pass is a raking diagonal that's there in two and a half seconds, not a
         // balloon - the tap/hold shape still shows, within that)
         const longK = Math.max(0, Math.min(1, (dist - 24) / 26));
-        let theta = throwIn ? (longThrow ? 0.62 : Math.max(0.3, Math.min(0.55, 0.24 + dist * 0.017))) : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.5 - 0.1 * longK : crossIntoBox ? 0.66 - 0.38 * d.power : (0.78 - 0.42 * d.power) * (1 - longK) + (0.5 - 0.14 * d.power) * longK;
+        let theta = throwIn ? (longThrow ? 0.62 : Math.max(0.3, Math.min(0.55, 0.24 + dist * 0.017))) : d.keeperThrow ? 0.22 + 0.12 * (1 - d.power) : d.dropKick ? 0.4 - 0.1 * d.power : d.boot ? 0.66 : d.punt ? 0.62 - 0.12 * d.power : d.clear ? 0.72 : loftThrough ? 0.5 - 0.1 * longK : crossIntoBox ? 0.66 - 0.38 * d.power : (0.78 - 0.42 * d.power) * (1 - longK) + (0.5 - 0.14 * d.power) * longK;
         const yT = crossIntoBox ? 1.3 : throwIn ? 0.3 : d.clear ? BALL_R : 0.35; d.cross = !!crossIntoBox; // (to feet: it lands there, not bounces there)
         // the landing spot follows the stick a little (within a couple of metres of the team-mate)
         const nudge = (p: V2) => { if (!human || !target || loftThrough) return p; const dd = v2.dist(p, { x: from.x, z: from.z }); const sp = v2.add({ x: from.x, z: from.z }, v2.scale(dir0, dd)); const off = v2.scale(v2.sub(sp, p), 0.2); const l = v2.len(off); return l > 2.2 ? v2.add(p, v2.scale(off, 2.2 / l)) : v2.add(p, off); };
@@ -2081,9 +2219,22 @@ export class Match {
         }
       }
       // a clean strike: assisted passing is a touch more accurate (the trajectory is solved for the receiver's run)
-      const sigma = (human ? (semi ? 0.025 + (1 - a.skill.pass) * 0.03 : 0.016 + (1 - a.skill.pass) * 0.022) : 0.11 - skill * 0.09) * (d.driven ? 1.35 : 1);
-      yawErr = gauss() * sigma * (sprinting ? 1.3 : 1); pitchErr = lofted ? gauss() * sigma * 0.5 : 0;
+      const sigma = (human ? (semi ? 0.025 + (1 - a.skill.pass) * 0.03 : 0.016 + (1 - a.skill.pass) * 0.022) : 0.11 - skill * 0.09) * (d.driven ? 1.35 : 1) * (d.accurate ? 0.3 : d.boot ? 2 : 1); // (a keeper's throw goes where he means it; a boot upfield is only roughly aimed)
+      yawErr = d.kickoff ? 0 : gauss() * sigma * (sprinting ? 1.3 : 1); pitchErr = lofted && !d.kickoff ? gauss() * sigma * 0.5 : 0;
       b.inFlightShot = null; d.flight = tFlight;
+    }
+    // A skill strike: what it costs in pace and accuracy (the acrobatic ones most), and the outside-of-the-boot curl
+    if (d.special && (kind === 'shoot' || kind === 'pass')) {
+      const k = SPECIAL_STRIKE[d.special as Special]; const shot = kind === 'shoot';
+      const flair = 1.25 - 0.5 * (shot ? a.skill.shoot : a.skill.pass); // (a gifted player pulls it off more cleanly)
+      if (shot || !d.passTarget) { v = { x: v.x * k.pace, y: v.y * k.pace + (k.dip && shot ? -0.6 : 0), z: v.z * k.pace }; } // (a pass to a team-mate is still weighted to reach him)
+      yawErr = yawErr * k.err * flair + gauss() * k.extra * flair; pitchErr = pitchErr * k.err + gauss() * k.extra * 0.5 * flair;
+      if (d.special === 'trivela' || d.special === 'rabona') {
+        // outside of the boot (trivela) curls away from the kicking foot; a rabona, struck from behind the standing leg,
+        // bends in across him (aimed off a touch the other way, so it comes back)
+        const curl = (d.special === 'trivela' ? 1 : -0.6) * (d.side === 'L' ? -1 : 1) * (shot ? 26 : 14);
+        w = { x: w.x, y: w.y - curl, z: w.z }; yawErr += -Math.sign(curl) * (shot ? 0.045 : 0.025);
+      }
     }
     // Apply strike error by rotating the launch velocity.
     const hs = Math.hypot(v.x, v.z), sp = Math.hypot(hs, v.y);
@@ -2159,7 +2310,10 @@ export class Match {
         const fp = m.footPoint(d.side);
         const dist = Math.hypot(fp.x - b.x, fp.y - b.y, fp.z - b.z);
         const owns = !b.owner || b.owner === a;
-        if ((d.held || d.throwIn) && b.owner === a && act.t >= d.strike) { act.fired = true; this.fireKick(a, d); }
+        if (d.special && owns && !b.held && (dist < BALL_R + 0.22 || (act.t >= d.strike && dist < 0.8))) { act.fired = true; this.fireKick(a, d); } // (a skill strike: the boot is where it was planned to be)
+        else if (d.special && act.t > d.strike + 0.1) { act.fired = true; a.pendingKick = null; } // (it got away from him: an air shot)
+        else if (d.special) { /* waiting for the moment */ }
+        else if ((d.held || d.throwIn) && b.owner === a && act.t >= d.strike) { act.fired = true; this.fireKick(a, d); }
         else if (owns && !b.held && dist < BALL_R + 0.12) { act.fired = true; this.fireKick(a, d); }
         else if (act.t > d.strike + 0.06) { act.fired = true; if (owns && !b.held && dist < 0.5) this.fireKick(a, d); else a.pendingKick = null; }
       }
@@ -2267,11 +2421,80 @@ export class Match {
     else if ((slide && (fromBehind || Math.random() < 0.3)) || (!slide && fromBehind && Math.random() < 0.15)) { card = 'yellow'; by.yellow++; if (by.yellow >= 2) { card = 'red'; secondYellow = true; } }
     if (card === 'red' && by.isGK) { card = 'yellow'; secondYellow = false; } // (keepers aren't sent off here: no spare keeper)
     if (card === 'red' && !defenders.length) { card = 'yellow'; secondYellow = false; } // (nor a side's only outfield player - sudden death at one a side)
-    this.emit({ type: 'foul', by, on, penalty, card, secondYellow });
-    if (card === 'red') this.sendOff(by);
     const lim = { x: L / 2 - 1, z: this.pitch.width / 2 - 1 };
     const pos = penalty ? { x: goalX - victimTeam.attackDir * (this.pitch.futsal ? 6 : 11), z: 0 } : { x: Math.max(-lim.x, Math.min(lim.x, spot.x)), z: Math.max(-lim.z, Math.min(lim.z, spot.z)) };
-    this.deadBall(1.3, () => this.restart(penalty ? 'penalty' : 'freekick', on.team, pos, on));
+    const f = { by, on, penalty, card, secondYellow, pos };
+    // Advantage: if the side fouled is better off playing on (the pass or shot is already away, a team-mate has it, or
+    // one is first to the ball he lost), the referee lets it go and waits to see; if nothing comes of it, it's brought
+    // back. A red-card foul only waits on a shot that's already on its way; in the box, only on a shot or a team-mate
+    // on the ball, and anything but a goal is still a penalty.
+    if (!this.shootout && this.phase === 'play' && this.advantageFor(f)) {
+      this.advantage = { ...f, team: on.team, at: this.time, until: this.time + (penalty ? 1.4 : Match.ADVANTAGE) };
+      this.emit({ type: 'advantage', team: on.team, by, on, penalty });
+      return;
+    }
+    this.callFoul(f);
+  }
+
+  /** A foul being waited on (advantage played): it's brought back if nothing comes of it by `until`. */
+  advantage: { by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow: boolean; pos: V2; team: number; at: number; until: number } | null = null;
+  /** How long (s) the referee waits to see whether the advantage comes to anything. */
+  static ADVANTAGE = 1.6;
+
+  /** The whistle for a foul: the card, and the free kick or penalty from where it happened. */
+  private callFoul(f: { by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow: boolean; pos: V2 }) {
+    this.advantage = null;
+    this.emit({ type: 'foul', by: f.by, on: f.on, penalty: f.penalty, card: f.card, secondYellow: f.secondYellow });
+    if (f.card === 'red') this.sendOff(f.by);
+    this.deadBall(1.3, () => this.restart(f.penalty ? 'penalty' : 'freekick', f.on.team, f.pos, f.on));
+  }
+
+  /** Is the side fouled better off playing on? */
+  private advantageFor(f: { by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null }): boolean {
+    const b = this.ball; const mine = f.on.team;
+    const shot = b.inFlightShot?.team === mine;
+    // (the pass or shot he - or a team-mate - has just played, on its way)
+    const away = shot || (!b.owner && !b.held && b.lastTouchTeam === mine && this.time - b.lastTouchTime < 0.7 && b.speed() > 5);
+    const kept = !!b.owner && b.owner.team === mine && b.owner !== f.on && b.owner.action?.type !== 'fallen';
+    if (f.card === 'red') return shot;
+    if (f.penalty) return shot || kept;
+    if (away || kept) return true;
+    // the ball he lost as he went down: a team-mate is first to it
+    if (b.owner === f.on || (!b.owner && b.lastTouch === f.on)) {
+      const bp = { x: b.x, z: b.z };
+      const mate = Math.min(...this.teams[mine].agents.filter((a) => a !== f.on && !a.isGK).map((a) => v2.dist(a.pos, bp)));
+      const opp = Math.min(...this.opponentsOf(mine).agents.filter((a) => a !== f.by).map((a) => v2.dist(a.pos, bp)));
+      return mate < 5 && mate < opp - 1;
+    }
+    return false;
+  }
+
+  /** Advantage being played: confirmed when the side fouled has kept the ball (or got its pass or shot away) when the
+   *  referee has seen enough, brought back as soon as the side that fouled touches it (or the ball goes dead). */
+  private advantageStep() {
+    const a = this.advantage; if (!a) return;
+    if (this.phase !== 'play') { if (this.phase !== 'dead') this.advantage = null; return; }
+    const b = this.ball;
+    // (outside the box a shot is the advantage paid off, whatever becomes of it)
+    if (!a.penalty && b.inFlightShot?.team === a.team && b.lastTouchTime >= a.at - 0.7) { this.confirmAdvantage(); return; }
+    if (b.lastTouchTeam === a.by.team && b.lastTouchTime > a.at + 1e-6) { this.callFoul(a); return; }
+    if (this.time < a.until) return;
+    if (a.penalty) {
+      // in the box only a goal settles it: a shot still on its way is waited for (it's a penalty otherwise)
+      if (b.inFlightShot?.team === a.team && this.time < a.at + 4) return;
+      this.callFoul(a); return;
+    }
+    const kept = (!!b.owner && b.owner.team === a.team && b.owner !== a.on && b.owner.action?.type !== 'fallen')
+      || (!b.owner && b.lastTouchTeam === a.team && b.lastTouch !== a.on && b.lastTouchTime > a.at && b.speed() > 4)
+      || b.inFlightShot?.team === a.team;
+    if (kept) this.confirmAdvantage(); else this.callFoul(a);
+  }
+
+  /** The advantage has been played: play goes on, and any card is shown now. */
+  private confirmAdvantage() {
+    const a = this.advantage; if (!a) return; this.advantage = null;
+    if (a.card) this.emit({ type: 'foul', by: a.by, on: a.on, penalty: false, card: a.card, secondYellow: a.secondYellow, advantage: true });
+    if (a.card === 'red') this.sendOff(a.by);
   }
 
   /* ------------------------------ offside ------------------------------ */
@@ -2348,6 +2571,8 @@ export class Match {
   }
 
   private deadBall(seconds: number, then: () => void) {
+    // (the ball going dead while an advantage is being played - out of play, offside - brings the foul back)
+    if (this.advantage) { this.callFoul(this.advantage); return; }
     this.phase = 'dead'; this.phaseTimer = seconds; this.pendingRestart = then;
     this.ball.owner = null; this.ball.inFlightShot = null; this.setPiece = null;
     for (const a of this.agents) a.pendingKick = null;
@@ -2624,6 +2849,7 @@ export class Match {
     for (const a of this.agents) {
       if (a === owner || (owner && a.team === owner.team)) continue;
       if (a.action || a.cooldown > 0 || a.stunned > 0 || a.pendingKick) continue;
+      if (this.queued?.agent === a && this.queued.flair) continue; // (he's going to meet it with a skill strike, not head or trap it)
       if (b.lastTouch === a && this.time - b.lastTouchTime < 0.25) continue;
       if (v2.dist(a.pos, bp) > 7) continue;
       if (this.lapses(a)) continue;
@@ -2959,6 +3185,7 @@ export class Match {
           return;
         }
         if (this.shootout) { if (this.shootout.live) this.recordShootoutKick(true); else { this.ball.vx = this.ball.vz = 0; } return; } // (a shootout goal counts in the shootout)
+        if (this.advantage) { if (this.advantage.team === scoring.index) this.confirmAdvantage(); else { this.callFoul(this.advantage); return; } } // (advantage played: the goal stands)
         this.scoreGoal(scoring.index);
         return;
       }

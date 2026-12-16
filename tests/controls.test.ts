@@ -52,8 +52,8 @@ function keeperMatch() {
   m.ball.reset(gk.pos.x, 0); m.ball.owner = gk; m.ball.held = true; gk.ai.dive = null;
   return { m, gk, at };
 }
-test('keeper: in his hands you control him: walk with it, then roll it out, throw it, or drop-kick it', () => {
-  for (const [btn, kind] of [['pass', 'roll'], ['lob', 'throw'], ['shoot', 'punt']] as const) {
+test('keeper: in his hands you control him: walk with it, then throw it, drop-kick it, or punt it long', () => {
+  for (const [btn, kind] of [['pass', 'roll'], ['lob', 'drop kick'], ['shoot', 'punt']] as const) {
     const { m, gk, at } = keeperMatch();
     m.update(1 / 60, kb()); assert.equal(m.controlled, gk, 'control goes to the keeper with the ball');
     const x0 = gk.pos.x; for (let i = 0; i < 40; i++) m.update(1 / 60, kb({ move: { x: 0, y: 1 } }));
@@ -66,7 +66,7 @@ test('keeper: in his hands you control him: walk with it, then roll it out, thro
     console.log(`  ${kind}: apex ${apex.toFixed(1)} m, travelled ${dist.toFixed(0)} m`);
     assert.ok(dist > 8, `${kind}: released`);
     if (kind === 'roll') assert.ok(apex < 0.6, 'rolled along the floor');
-    if (kind === 'punt') assert.ok(dist > 30 && apex > 6, 'a long high drop kick');
+    if (kind === 'punt') assert.ok(dist > 30 && apex > 6, 'booted long and high');
     assert.notEqual(m.controlled, gk, 'control moved off the keeper');
   }
 });

@@ -239,7 +239,9 @@ export class Motion {
     const duty = clamp((travel * steps) / (2 * Math.max(0.1, sp)), 0.16, 0.62);
     if (sp > 0.35 && !this.gaitOn) { this.gaitOn = true; for (const s of ['L', 'R'] as Side[]) this.feet[s].stanceT = 0; } // (a first step, not the end of one)
     else if (sp < 0.2 && !this.feet.L.swing && !this.feet.R.swing) this.gaitOn = false;
-    const kick = atype === 'kick' && !act!.data?.throwIn && !act!.data?.keeperThrow ? act! : null;
+    const own = atype === 'kick' && !!act!.data?.special && act!.data.special !== 'trivela'; // (a skill strike drives the whole body itself)
+    const acro = own && ['bicycle', 'scissor', 'scorpion'].includes(act!.data.special);
+    const kick = atype === 'kick' && !act!.data?.throwIn && !act!.data?.keeperThrow && !own ? act! : null;
     if (kick && this.kickOf !== kick) {
       this.kickOf = kick; this.kickRel = false;
       for (const s of ['L', 'R'] as Side[]) { const f = this.feet[s]; if (!this.snap) { f.pos.copy(T.foot[s].pos); f.pos.y = Math.max(this.body.ankleHeight, f.pos.y); f.yaw = T.foot[s].yaw; } f.swing = false; }
@@ -258,7 +260,7 @@ export class Motion {
       }
     }
     const kickHold = !!kick && !this.kickRel;
-    const frozen = atype === 'skill' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'header' || (atype === 'celebrate' && (act!.data?.style === 2 || ((act!.data?.style === 'slide' || act!.data?.style === 'leap') && act!.data?.ft >= 0 && !(act!.data?.backT > 0.45))));
+    const frozen = own || atype === 'skill' || atype === 'slide' || atype === 'dive' || atype === 'fallen' || atype === 'header' || (atype === 'celebrate' && (act!.data?.style === 2 || ((act!.data?.style === 'slide' || act!.data?.style === 'leap') && act!.data?.ft >= 0 && !(act!.data?.backT > 0.45))));
     // A planted foot the body has run away from (he sped up, or cut, after it was put down) comes off sooner: the
     // stride quickens rather than the leg being dragged.
     let hurry = 1;
@@ -404,6 +406,108 @@ export class Motion {
     this.solve(T, x, z, yaw, headYaw, dt);
   }
 
+  /** Skill strikes. The acrobatic ones are leaps that meet the ball where it was planned (`contact`, at `strike`) and end
+   *  on the floor, then he gets up: the overhead kick lies back in the air with the kicking leg coming up over him as
+   *  the other one drops (the scissor of the legs); the scissor kick goes up sideways; the scorpion dives forward onto
+   *  his hands with the heel whipping up over his back. The rabona's kicking leg wraps behind the standing one; the
+   *  backheel steps over the ball and strikes it back with the heel; the turn is one touch across him. */
+  private specialKick(act: NonNullable<Agent['action']>, T: Targets, x: number, z: number, yaw: number) {
+    const h = this.body.h; const d = act.data; const t = act.t, dur = act.duration; const ts = Math.max(0.08, d.strike ?? 0.3);
+    const side: Side = d.side ?? 'R'; const plant: Side = side === 'L' ? 'R' : 'L'; const sg = sideSign(side), sp_ = sideSign(plant);
+    const fw = fwdOf(yaw, V()), lw = leftOf(yaw, V());
+    const ankle = this.body.ankleHeight, PH = this.body.pelvisHeight;
+    const c = V().set(d.contact.x, d.contact.y, d.contact.z);
+    const W = (l: number, y: number, f: number) => V().set(x + lw.x * l + fw.x * f, y, z + lw.z * l + fw.z * f); // (his own frame: left, up, forward)
+    const kf = T.foot[side], pf = T.foot[plant], ka = T.arm[side], pa = T.arm[plant];
+    const e = ease(t / ts); const after = Math.max(0, t - ts);
+    const up = clamp((t - (dur - 0.6)) / 0.6, 0, 1), upE = ease(up); // (getting back up, the last 0.6 s)
+    const stand = (s: Side) => W(sideSign(s) * 0.12 * h, ankle, 0);
+    const arms = (rx: number, rz: number, el: number, k = 1) => { for (const s of ['L', 'R'] as Side[]) { const ar = T.arm[s]; ar.x = lerp(ar.x, rx, k); ar.z = lerp(ar.z, sideSign(s) * rz, k); ar.elbow = lerp(ar.elbow, el, k); ar.ik = null; ar.ikW = 0; } };
+    switch (d.special) {
+      case 'bicycle': case 'scissor': {
+        const over = d.special === 'bicycle';
+        const peak = over ? Math.max(PH + 0.15 * h, c.y - 0.25 * h) : Math.max(PH * 0.95, c.y + 0.05 * h);
+        const fall = clamp(after / (over ? 0.38 : 0.34), 0, 1); const low = 0.2 * h;
+        const py = t < ts ? lerp(PH, peak, e) : up <= 0 ? lerp(peak, low, ease(fall)) : lerp(low, PH, upE);
+        T.pelvis.y = py;
+        const lay = t < ts ? e : up <= 0 ? 1 : 1 - upE; // (how far over he is)
+        if (over) { T.pPitch = -1.5 * lay; T.sPitch = -0.3 * lay; T.headPitch = 0.45 * lay; }
+        else { T.pRoll = -sp_ * 1.25 * lay; T.sRoll = -sp_ * 0.3 * lay; T.pYaw += -sg * 0.35 * lay; T.headPitch = 0.2 * lay; }
+        // the kicking foot: up to the ball, through it and on over, then down along the ground with him
+        const lying = over ? W(sg * 0.1 * h, ankle, 0.85 * h) : W(-sp_ * 0.15 * h, ankle, 0.75 * h);
+        const thru = c.clone().addScaledVector(fw, over ? -0.25 * h : 0.15 * h).addScaledVector(lw, over ? 0 : sp_ * 0.35 * h); thru.y += (over ? 0.15 : 0.05) * h;
+        let kp: THREE.Vector3;
+        if (t < ts) kp = V().lerpVectors(stand(side), c, Math.pow(e, 1.4));
+        else if (up <= 0) kp = fall < 0.3 ? V().lerpVectors(c, thru, fall / 0.3) : V().lerpVectors(thru, lying, ease((fall - 0.3) / 0.7));
+        else kp = V().lerpVectors(lying, stand(side), upE);
+        kf.pos.copy(kp); kf.pos.y = Math.max(ankle, kf.pos.y); kf.pitch = t < ts + 0.2 ? -0.7 : 0; kf.yaw = yaw + (over ? 0 : sg * 0.8 * lay);
+        // the other leg goes up first and comes down as the kicking one goes through it
+        const sw = Math.sin(Math.PI * clamp(t / (ts * 0.95), 0, 1));
+        const pHigh = W(sp_ * 0.1 * h, Math.max(ankle, py + (over ? 0.25 : 0.1) * h), (over ? 0.45 : 0.35) * h);
+        const pLie = over ? W(sp_ * 0.14 * h, ankle, 0.8 * h) : W(-sp_ * 0.05 * h, ankle, 0.65 * h);
+        if (t < ts) pf.pos.copy(V().lerpVectors(stand(plant), pHigh, sw)); else if (up <= 0) pf.pos.copy(V().lerpVectors(stand(plant), pLie, ease(fall))); else pf.pos.copy(V().lerpVectors(pLie, stand(plant), upE));
+        pf.pos.y = Math.max(ankle, pf.pos.y); pf.pitch = -0.4 * lay; pf.yaw = yaw;
+        // arms out for balance in the air, down to break the fall, then pushing up
+        if (t < ts) arms(-0.5, 1.35, 0.3, e); else if (up <= 0) arms(0.35, 0.85, 0.5, ease(fall)); else arms(0.1, 0.35, 0.4, upE);
+        break;
+      }
+      case 'scorpion': {
+        const fall = clamp(after / 0.35, 0, 1); const low = 0.3 * h;
+        const py = t < ts ? lerp(PH, 0.72 * h, e) : up <= 0 ? lerp(0.72 * h, low, ease(fall)) : lerp(low, PH, upE);
+        const lay = t < ts ? e : up <= 0 ? 1 : 1 - upE;
+        T.pelvis.y = py; T.pelvis.z += 0.3 * h * lay; T.pPitch = 1.3 * lay; T.sPitch = 0.25 * lay; T.headPitch = -0.5 * lay; // (chest down, head up)
+        // the heel whips up over his back to the ball behind him
+        const back = W(sg * 0.08 * h, ankle, 0.6 * h);
+        let kp: THREE.Vector3;
+        if (t < ts) kp = V().lerpVectors(stand(side), c, Math.pow(e, 1.3));
+        else if (up <= 0) kp = V().lerpVectors(c, back, ease(fall));
+        else kp = V().lerpVectors(back, stand(side), upE);
+        kf.pos.copy(kp); kf.pos.y = Math.max(ankle, kf.pos.y); kf.pitch = 1.2 * lay; kf.yaw = yaw;
+        pf.pos.copy(up > 0 ? V().lerpVectors(W(sp_ * 0.12 * h, ankle, 0.55 * h), stand(plant), upE) : V().lerpVectors(stand(plant), W(sp_ * 0.12 * h, ankle, 0.55 * h), ease(fall))); pf.pitch = 0.6 * lay; pf.yaw = yaw;
+        // hands to the ground ahead of him to take his weight
+        const hk = t < ts ? e : up <= 0 ? 1 : 1 - upE;
+        for (const s of ['L', 'R'] as Side[]) { const ar = T.arm[s]; ar.ik = W(sideSign(s) * 0.24 * h, 0.06, 0.75 * h); ar.ikW = hk; ar.x = lerp(ar.x, -1.2, hk); ar.z = lerp(ar.z, sideSign(s) * 0.3, hk); ar.elbow = lerp(ar.elbow, 0.3, hk); }
+        break;
+      }
+      case 'rabona': {
+        // standing foot planted on the kicking side of the ball; the kicking leg wraps round behind it and strikes across
+        const plantPos = c.clone().addScaledVector(lw, sg * 0.22 * h).addScaledVector(fw, 0.06 * h); plantPos.y = ankle;
+        pf.pos.lerpVectors(pf.pos, plantPos, ease(t / (ts * 0.6))); pf.yaw = yaw;
+        const behind = plantPos.clone().addScaledVector(fw, -0.3 * h).addScaledVector(lw, -sg * 0.05 * h); behind.y = 0.3 * h;
+        const hit = c.clone().addScaledVector(lw, sg * 0.06 * h); hit.y = Math.max(ankle, c.y);
+        const dir = V().set(d.dir.x, 0, d.dir.z).normalize(); const follow = c.clone().addScaledVector(dir, 0.3 * h); follow.y = 0.25 * h;
+        const ta = ts * 0.55;
+        kf.pos.copy(t < ta ? V().lerpVectors(stand(side), behind, ease(t / ta)) : t < ts ? V().lerpVectors(behind, hit, Math.pow((t - ta) / (ts - ta), 1.4)) : V().lerpVectors(follow, stand(side), ease((t - ts - 0.15) / 0.25)).lerp(follow, t < ts + 0.15 ? 1 - ease(after / 0.15) : 0));
+        kf.pos.y = Math.max(ankle, kf.pos.y); kf.yaw = yaw - sg * 0.6; kf.pitch = -0.3;
+        const tw = Math.sin(Math.PI * clamp(t / dur, 0, 1));
+        T.pYaw += sg * 0.45 * tw; T.sYaw -= sg * 0.3 * tw; T.sRoll = -sp_ * 0.2 * tw; T.pelvis.y -= 0.05 * h * tw;
+        pa.x = lerp(pa.x, -0.4, tw); pa.z = lerp(pa.z, sp_ * 1.0, tw); ka.x = lerp(ka.x, 0.4, tw); ka.z = lerp(ka.z, sg * 0.5, tw);
+        break;
+      }
+      case 'backheel': {
+        // standing foot beside the ball, the kicking foot steps over it and strikes it back with the heel
+        const plantPos = c.clone().addScaledVector(lw, sp_ * 0.2 * h).addScaledVector(fw, 0.08 * h); plantPos.y = ankle;
+        pf.pos.lerpVectors(pf.pos, plantPos, ease(t / (ts * 0.6))); pf.yaw = yaw;
+        const overB = c.clone().addScaledVector(fw, 0.22 * h); overB.y = 0.22 * h;
+        const hit = c.clone().addScaledVector(fw, 0.06 * h); hit.y = Math.max(ankle, c.y);
+        const dir = V().set(d.dir.x, 0, d.dir.z).normalize(); const follow = c.clone().addScaledVector(dir, 0.22 * h); follow.y = 0.18 * h;
+        const ta = ts * 0.6;
+        kf.pos.copy(t < ta ? V().lerpVectors(stand(side), overB, ease(t / ta)) : t < ts ? V().lerpVectors(overB, hit, (t - ta) / (ts - ta)) : t < ts + 0.12 ? V().lerpVectors(hit, follow, ease(after / 0.12)) : V().lerpVectors(follow, stand(side), ease((after - 0.12) / 0.2)));
+        kf.pos.y = Math.max(ankle, kf.pos.y); kf.pitch = 0.55 * Math.sin(Math.PI * clamp(t / dur, 0, 1)); kf.yaw = yaw;
+        T.sPitch += 0.15 * Math.sin(Math.PI * clamp(t / dur, 0, 1));
+        break;
+      }
+      case 'turn': default: {
+        // one touch across him with the inside of the foot, turning him the way it's going
+        const dir = V().set(d.dir.x, 0, d.dir.z).normalize(); const to = c.clone().addScaledVector(dir, 0.25 * h); to.y = ankle;
+        kf.pos.copy(t < ts ? V().lerpVectors(stand(side), c, ease(t / ts)) : V().lerpVectors(c, to, ease(after / Math.max(0.05, dur - ts))));
+        kf.pos.y = Math.max(ankle, kf.pos.y); kf.yaw = Math.atan2(dir.x, dir.z) + sg * 1.0;
+        T.pelvis.y -= 0.04 * h * Math.sin(Math.PI * clamp(t / dur, 0, 1));
+        break;
+      }
+    }
+  }
+
   private applyAction(act: NonNullable<Agent['action']>, T: Targets, x: number, z: number, yaw: number, sp: number, dt: number) {
     const h = this.body.h; const d = act.data ?? {}; const t = act.t, dur = act.duration;
     const fw = fwdOf(yaw, this.v3), lw = leftOf(yaw, this.v4);
@@ -431,8 +535,10 @@ export class Motion {
           else { arm.x = lerp(-0.2, -3.0, sw) + (t > ts ? (t - ts) * 4 : 0); arm.z = sideSign(d.side === 'L' ? 'L' : 'R') * lerp(0.9, 0.3, sw); arm.elbow = lerp(1.6, 0.1, sw); T.sPitch = lerp(T.sPitch, lerp(-0.25, 0.3, sw), 0.8); }
           break;
         }
+        if (d.special && d.special !== 'trivela') { this.specialKick(act, T, x, z, yaw); break; }
         const side: Side = d.side ?? 'R'; const plant: Side = side === 'L' ? 'R' : 'L'; const sg = sideSign(side), sp_ = sideSign(plant);
         const dir = d.dir ? this.v1.set(d.dir.x, 0, d.dir.z).normalize() : this.v1.copy(fw);
+        const triv = d.special === 'trivela'; // (struck with the outside of the boot: the foot turned in, the swing across)
         const left = this.v2.set(dir.z, 0, -dir.x); // left of the kick direction
         const ts = d.strike ?? 0.17; const shot = d.kind === 'shoot'; const lob = d.kind === 'lob'; const thru = d.kind === 'through'; const side_ = d.kind === 'pass' || thru;
         const ag = this.agent; const hipHalf = this.body.hipHalf; const ankleH = this.body.ankleHeight;
@@ -464,7 +570,7 @@ export class Motion {
         const bd = V().copy(dir); if (dir.dot(fw) > -0.2) bd.addScaledVector(fw, 0.8).normalize(); // (the leg draws back the way the hips face)
         const back = this.pp.set(gx, 0, gz).addScaledVector(bd, -(shot ? 0.44 : lob ? 0.4 : thru ? 0.36 : 0.32) * amp * h).addScaledVector(left, sg * 0.04 * h);
         back.y = lerp(0.14, shot ? 0.5 : lob ? 0.4 : thru ? 0.28 : 0.22, amp) * h;
-        const hit = V().copy(c).addScaledVector(dir, -0.1 * h).addScaledVector(left, sg * (side_ ? 0.13 : 0.03) * h); hit.y = Math.max(ankleH, c.y - 0.01);
+        const hit = V().copy(c).addScaledVector(dir, -0.1 * h).addScaledVector(left, sg * (triv ? -0.07 : side_ ? 0.13 : 0.03) * h); hit.y = Math.max(ankleH, c.y - 0.01);
         const follow = V().copy(c).addScaledVector(dir, (shot ? 0.5 : lob ? 0.42 : 0.3) * h); follow.y = (shot ? 0.5 : lob ? 0.5 : thru ? 0.24 : 0.2) * h;
         { const along = (follow.x - gx) * dir.x + (follow.z - gz) * dir.z; const max = 0.72 * h; if (along > max) follow.addScaledVector(dir, max - along); }
         const ta = ts * 0.55;
@@ -474,7 +580,7 @@ export class Motion {
         else p = V().lerpVectors(hit, follow, ease((t - ts) / (shot || lob ? 0.16 : 0.1)));
         p.y = Math.max(ankleH, p.y);
         kf.pos.lerp(p, w);
-        const kyaw = Math.atan2(dir.x, dir.z) + (side_ ? sg * 1.1 : 0); const ky = ease(t / ta);
+        const kyaw = Math.atan2(dir.x, dir.z) + (triv ? -sg * 0.9 : side_ ? sg * 1.1 : 0); const ky = ease(t / ta);
         kf.yaw = lerp(kf.yaw, kf.yaw + angDiff(kf.yaw, kyaw) * ky, w); kf.pitch = lerp(kf.pitch, lerp(kf.pitch, side_ ? -0.1 : -0.8, ky), w);
         // hips open as the leg draws back and close through the ball, the shoulders turning against them; lean over a
         // driven ball, back for a lob
@@ -831,7 +937,8 @@ export class Motion {
     // pelvis: keep the legs within reach (no hyper-extended knees). A foot in the air counts as it comes back to the
     // ground, so the hips ride smoothly down into a long stride instead of dropping when it lands.
     const lim = !this.snap; this.snap = false;
-    const kSpd = (atype === 'dive' ? 1.7 : atype === 'header' || atype === 'slide' ? 1.3 : 1) * dt;
+    const acroK = atype === 'kick' && ['bicycle', 'scissor', 'scorpion'].includes(a.action?.data?.special);
+    const kSpd = (atype === 'dive' || acroK ? 1.7 : atype === 'header' || atype === 'slide' || (atype === 'kick' && a.action?.data?.special) ? 1.3 : 1) * dt;
     const limit = (i: number, boost = 1) => {
       const q = p.q[i], q0 = this.shown.q[i]; const max = JOINT_SPEED[i] * boost * kSpd;
       const d = 2 * Math.acos(Math.min(1, Math.abs(q0.dot(q))));
@@ -865,7 +972,7 @@ export class Motion {
       if (lim) {
         const max = JOINT_SPEED[B.pelvis] * kSpd; const d = 2 * Math.acos(Math.min(1, Math.abs(this.shownPelQ.dot(qW))));
         if (d > max) { qW.copy(this.qb.copy(this.shownPelQ).slerp(qW, max / d)); dbg.lim = 1; }
-        const dp = this.v2.subVectors(pW, this.shownPelP); const dl = dp.length(); const maxP = (atype === 'dive' ? 9 : 3.4) * dt;
+        const dp = this.v2.subVectors(pW, this.shownPelP); const dl = dp.length(); const maxP = (atype === 'dive' || acroK ? 9 : 3.4) * dt;
         if (dl > maxP) { pW.copy(this.shownPelP).addScaledVector(dp, maxP / dl); dbg.lim = 1; }
       }
       this.shownPelQ.copy(qW); this.shownPelP.copy(pW);

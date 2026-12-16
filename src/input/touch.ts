@@ -8,8 +8,8 @@ import { input } from './input';
  *  - Right thumb: Shoot, Pass, Through and Cross in an arc around the corner. Defending, they become Tackle, Press (hold
  *    to contain), Switch and Slide.
  *  - The modifiers are a slide of the thumb on the button rather than more buttons: Shoot slid up is a chip, slid
- *    sideways a finesse shot; Through slid up is lofted; Pass slid any way is driven. Double-tap Pass or Through for the
- *    bounce versions, as on a pad.
+ *    sideways a finesse shot, slid down a skill shot; Through slid up is lofted; Pass slid down is a skill pass, any
+ *    other way driven. Double-tap Pass or Through for the bounce versions, as on a pad.
  *  - Skill moves: swipe anywhere on the open right side of the screen (the right stick, from where the swipe starts).
  *  - Free kicks: two curl buttons appear. */
 export class TouchControls {
@@ -25,6 +25,7 @@ export class TouchControls {
     defend: { shoot: 'Tackle', pass: 'Press', through: 'Switch', lob: 'Slide' },
     corner: { shoot: 'Cross', pass: 'Pass', through: 'Short', lob: 'Cross' },
     throw: { shoot: 'Long', pass: 'Throw', through: 'Throw', lob: 'Long' },
+    keeper: { shoot: 'Punt', pass: 'Throw', through: 'Drop', lob: 'Drop kick' },
   };
 
   constructor(private parent: HTMLElement) {
@@ -93,12 +94,13 @@ export class TouchControls {
       const move = (e: PointerEvent) => {
         if (e.pointerId !== pid || this.defending) return;
         const dx = e.clientX - o.x, dy = e.clientY - o.y; const S = TouchControls.SLIDE;
-        const up = -dy > S && -dy > Math.abs(dx), side = Math.abs(dx) > S && Math.abs(dx) >= -dy;
+        const up = -dy > S && -dy > Math.abs(dx), down = dy > S && dy > Math.abs(dx), side = Math.abs(dx) > S && Math.abs(dx) >= Math.abs(dy);
+        const flair = (name === 'shoot' || name === 'pass') && down;
         const loft = (name === 'shoot' || name === 'through') && up;
-        const fin = (name === 'shoot' && side) || (name === 'pass' && Math.hypot(dx, dy) > S);
-        this.setMods(loft, fin);
-        (b.querySelector('em') as HTMLElement).textContent = loft ? (name === 'shoot' ? 'Chip' : 'Lofted') : fin ? (name === 'shoot' ? 'Finesse' : 'Driven') : '';
-        b.classList.toggle('mod', loft || fin);
+        const fin = !flair && ((name === 'shoot' && side) || (name === 'pass' && Math.hypot(dx, dy) > S));
+        this.setMods(loft, fin, flair);
+        (b.querySelector('em') as HTMLElement).textContent = flair ? 'Skill' : loft ? (name === 'shoot' ? 'Chip' : 'Lofted') : fin ? (name === 'shoot' ? 'Finesse' : 'Driven') : '';
+        b.classList.toggle('mod', loft || fin || flair);
       };
       const up = (e: PointerEvent) => {
         if (e.pointerId !== pid) return; pid = null;
@@ -113,7 +115,7 @@ export class TouchControls {
   }
   private defending = false;
   private curlEl!: HTMLElement; private fkOn = false; private modTimer = 0;
-  private setMods(loft: boolean, finesse: boolean) { input.setTouchButton('loft', loft); input.setTouchButton('finesse', finesse); }
+  private setMods(loft: boolean, finesse: boolean, flair = false) { input.setTouchButton('loft', loft); input.setTouchButton('finesse', finesse); input.setTouchButton('flair', flair); }
   /** Free-kick mode: the curl buttons appear (and the minimap steps aside for them). */
   setFreeKick(on: boolean) {
     if (on === this.fkOn) return; this.fkOn = on;
@@ -125,8 +127,8 @@ export class TouchControls {
     this.relabel();
   }
   /** Your corner or throw-in: the buttons are named for what they do there (Cross / Pass / Short; Throw / Long). */
-  private setPiece: 'corner' | 'throw' | null = null;
-  setSetPiece(k: 'corner' | 'throw' | null) { if (k === this.setPiece) return; this.setPiece = k; this.relabel(); }
+  private setPiece: 'corner' | 'throw' | 'keeper' | null = null;
+  setSetPiece(k: 'corner' | 'throw' | 'keeper' | null) { if (k === this.setPiece) return; this.setPiece = k; this.relabel(); }
   private relabel() {
     const labels = this.setPiece ? this.labels[this.setPiece] : this.defending ? this.labels.defend : this.labels.attack;
     for (const [k, v] of Object.entries(labels)) { const s = this.buttons[k]?.querySelector('span'); if (s) s.textContent = v; }
