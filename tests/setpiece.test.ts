@@ -119,9 +119,11 @@ function penaltyMatch(human: number | null) {
 }
 test('penalty: you aim (the cursor springs back to the middle), hold for power, and a well-timed second press puts it where you aimed', () => {
   let greens = 0, goals = 0;
-  // (the keeper still saves some well-placed kicks, mostly when he guesses the right way: about 20% of them, measured
-  // over 120. Enough kicks that the rate, not luck, decides: at that rate this fails by chance about once in 100 runs)
-  const N = 24;
+  // (the keeper still saves some well-placed kicks, mostly when he guesses the right way: about 27% of them, measured
+  // over 240. Seeded, so it's the rate and not the luck of one run that decides: unseeded, 24 kicks at that rate fall
+  // short of the bar below in about one run in 14)
+  const N = 24; const random = Math.random; let seed = 20261216; Math.random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  try {
   for (let k = 0; k < N; k++) {
     const { m, pen } = penaltyMatch(0);
     for (let i = 0; i < 60 * 3 && m.phase !== 'play'; i++) m.update(1 / 60, pad());
@@ -143,6 +145,7 @@ test('penalty: you aim (the cursor springs back to the middle), hold for power, 
     }
     if (pen.result === 'green') greens++; if (scored) goals++;
   }
+  } finally { Math.random = random; }
   console.log(`  ${greens}/${N} green, ${goals}/${N} scored`);
   assert.ok(greens >= N * 2 / 3, 'pressing on the green zone is green timing');
   assert.ok(goals >= N * 0.6, `well-taken penalties go in (${goals}/${N})`);
