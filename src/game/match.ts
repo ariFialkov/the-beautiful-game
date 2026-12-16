@@ -2175,7 +2175,9 @@ export class Match {
       }
       if ((act.type === 'touch' || act.type === 'trap' || act.type === 'header') && !d.done && d.contact && act.t >= d.tc - 0.04) {
         const pt = act.type === 'header' ? m.headPoint() : d.part === 'hands' ? m.handPoint('L').lerp(m.handPoint('R'), 0.5) : d.part === 'thigh' ? m.rig.pos(d.side === 'L' ? 15 : 19) : d.part === 'chest' ? m.rig.point(3, 0, 0.1, 0.12) : m.footPoint(d.side);
-        const dist = Math.hypot(pt.x - b.x, pt.y - b.y, pt.z - b.z);
+        let dist = Math.hypot(pt.x - b.x, pt.y - b.y, pt.z - b.z);
+        // (a ball going across him at pace covers a good few inches a frame: the hands meet it anywhere along that)
+        if (d.part === 'hands') { const sx = b.x - b.px, sy = b.y - b.py, sz = b.z - b.pz; const L2 = sx * sx + sy * sy + sz * sz; if (L2 > 1e-6) { const u = Math.max(0, Math.min(1, ((pt.x - b.px) * sx + (pt.y - b.py) * sy + (pt.z - b.pz) * sz) / L2)); dist = Math.min(dist, Math.hypot(pt.x - b.px - sx * u, pt.y - b.py - sy * u, pt.z - b.pz - sz * u)); } }
         // (a pass played to him is his to take: his touch has more margin than a ball he's merely near, so a ball
         // dropping in at pace is killed rather than skipping through)
         const reach = act.type === 'header' ? 0.22 : d.part === 'hands' ? 0.2 : d.meant ? 0.3 : 0.13;
