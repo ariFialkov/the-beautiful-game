@@ -278,7 +278,7 @@ test('an underhit through ball: the runner turns and comes back for it, even wit
     for (let i = 0; i < 60 * 6 && got < 0; i++) {
       // the player keeps pushing forward the whole time (stick world x = attack direction)
       m.update(1 / 60, human ? { ...neutral(), move: { x: at, y: 0 } } : neutral());
-      if (!struck && m.ball.lastTouch === passer && !m.ball.owner) { struck = true; m.ball.vx *= factor; m.ball.vz *= factor; m.ball.setRolling(); } // badly underhit
+      if (!struck && m.ball.lastTouch === passer && !m.ball.owner) { struck = true; m.ball.vx *= factor; m.ball.vz *= factor; m.ball.vy = 0; m.ball.y = m.ball.radius; m.ball.setRolling(); } // badly underhit: scuffed along the ground (whether it was to be rolled or clipped)
       if (m.ball.owner === mate) got = i / 60;
       if (human && struck && got < 0) assert.equal(m.controlled, mate, 'you keep control of the receiver while your pass is on its way');
     }

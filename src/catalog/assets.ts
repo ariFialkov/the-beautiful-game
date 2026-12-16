@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Kit, type KitPattern, type Team } from '@shared/teams';
 import type { PlayerCard } from '@shared/types';
-import { Humanoid, juggleBallHeight, setHumanoidQuality, BONE_NAMES, SKIN, HAIR, BOOTS } from '../render/humanoid';
+import { Humanoid, juggleBallHeight, setHumanoidQuality, BONE_NAMES, SKIN } from '../render/humanoid';
 import { makeBallMesh, reticleTexture, cardTexture, nameTagTexture, aimTexture, nameTagText, targetTexture, pointerTexture } from '../render/matchView';
 import { Stadium } from '../render/stadium';
+import { HEADS, headFor } from '../render/models';
 import { Turf } from '../render/turf';
 import type { MarkKind } from '../render/marks';
 import { pitchTexture, keeperKit, shirtWrapTexture, KEEPER_COLORS } from '../render/kits';
@@ -119,7 +120,6 @@ const flat = (tex: THREE.Texture, w: number, h: number, opts: Partial<THREE.Mesh
 const kitSwatches = (k: Kit, label: string) => [{ label: `${label} shirt`, color: k.primary }, { label: `${label} trim`, color: k.secondary }, { label: `${label} shorts`, color: k.shorts }, { label: `${label} socks`, color: k.socks }];
 const HOME = 'lon-royals', AWAY = 'mad-blancos';
 const PATTERNS: KitPattern[] = ['solid', 'stripes', 'hoops', 'sash', 'halves', 'pinstripe', 'chevron'];
-const HAIR_STYLES = ['0 · shaved (no hair mesh)', '1 · cropped', '2 · short', '3 · full', '4 · flat top', '5 · thick'];
 
 const SRC = {
   humanoid: { file: 'src/render/humanoid.ts', find: 'export class Humanoid', label: 'Humanoid: every body part, in order', lines: 70 },
@@ -157,45 +157,44 @@ function playerAsset(keeper: boolean): AssetDef {
   const b = new Body(1, 1);
   return {
     id: keeper ? 'goalkeeper' : 'outfield-player', name: keeper ? 'Goalkeeper' : 'Outfield player', category: 'Players', kinds: ['mesh', 'rig', 'animated', 'texture'], modes: ['11-a-side', 'futsal', 'free kicks', 'menus'],
-    summary: keeper ? 'The outfield figure with long sleeves, big gloves and a keeper-coloured kit.' : 'The footballer: rounded limbs on a 22-bone skeleton, a three-section torso wearing the kit, boots, head and hair.',
+    summary: keeper ? 'The modelled goalkeeper: long sleeves and gloves, skinned to the 22-bone skeleton, in a keeper-coloured kit.' : 'The modelled footballer: one skinned body on the 22-bone skeleton, the team kit painted on, and one of six heads.',
     description: [
-      'Every player in the game is one class, Humanoid, drawn on the shared skeleton. It is built from primitives (capsules, tapered cylinders and squashed spheres), one mesh per body part, each parented to a bone. There is no skinning: parts are rigid and overlap at the joints.',
-      keeper ? 'The goalkeeper flag changes three things: the sleeves run to the wrist (arms use the sleeve colour instead of skin), the hands become gloves 25–40% bigger in off-white (#f4f4f4), and the kit is a solid keeper colour chosen to clash with neither side.' : 'Height (1.72–1.94 m) scales the whole figure; build (0.9–1.1) widens the hips, shoulders, torso and thighs only. Skin, hair style, hair colour and boots come from the card’s look.',
+      'Every player in the game is one class, Humanoid, on the shared skeleton. The body is a modelled mesh (public/models: body-outfield or body-goalkeeper) skinned to the game’s own 22 bones, so the simulation animates it directly; the head is one of six modelled heads, carried by the head bone. Each comes in a lighter version for low quality.',
+      'The kit is painted on in the shader: where the model’s texture is white kit, it takes the team’s colours by the bones each vertex follows (torso: the game’s shirt wrap texture with name and number; arms: sleeves; hips and thighs: shorts; shins: socks; the keeper’s hands: gloves in the kit’s trim colour). Bare skin on the body is tinted to the head’s tone.',
+      'The head is picked by the card’s skin tone (light to dark), varied by hair style and shirt number among the heads of that tone. If the models can’t be loaded the figure falls back to the procedural one (primitives, one mesh per body part).',
+      keeper ? 'The goalkeeper uses its own body model (long sleeves, gloves) and a solid keeper colour chosen to clash with neither side.' : 'Height (1.72–1.94 m) scales the whole figure; build (0.9–1.1) widens the hips, shoulders, torso and thighs only. Skin, hair style, hair colour and boots come from the card’s look.',
       'Poses come from the game’s procedural motion system (no animation clips): the simulation computes bone rotations every frame and the figure copies them. Use the Pose control in the viewer to see the same system the menus and free kicks use.',
     ],
     facts: [
       ['Height', '1.72–1.94 m (card look.height); the reference figure is 1.80 m'], ['Build', '0.90–1.10 (card look.build)'], ['Bones', `${BONES} (see Skeleton and hit volumes)`],
-      ['Meshes', keeper ? '36 rigid parts + blob shadow + selection ring' : '35–36 rigid parts (hair is omitted for style 0) + blob shadow + selection ring'],
-      ['Shading', 'High quality: MeshStandardMaterial, roughness 0.78, metalness 0. Low quality (phones): MeshLambertMaterial'],
-      ['Textures', 'Shirt only: two 512 × 256 wrap textures per player (plain for waist and ribs, name + number for the chest)'],
+      ['Meshes', 'One skinned body + one head + blob shadow + selection ring (the procedural fallback: 35–36 rigid parts)'],
+      ['Files', keeper ? 'public/models/body-goalkeeper.glb (low quality: -lo), plus a head' : 'public/models/body-outfield.glb (low quality: -lo), plus a head-*.glb'],
+      ['Shading', 'High quality: MeshStandardMaterial, roughness 0.72, metalness 0. Low quality (phones): MeshLambertMaterial and the lighter models'],
+      ['Textures', 'The model’s own texture (body and head), plus the shirt wrap texture per player (name + number) read by the kit shader'],
       ['Shadows', 'High quality: real shadow maps. Low quality: a flat blob (circle r 0.42 m, 32% black)'],
       ['Facing', '+Z forward, +Y up; "L" is the player’s own left (+X)'],
     ],
     reskin: [
       NO_FILES,
-      'To swap in a modelled character, keep the skeleton: the game writes one quaternion per bone (22) plus a pelvis position every frame via Humanoid.applyPose. A skinned mesh bound to bones with the same names, rest offsets and axes will animate with no gameplay change.',
-      'Proportions are gameplay: ball contacts, tackles and saves are tested against capsule hit volumes on the same bones (Body.colliders). A model that is much wider, taller or longer-limbed than its volumes will look like the ball passes through it or stops short.',
-      'Colours are parameters, not art: kit colours come from the team record, skin/hair/boots from palettes. A reskin that needs per-team art should key off kit.primary / secondary / pattern.',
+      'The models are glTF binaries (meshopt-compressed) listed in public/models/manifest.json, with the body’s joint positions. Vertices are skinned to bone indices in the game’s own order (pelvis 0 … toeR 21); the game writes one quaternion per bone plus a pelvis position every frame via Humanoid.applyPose.',
+      'Proportions are gameplay: the skeleton takes its proportions from the outfield model’s joints (src/game/modelJoints.ts), and ball contacts, tackles and saves are tested against capsule hit volumes on the same bones (Body.colliders). A new body with different proportions means regenerating those joints, which changes how the game plays.',
+      'Colours are parameters, not art: the kit is painted from the team record (only what’s white in the model’s texture is recoloured). A reskin that needs per-team art should key off kit.primary / secondary / pattern.',
       'The shirt texture wraps a cylinder: u = 0 is the chest, u = 0.5 the back. See Shirt wrap texture for the layout.',
     ],
     source: [SRC.humanoid, SRC.skeleton, SRC.shirtWrap, ...(keeper ? [SRC.keeperKit] : [])],
-    tags: ['character', 'humanoid', 'body', 'kit', keeper ? 'gloves' : 'boots', keeper ? 'keeper' : 'striker', 'procedural'],
+    tags: ['character', 'humanoid', 'body', 'kit', keeper ? 'gloves' : 'boots', keeper ? 'keeper' : 'striker', 'skinned', 'model'],
     tables: [{ title: 'Limb lengths (× height / 1.8)', head: ['Segment', 'Metres at 1.80 m'], rows: [['Pelvis height', m2(b.pelvisHeight)], ['Thigh', m2(b.thigh)], ['Shin', m2(b.shin)], ['Ankle height', m2(b.ankleHeight)], ['Upper arm', m2(b.upperArm)], ['Forearm', m2(b.foreArm)], ['Hip half-width', m2(b.hipHalf)]] }],
     options: [
       teamOptions(), { key: 'kit', label: 'Kit', values: keeper ? vals(['auto', 'Keeper (auto colour)'], ...KEEPER_COLORS.map((c, i): [string, string] => [String(i), `Keeper ${c}`])) : vals(['home', 'Home'], ['away', 'Away']) },
       { key: 'pose', label: 'Pose', values: keeper ? vals(['ready', 'Ready stance'], ['dive', 'Dive (left, right)'], ['idle', 'Idle'], ['run', 'Run']) : vals(['idle', 'Idle'], ['run', 'Run'], ['juggle', 'Juggle'], ['kick', 'Shot'], ['plane', 'Celebration: plane'], ['pump', 'Celebration: fist pump'], ['slide', 'Celebration: knee slide'], ['leap', 'Celebration: leap']) },
-      { key: 'skin', label: 'Skin tone', default: '2', values: SKIN.map((c, i) => ({ value: String(i), label: `${i} · ${c}` })) },
-      { key: 'hair', label: 'Hair style', default: '2', values: HAIR_STYLES.map((l, i) => ({ value: String(i), label: l })) },
-      { key: 'hairColor', label: 'Hair colour', default: '1', values: HAIR.map((c, i) => ({ value: String(i), label: `${i} · ${c}` })) },
-      { key: 'boots', label: 'Boots', values: BOOTS.map((c, i) => ({ value: String(i), label: `${i} · ${c}` })) },
+      { key: 'head', label: 'Head', default: 'quiff-tan', values: HEADS.map((h) => ({ value: h, label: h })) },
       { key: 'height', label: 'Height', values: vals(['1.82', '1.82 m'], ['1.72', '1.72 m (shortest)'], ['1.94', '1.94 m (tallest)']) },
       { key: 'build', label: 'Build', values: vals(['1', '1.00'], ['0.9', '0.90 (slight)'], ['1.1', '1.10 (heavy)']) },
       { key: 'shading', label: 'Shading', values: vals(['high', 'High (PBR)'], ['low', 'Low (Lambert)']) },
     ],
     build: (o) => {
-      const team = TEAM_BY_ID[o.team] ?? TEAM_BY_ID[HOME]; const hair = +(o.hair ?? 2), boots = +(o.boots ?? 0);
-      const number = 5 + ((((boots - hair) % 5) + 5) % 5); // (boots are picked by shirt number + hair style)
-      const card = cardOf(team.id, keeper, { skin: +(o.skin ?? 2), hair, hairColor: +(o.hairColor ?? 1), height: +(o.height ?? 1.82), build: +(o.build ?? 1) }, keeper ? 1 + ((((boots - hair - 1) % 5) + 5) % 5) : number);
+      const team = TEAM_BY_ID[o.team] ?? TEAM_BY_ID[HOME]; const k = headCard(o.head ?? 'quiff-tan');
+      const card = cardOf(team.id, keeper, { skin: k.skin, hair: k.hair, hairColor: 1, height: +(o.height ?? 1.82), build: +(o.build ?? 1) }, k.number);
       let kit: Kit = o.kit === 'away' ? team.away : team.home;
       if (keeper) { kit = keeperKit(team.home, team.away); if (o.kit && o.kit !== 'auto') kit = { ...kit, primary: KEEPER_COLORS[+o.kit], socks: KEEPER_COLORS[+o.kit] }; }
       setHumanoidQuality(o.shading !== 'low'); const h = figure(card, kit, keeper); setHumanoidQuality(true);
@@ -250,6 +249,12 @@ function rigAsset(): AssetDef {
       return { object: g, env: 'studio', floor: false, bounds: box(-0.5, 0, -0.3, 0.5, 1.95, 0.3), view: [0.5, 0.15, 1] };
     },
   };
+}
+
+/** A card look (skin, hair) and shirt number that get the given head. */
+function headCard(head: string): { skin: number; hair: number; number: number } {
+  for (let skin = 0; skin < 6; skin++) for (let hair = 0; hair < 6; hair++) for (let number = 2; number < 12; number++) if (headFor(skin, hair, number) === head) return { skin, hair, number };
+  return { skin: 2, hair: 2, number: 8 };
 }
 
 function lineupAsset(id: string, name: string, summary: string, description: string[], facts: Array<[string, string]>, swatches: Array<{ label: string; color: string }>, tags: string[], make: () => Humanoid[], category: Category = 'Players', source: AssetDef['source'] = [SRC.humanoid], reskin: string[] = []): AssetDef {
@@ -310,10 +315,8 @@ export function buildCatalog(): AssetDef[] {
 
   // ---- players
   list.push(playerAsset(false), playerAsset(true), rigAsset());
-  list.push(lineupAsset('skin-tones', 'Skin tones (6)', 'The six skin colours a player card can carry.', ['Skin is a flat colour on the head, neck, arms, hands, thighs and knees. The index is look.skin on the card.'], SKIN.map((c, i): [string, string] => [`Skin ${i}`, c]), SKIN.map((c, i) => ({ label: `Skin ${i}`, color: c })), ['skin', 'tone', 'colour'], () => SKIN.map((_, i) => figure(cardOf(HOME, false, { skin: i, hair: 2, hairColor: 0, height: 1.82, build: 1 }), royals.home))));
-  list.push(lineupAsset('hair-styles', 'Hair styles (6)', 'Shaved plus five hair caps: one squashed sphere, scaled per style.', ['Hair is a single sphere on the head, scaled 0.9–1.18 by style; style 4 is a flat top (lower, wider), style 0 has no hair mesh at all. The index is look.hair.'], HAIR_STYLES.map((l, i): [string, string] => [`Style ${i}`, l.split('· ')[1] + (i ? ` · scale ${[0, 0.9, 1.05, 1.18, 1.0, 1.1][i]}` : '')]), [], ['hair', 'head', 'style'], () => HAIR_STYLES.map((_, i) => figure(cardOf(HOME, false, { skin: 1, hair: i, hairColor: 1, height: 1.82, build: 1 }), royals.home)), 'Players', [{ file: 'src/render/humanoid.ts', find: 'if (look.hair !== 0)', label: 'Hair cap', lines: 4 }], ['Hair is the least modelled part of the figure: one sphere. A reskin can replace it with real hair meshes per style; parent them to the head bone and key them off look.hair (0–5).']));
-  list.push(lineupAsset('hair-colours', 'Hair colours (5)', 'Black, dark brown, brown, sandy and blond.', ['A flat colour on the hair cap. The index is look.hairColor.'], HAIR.map((c, i): [string, string] => [`Hair ${i}`, c]), HAIR.map((c, i) => ({ label: `Hair ${i}`, color: c })), ['hair', 'colour'], () => HAIR.map((_, i) => figure(cardOf(HOME, false, { skin: 1, hair: 3, hairColor: i, height: 1.82, build: 1 }), royals.home))));
-  list.push(lineupAsset('boot-colours', 'Boot colours (5)', 'Black, white, pink, mint and gold uppers on a dark sole.', ['Each boot is two capsules: a coloured upper and a #222222 sole. The colour is picked from the shirt number plus hair style, so team-mates differ.'], BOOTS.map((c, i): [string, string] => [`Boot ${i}`, c]), BOOTS.map((c, i) => ({ label: `Boot ${i}`, color: c })), ['boots', 'feet', 'shoes'], () => BOOTS.map((_, i) => figure(cardOf(HOME, false, { skin: 2, hair: 0, hairColor: 0, height: 1.82, build: 1 }, 5 + i), { ...royals.home, socks: '#ffffff' })), 'Players', [{ file: 'src/render/humanoid.ts', find: 'const boot = mat(', label: 'Boot colour pick', lines: 2 }, { file: 'src/render/humanoid.ts', find: "upper.name = 'boot-upper'", label: 'Boot geometry', lines: 3 }], ['The foot’s hit volume is a capsule 0.2 m long with radius 0.052 m (at 1.80 m). A modelled boot should sit inside that, toe pointing +Z from the foot bone.']));
+  list.push(lineupAsset('skin-tones', 'Skin tones (6)', 'The six skin colours a player card can carry.', ['The skin tone on the card (look.skin) picks the head, light to dark, and the body’s bare skin is tinted to match it. These hex values are the procedural figure’s skin colours.'], SKIN.map((c, i): [string, string] => [`Skin ${i}`, c]), SKIN.map((c, i) => ({ label: `Skin ${i}`, color: c })), ['skin', 'tone', 'colour'], () => SKIN.map((_, i) => figure(cardOf(HOME, false, { skin: i, hair: 2, hairColor: 0, height: 1.82, build: 1 }), royals.home))));
+  list.push(lineupAsset('heads', 'Heads (6)', 'Six modelled heads, each with its own hair and skin tone.', ['A player’s head is picked by his card’s skin tone (look.skin, light to dark), and among the heads of that tone by hair style and shirt number. The body’s bare skin is tinted to the head’s tone. Files: public/models/head-*.glb, each with a lighter -lo version.'], HEADS.map((h): [string, string] => [h, `head-${h}.glb`]), [], ['head', 'hair', 'face', 'model'], () => HEADS.map((h) => { const k = headCard(h); return figure(cardOf(HOME, false, { skin: k.skin, hair: k.hair, hairColor: 0, height: 1.82, build: 1 }, k.number), royals.home); }), 'Players', [SRC.humanoid], ['To add a head: add head-<name>.glb (and -lo) to public/models and the manifest, and to HEADS and the skin-tone table in src/render/models.ts.']));
   list.push(lineupAsset('body-sizes', 'Height and build range', 'The smallest, a typical and the largest body the card generator produces.', ['Height scales every length. Build scales widths only: hips, shoulders, torso sections and thighs.'], [['Shortest, slight', '1.72 m · build 0.90'], ['Typical', '1.83 m · build 1.00'], ['Tallest, heavy', '1.94 m · build 1.10']], [], ['height', 'build', 'proportions', 'scale'], () => [[1.72, 0.9], [1.83, 1], [1.94, 1.1]].map(([height, build]) => figure(cardOf(HOME, false, { height, build, skin: 2, hair: 2 }), royals.home)), 'Players', [SRC.skeleton], ['A single modelled character can cover the range with a uniform scale (height / 1.8) and a width scale (build) on the torso and thighs, which is what the procedural figure does.']));
 
   // ---- kits

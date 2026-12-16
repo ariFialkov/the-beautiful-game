@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MODEL_JOINTS } from './modelJoints';
 
 /** Bone indices. The character faces +Z, up is +Y; "L" is the player's own left (+X). */
 export const B = {
@@ -33,6 +34,25 @@ export class Body {
     for (const [s, thigh, shin, foot, toe] of [[1, B.thighL, B.shinL, B.footL, B.toeL], [-1, B.thighR, B.shinR, B.footR, B.toeR]] as const) {
       off[thigh] = o(0.092 * b * s, -0.05, 0); off[shin] = o(0, -0.44, 0); off[foot] = o(0, -0.43, 0); off[toe] = o(0, -0.06, 0.15);
     }
+    // The proportions are the modelled body's (public/models): each bone sits where that joint is, the limbs run
+    // straight down from it at their real lengths, scaled by height (and the widths by build).
+    { const J = MODEL_JOINTS; const d = (p: string, q: string) => [J[q][0] - J[p][0], J[q][1] - J[p][1], J[q][2] - J[p][2]];
+      const len = (p: string, q: string) => Math.hypot(...d(p, q)); const w = (v: number[]) => new THREE.Vector3(v[0] * h * b, v[1] * h, v[2] * h);
+      off[B.pelvis] = o(0, J.pelvis[1], 0);
+      off[B.spine1] = w(d('pelvis', 'spine1')); off[B.spine2] = w(d('spine1', 'spine2')); off[B.chest] = w(d('spine2', 'chest'));
+      off[B.neck] = w(d('chest', 'neck')); off[B.head] = w(d('neck', 'head'));
+      for (const s of ['L', 'R'] as const) {
+        const [clav, arm, fore, hand] = s === 'L' ? [B.clavL, B.armL, B.foreL, B.handL] : [B.clavR, B.armR, B.foreR, B.handR];
+        off[clav] = w(d('chest', 'clav' + s)); off[arm] = w(d('clav' + s, 'arm' + s));
+        off[fore] = o(0, -len('arm' + s, 'fore' + s), 0); off[hand] = o(0, -len('fore' + s, 'hand' + s), 0);
+        const [thigh, shin, foot, toe] = s === 'L' ? [B.thighL, B.shinL, B.footL, B.toeL] : [B.thighR, B.shinR, B.footR, B.toeR];
+        const hip = d('pelvis', 'thigh' + s); off[thigh] = w([hip[0], hip[1], 0]);
+        off[shin] = o(0, -len('thigh' + s, 'shin' + s), 0); off[foot] = o(0, -len('shin' + s, 'foot' + s), 0);
+        const t = d('foot' + s, 'toe' + s); off[toe] = o(0, t[1], t[2]);
+      }
+      this.pelvisHeight = J.pelvis[1] * h; this.hipHalf = Math.abs(off[B.thighL].x);
+      this.thigh = off[B.shinL].length(); this.shin = off[B.footL].length(); this.upperArm = off[B.foreL].length(); this.foreArm = off[B.handL].length();
+      this.ankleHeight = this.pelvisHeight + off[B.thighL].y - this.thigh - this.shin + 0.004 * h; }
     this.offsets = off;
     const c = (bone: number, a: [number, number, number], bb: [number, number, number], r: number, part: Part, side?: Side): ColliderDef => ({ bone, a: [a[0] * h, a[1] * h, a[2] * h], b: [bb[0] * h, bb[1] * h, bb[2] * h], r: r * h, part, side });
     this.colliders = [
@@ -40,14 +60,15 @@ export class Body {
       c(B.spine1, [0, 0, 0], [0, 0.14, 0], 0.13, 'torso'),
       c(B.chest, [0, -0.05, 0], [0, 0.16, 0], 0.15, 'torso'),
       c(B.head, [0, 0.07, 0.01], [0, 0.15, 0.01], 0.105, 'head'),
+      // (the limbs as long as the bones they're on)
       ...(['L', 'R'] as Side[]).flatMap((s) => {
         const L = s === 'L';
         return [
-          c(L ? B.armL : B.armR, [0, 0, 0], [0, -0.285, 0], 0.05, 'arm', s),
-          c(L ? B.foreL : B.foreR, [0, 0, 0], [0, -0.255, 0], 0.042, 'arm', s),
+          c(L ? B.armL : B.armR, [0, 0, 0], [0, -this.upperArm / h, 0], 0.05, 'arm', s),
+          c(L ? B.foreL : B.foreR, [0, 0, 0], [0, -this.foreArm / h, 0], 0.042, 'arm', s),
           c(L ? B.handL : B.handR, [0, -0.01, 0], [0, -0.09, 0.01], 0.05, 'hand', s),
-          c(L ? B.thighL : B.thighR, [0, 0, 0], [0, -0.44, 0], 0.085, 'thigh', s),
-          c(L ? B.shinL : B.shinR, [0, 0, 0], [0, -0.43, 0], 0.058, 'shin', s),
+          c(L ? B.thighL : B.thighR, [0, 0, 0], [0, -this.thigh / h, 0], 0.085, 'thigh', s),
+          c(L ? B.shinL : B.shinR, [0, 0, 0], [0, -this.shin / h, 0], 0.058, 'shin', s),
           c(L ? B.footL : B.footR, [0, -0.04, -0.05], [0, -0.06, 0.15], 0.052, 'foot', s),
         ];
       }),

@@ -5,6 +5,7 @@ import { buildCatalog, CATEGORIES, KINDS, MODES, type AssetDef, type Built } fro
 import { inspect, type Stats } from './inspect';
 import { makeLighting } from '../render/scene';
 import { clearHumanoidMaterials } from '../render/humanoid';
+import { loadPlayerModels } from '../render/models';
 import { clearKitTextures } from '../render/kits';
 
 // ---------------------------------------------------------------- source text (for line numbers and excerpts)
@@ -145,6 +146,8 @@ class Viewer {
 }
 
 // ---------------------------------------------------------------- state
+// the modelled players (the game's public/models, one folder up from the catalog), before any figure is drawn
+await loadPlayerModels('../models/');
 const catalog = buildCatalog();
 const byId = new Map(catalog.map((d) => [d.id, d]));
 const shots = new Map<string, { url: string; stats: Stats }>();

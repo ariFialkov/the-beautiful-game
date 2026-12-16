@@ -18,7 +18,7 @@ test('standing pose: correct height, feet on the ground under the hips', () => {
   assert.ok(head.y > 1.5 * h / 1.8 && head.y < 1.75 * h / 1.8, `head height ${head.y.toFixed(2)} for a ${h.toFixed(2)} m player`);
   assert.ok(Math.abs(fl.y - m.body.ankleHeight) < 0.03 && Math.abs(fr.y - m.body.ankleHeight) < 0.03, 'ankles at ankle height');
   assert.ok(fl.x > 0.05 && fr.x < -0.05, 'left foot on the left (+x), right on the right');
-  const toe = m.rig.pos(B.toeL); assert.ok(toe.z > fl.z + 0.08, 'feet point forward');
+  const toe = m.rig.pos(B.toeL); assert.ok(toe.z > fl.z + 0.06, 'feet point forward'); // (the toe joint is at the ball of the foot, 7.5 cm ahead of the ankle on the model)
 });
 
 test('running gait: planted feet stay planted, feet alternate, knees never lock out', () => {

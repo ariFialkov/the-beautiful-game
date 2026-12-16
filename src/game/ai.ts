@@ -720,7 +720,7 @@ export function keeperSavePlan(m: Match, k: Agent, hit: { t: number; y: number; 
   const mode = m.mods.keeper[k.team];
   const handling = (k.card.attrs.diving + k.card.attrs.reflexes) / 198;
   const reaction = Math.max(0.1, Math.min(0.34, 0.25 - handling * 0.1 + (mode === 'soft' ? 0.08 : mode === 'wall' ? -0.05 : 0)));
-  const launch = 3.0 + handling * 0.9 + (mode === 'wall' ? 1.4 : mode === 'soft' ? -0.6 : 0);
+  const launch = 3.2 + handling * 0.9 + (mode === 'wall' ? 1.4 : mode === 'soft' ? -0.6 : 0);
   const step = 1.0 + handling * 0.5 + (mode === 'wall' ? 0.6 : mode === 'soft' ? -0.4 : 0);
   const lateral = hit.z - k.pos.z;
   // reach: arms at full stretch, less for balls up near the top corner or right at the feet when far out

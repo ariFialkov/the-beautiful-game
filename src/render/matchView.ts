@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Match } from '../game/match';
 import type { Agent } from '../game/player';
 import { Humanoid, setHumanoidQuality } from './humanoid';
+import { setPlayerModelsLow } from './models';
 import { Pose } from '../game/skeleton';
 import { Stadium } from './stadium';
 import { makeLighting, followShadow, type Stage } from './scene';
@@ -210,7 +211,7 @@ export class MatchView {
     this.stadium.turf?.tint(this.stadium.pitchMaterial.color, this.stadium.pitchMaterial.emissive);
     this.weather = new WeatherFx(surf.weather, low);
     if (this.weather.object) this.scene.add(this.weather.object);
-    setHumanoidQuality(stage.quality === 'high');
+    setHumanoidQuality(stage.quality === 'high'); setPlayerModelsLow(low);
     const gkKit = [keeperKit(h.kit, a.kit), keeperKit(a.kit, h.kit)];
     for (const t of match.teams) for (const ag of t.agents) {
       const kit = ag.isGK ? gkKit[t.index] : t.setup.kit;

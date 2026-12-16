@@ -9,6 +9,7 @@ import { PITCH_11 } from '../game/pitch';
 import { Stadium } from '../render/stadium';
 import { makeLighting, type Stage } from '../render/scene';
 import { Humanoid } from '../render/humanoid';
+import { setPlayerModelsLow } from '../render/models';
 import { makeBallMesh, spinBall } from '../render/matchView';
 import { keeperKit } from '../render/kits';
 import type { InputManager } from '../input/input';
@@ -74,6 +75,7 @@ export class FreeKickGame {
     this.ballPos0 = new THREE.Vector3(L / 2 - s.distance * Math.cos(ang), 0.11, s.distance * Math.sin(ang));
     this.goalDir = new THREE.Vector3(L / 2, 0, 0).sub(this.ballPos0).setY(0).normalize();
     const gk = [keeperKit(player.kit, bot.kit), keeperKit(bot.kit, player.kit)];
+    setPlayerModelsLow(stage.quality === 'low');
     this.kicker = this.add(new Humanoid(player.kicker, player.kit, player.kitKey));
     this.botKicker = this.add(new Humanoid(bot.kicker, bot.kit, bot.kitKey));
     this.keeper = this.add(new Humanoid(bot.keeper, gk[1], `${bot.kitKey}:gk`, true));

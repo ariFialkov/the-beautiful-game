@@ -1,7 +1,7 @@
 /* The Beautiful Game service worker: app-shell caching for offline PWA launch.
    Only this origin's own files are ever cached: the platform's SDK, the session and every round are on the
    platform's origin, which this worker never touches (so a result or a balance can never come from a cache). */
-const VERSION = 'tbg-v6';
+const VERSION = 'tbg-v7';
 const BASE = new URL(self.registration.scope).pathname; // '/' or '/<repo>/' on GitHub Pages
 const SHELL = ['', 'index.html', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
 
