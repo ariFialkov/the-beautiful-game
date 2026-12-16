@@ -2,6 +2,9 @@
 #   L = the play-by-play caller (lighter, quicker voice): calls the action, names, goals, the restarts.
 #   C = the co-commentator (deeper, measured): reads the game, reacts, analyses the replays.
 # Format:  category | speaker | energy (0 calm .. 3 screaming) | text
+# Optionally a fifth field, the delivery, when the category's usual one doesn't suit the line: calm, warm, lively,
+# excited, goal, build (anticipation), tense, anguish, rue, gloom (see tools/commentary/emotion.py). Otherwise it
+# goes by the category (EMOTION in generate.py), then by the energy.
 # A category starting "x." (x.early.3) is an exchange: its lines play in order, the two voices trading.
 # All lines are original. Players are named only through the name clips (generated per team, see generate.py):
 # a line here never contains a name, so any line works for any player.
@@ -109,21 +112,21 @@ save.colour|C|2|Great reactions! That was heading for the corner.
 save.colour|C|1|He's read it early. Good positioning more than anything.
 
 # --- near things ----------------------------------------------------------------------------------------------
-post|L|3|Off the post!
+post|L|3|Oh, off the post!
 post|L|3|Hits the woodwork!
 post|L|3|Smashes against the post!
-bar|L|3|Off the bar!
+bar|L|3|Oh! Off the bar!
 bar|L|3|Crashes off the crossbar!
 bar|L|3|Rattles the bar!
-post.colour|C|2|Oh, so close! Inches away.
+post.colour|C|2|Oh, so close! Inches away.|anguish
 post.colour|C|1|Unlucky. That's a great strike, deserved a goal.
 post.colour|C|2|The keeper was beaten all ends up there!
 miss|L|2|Just wide!
 miss|L|2|Wide of the post.
 miss|L|2|Over the bar.
 miss|L|2|Off target.
-miss|L|2|Past the post!
-miss|L|2|Not far away!
+miss|L|2|Oh, just past the post!
+miss|L|2|Oh, not far away!
 miss.colour|C|1|He'll be disappointed with that. Had time to pick his spot.
 miss.colour|C|1|Snatched at it a bit.
 miss.colour|C|1|Needs to work the keeper from there.

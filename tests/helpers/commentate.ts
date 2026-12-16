@@ -13,6 +13,11 @@ export const manifest = JSON.parse(readFileSync(new URL('../../public/commentary
 
 /** A whole match with the commentary box listening: what was said, when, and what it was. */
 export function commentate(mode: 'kickoff' | 'futsal', seed: string, minutes = 0) {
+  // the simulation's own dice (Math.random) seeded too, so a seed is always the same match
+  const rnd = Math.random; const dice = new Rng(seed + 'm'); Math.random = () => dice.next();
+  try { return run(mode, seed, minutes); } finally { Math.random = rnd; }
+}
+function run(mode: 'kickoff' | 'futsal', seed: string, minutes: number) {
   const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
   const script = generateMatchScript(new Rng(seed), mode, 'win', 2, 0.6);
   const futsal = mode === 'futsal'; const hx = startingXI(rosterOf(home.id)), ax = startingXI(rosterOf(away.id));

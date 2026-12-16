@@ -7,6 +7,8 @@ type Span = [number, number, number];
 export interface Manifest {
   version: number;
   files: Record<Who, string>;
+  /** A content hash per file, added to its URL so a cached manifest and the audio it points into always match. */
+  hash?: Record<string, string>;
   lines: Record<string, [Who, number, number, number][]>;
   teams: Record<string, { file: string; home: Span; away: Span; players: Record<string, [Span, Span]> }>;
 }
@@ -33,7 +35,7 @@ export class CommentaryVoices implements Bank, Voice {
       const man = (await (await fetch(base + 'manifest.json')).json()) as Manifest;
       const v = new CommentaryVoices(base, man);
       const files = [man.files.L, man.files.C, ...[...new Set(teamIds)].map((id) => man.teams[id]?.file).filter((f): f is string => !!f)];
-      await Promise.all(files.map(async (f) => { const r = await fetch(base + f); if (r.ok) v.bytes.set(f, await r.arrayBuffer()); }));
+      await Promise.all(files.map(async (f) => { const r = await fetch(base + f + (man.hash?.[f] ? `?h=${man.hash[f]}` : '')); if (r.ok) v.bytes.set(f, await r.arrayBuffer()); }));
       return v.bytes.has(man.files.L) && v.bytes.has(man.files.C) ? v : null;
     } catch (e) { console.warn('commentary', e); return null; }
   }

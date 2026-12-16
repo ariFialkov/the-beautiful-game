@@ -5,9 +5,13 @@ and team's name, as MP3 "sprites" (many short MP3 files end to end) plus a manif
 The voices are Kokoro (https://github.com/hexgrad/kokoro, Apache-2.0), an open-weight text-to-speech model, run
 locally through kokoro-onnx. Two of its stock British English voices are used: no real person's voice is cloned.
 
+Each clip is then given a delivery (emotion.py): its pitch contour and timing reshaped for the moment, so a goal is
+screamed, a near miss groaned and a through ball builds. The delivery comes from the line's category (EMOTION below),
+or from an optional fifth field on the line in lines.txt.
+
 Setup (once):
     python3 -m venv tools/commentary/.venv
-    tools/commentary/.venv/bin/pip install kokoro-onnx soundfile
+    tools/commentary/.venv/bin/pip install kokoro-onnx soundfile praat-parselmouth
 Then:
     npm run commentary          (or: tools/commentary/.venv/bin/python tools/commentary/generate.py)
 
@@ -26,12 +30,36 @@ CACHE = os.path.join(HERE, '.cache')
 MODELS = os.environ.get('KOKORO_DIR', os.path.join(HERE, '.models'))
 RELEASE = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
 SR = 24000
-VERSION = 1  # bump to force every clip to be rebuilt (processing changes)
+VERSION = 2  # bump to force every clip to be rebuilt (processing changes)
+
+sys.path.insert(0, HERE)
+from emotion import PRESETS, preset, emote  # noqa: E402
 
 # The two voices. L: the play-by-play caller, brighter and quicker. C: the co-commentator, deeper and measured.
-VOICES = {'L': {'voice': 'bm_george', 'speed': 1.04}, 'C': {'voice': 'bm_lewis', 'speed': 0.98}}
-# Delivery by energy (0 calm .. 3 screaming): talking speed, a lift in pitch, and level (dB).
-ENERGY = {0: (0.97, 0.0, -1.5), 1: (1.0, 0.0, 0.0), 2: (1.07, 0.8, 1.5), 3: (1.13, 1.8, 3.0)}
+# 'lively' blends in part of another stock voice's prosody (how it moves, not how it sounds: the second half of the
+# style vector drives pitch, timing and energy, the first half the timbre), for a caller with more life in him.
+VOICES = {'L': {'voice': 'bm_george', 'speed': 1.04, 'lively': ['am_santa', 0.25]},
+          'C': {'voice': 'bm_lewis', 'speed': 0.98}}
+# Energy (0 calm .. 3 screaming): talking speed and level (dB). The pitch comes from the delivery.
+ENERGY = {0: (0.97, -1.5), 1: (1.0, 0.0), 2: (1.07, 1.5), 3: (1.13, 3.0)}
+# The delivery for a category (the longest matching prefix wins); anything else goes by its energy.
+EMOTION = {
+    'goal.call': 'goal', 'goal.own.colour': 'gloom', 'goal.own': 'anguish', 'goal.colour': None, 'goal': 'excited',
+    'shot': 'excited', 'header': 'excited', 'save.parry': 'excited', 'card.red': 'excited', 'card.second': 'excited',
+    'penalty.saved': 'excited', 'shootout.saved': 'excited', 'shootout.end': 'excited',
+    'post.colour': 'rue', 'miss.colour': 'rue', 'post': 'anguish', 'bar': 'anguish', 'miss': 'anguish',
+    'penalty.missed': 'anguish', 'shootout.missed': 'anguish',
+    'pass.through': 'build', 'cross': 'build', 'break': 'build', 'break.colour': None, 'freekick': 'build', 'freekick.colour': None,
+    'penalty.step': 'tense', 'shootout': 'tense', 'late': 'tense', 'added': 'tense', 'x.late': 'tense',
+}
+BY_ENERGY = {0: 'calm', 1: 'warm', 2: 'lively', 3: 'excited'}
+
+
+def emotion_for(cat: str, energy: int) -> str:
+    best = None
+    for k in EMOTION:
+        if (cat == k or cat.startswith(k + '.')) and (best is None or len(k) > len(best)): best = k
+    return (best and EMOTION[best]) or BY_ENERGY[energy]
 
 # How names are said: an English commentator's reading of them (the model reads plain English spelling best).
 SAY = {
@@ -63,26 +91,36 @@ def models():
 
 
 _tts = None
-def clip(text: str, who: str, energy: int) -> bytes:
+def style(v: dict):
+    """The voice's style: its own name, or its vectors with another voice's prosody half blended in."""
+    if not v.get('lively'): return v['voice']
+    other, w = v['lively']
+    s = _voices[v['voice']].copy(); s[:, :, 128:] = (1 - w) * s[:, :, 128:] + w * _voices[other][:, :, 128:]
+    return s
+
+
+_voices = None
+def clip(text: str, who: str, energy: int, emotion: str | None = None) -> bytes:
     """One clip as MP3 bytes (a complete file), from the cache when it's been made before."""
-    global _tts
-    v = VOICES[who]; speed, semis, gain = ENERGY[energy]
-    key = hashlib.sha1(json.dumps([VERSION, text, v, speed, semis, gain]).encode()).hexdigest()[:20]
+    global _tts, _voices
+    v = VOICES[who]; speed, gain = ENERGY[energy]
+    mood = preset(emotion or BY_ENERGY[energy], text, who)
+    key = hashlib.sha1(json.dumps([VERSION, text, v, speed, gain, mood]).encode()).hexdigest()[:20]
     os.makedirs(CACHE, exist_ok=True); path = os.path.join(CACHE, key + '.mp3')
     if os.path.exists(path): return open(path, 'rb').read()
-    if _tts is None: _tts = models()
-    audio, sr = _tts.create(text, voice=v['voice'], speed=v['speed'] * speed, lang='en-gb')
+    if _tts is None: _tts = models(); _voices = np.load(os.path.join(MODELS, 'voices-v1.0.bin'))
+    audio, sr = _tts.create(text, voice=style(v), speed=v['speed'] * speed, lang='en-gb')
     audio = np.asarray(audio, dtype=np.float32)
     # trim the silence either side (a clip starts the instant it's played), keeping a breath of room
     loud = np.where(np.abs(audio) > 0.01)[0]
     if len(loud): audio = audio[max(0, loud[0] - int(0.03 * sr)): loud[-1] + int(0.08 * sr)]
+    audio = emote(audio, sr, mood)
     with tempfile.TemporaryDirectory() as d:
         a, b = os.path.join(d, 'a.wav'), os.path.join(d, 'b.wav')
         sf.write(a, audio, sr)
-        r = 2 ** (semis / 12)
-        chain = [f'asetrate={int(sr * r)},aresample={SR},atempo={1 / r:.5f}'] if semis else [f'aresample={SR}']
-        # the broadcast booth: no rumble, a little presence, gently compressed
-        chain += ['highpass=f=85', 'equalizer=f=3000:t=q:w=1.2:g=2.5', 'acompressor=threshold=0.12:ratio=3:attack=4:release=90:makeup=1.4']
+        # the broadcast booth: no rumble, a little presence (more when the voice is pushed), gently compressed
+        chain = [f'aresample={SR}', 'highpass=f=85', f'equalizer=f=3000:t=q:w=1.2:g={2.5 + mood.get("bright", 0)}',
+                 'acompressor=threshold=0.12:ratio=3:attack=4:release=90:makeup=1.4']
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', a, '-af', ','.join(chain), '-ac', '1', '-ar', str(SR), b], check=True)
         x, _ = sf.read(b, dtype='float32')
         # level: every clip to the same loudness (RMS of its voiced part), louder for the big moments, peaks kept in
@@ -113,6 +151,9 @@ class Sprite:
         p = os.path.join(OUT, self.name); os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, 'wb').write(self.data); return self.name
 
+    def hash(self):
+        return hashlib.sha1(self.data).hexdigest()[:12]
+
 
 def read_lines():
     rows = []
@@ -120,8 +161,10 @@ def read_lines():
         s = raw.strip()
         if not s or s.startswith('#'): continue
         parts = [p.strip() for p in s.split('|')]
-        if len(parts) != 4 or parts[1] not in VOICES or not parts[2].isdigit(): sys.exit(f'lines.txt:{n}: expected "category | L or C | 0-3 | text"')
-        rows.append((parts[0], parts[1], int(parts[2]), parts[3]))
+        if len(parts) not in (4, 5) or parts[1] not in VOICES or not parts[2].isdigit() or int(parts[2]) not in ENERGY:
+            sys.exit(f'lines.txt:{n}: expected "category | L or C | 0-3 | text" (and optionally "| delivery")')
+        if len(parts) == 5 and parts[4] not in PRESETS: sys.exit(f'lines.txt:{n}: no delivery called "{parts[4]}" (there are {", ".join(PRESETS)})')
+        rows.append((parts[0], parts[1], int(parts[2]), parts[3], parts[4] if len(parts) == 5 else emotion_for(parts[0], int(parts[2]))))
     return rows
 
 
@@ -129,12 +172,13 @@ def main():
     os.makedirs(CACHE, exist_ok=True); os.makedirs(OUT, exist_ok=True)
     roster = json.loads(subprocess.run(['node', '--import', 'tsx', os.path.join(HERE, 'roster.ts')], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
     rows = read_lines()
-    manifest = {'version': VERSION, 'voices': {k: v['voice'] for k, v in VOICES.items()}, 'files': {}, 'lines': {}, 'teams': {}}
+    # hash: each file's content, which the game adds to its URL (a cached manifest always finds the audio it was made with)
+    manifest = {'version': VERSION, 'voices': {k: v['voice'] for k, v in VOICES.items()}, 'files': {}, 'hash': {}, 'lines': {}, 'teams': {}}
     sprites = {who: Sprite(f'lines-{who}.mp3') for who in VOICES}
-    for i, (cat, who, energy, text) in enumerate(rows):
-        manifest['lines'].setdefault(cat, []).append([who, *sprites[who].add(clip(text, who, energy))])
+    for i, (cat, who, energy, text, mood) in enumerate(rows):
+        manifest['lines'].setdefault(cat, []).append([who, *sprites[who].add(clip(text, who, energy, mood))])
         if i % 25 == 0: print(f'lines {i}/{len(rows)}', flush=True)
-    for who, s in sprites.items(): manifest['files'][who] = s.write()
+    for who, s in sprites.items(): manifest['files'][who] = s.write(); manifest['hash'][s.name] = s.hash()
     for ti, team in enumerate(roster):
         s = Sprite(f'names/{team["id"]}.mp3'); t = {'file': None, 'home': None, 'away': None, 'players': {}}
         t['home'] = s.add(clip(f'{spoken(team["name"])}, against...', 'L', 1))
@@ -142,8 +186,8 @@ def main():
         for p in team['players']:
             say = spoken(p['name'])
             # said in passing as he gets the ball, and called out (a shot, a goal)
-            t['players'][p['id']] = [s.add(clip(f'{say}.', 'L', 1)), s.add(clip(f'{say}!', 'L', 3))]
-        t['file'] = s.write(); manifest['teams'][team['id']] = t
+            t['players'][p['id']] = [s.add(clip(f'{say}.', 'L', 1)), s.add(clip(f'{say}!', 'L', 3, 'excited'))]
+        t['file'] = s.write(); manifest['hash'][s.name] = s.hash(); manifest['teams'][team['id']] = t
         print(f'names {ti + 1}/{len(roster)} {team["name"]}', flush=True)
     with open(os.path.join(OUT, 'manifest.json'), 'w') as f: json.dump(manifest, f, separators=(',', ':'))
     demos(rows, roster)
@@ -154,10 +198,10 @@ def main():
 def demos(rows, roster):
     """Two short listening samples for the asset catalog: a passage of play, and a goal with the replay talk."""
     line = {}
-    for cat, who, energy, text in rows: line.setdefault(cat, []).append((who, energy, text))
+    for cat, who, energy, text, mood in rows: line.setdefault(cat, []).append((who, energy, text, mood))
     team = {t['id']: t for t in roster}; home, away = team['lon-royals'], team['mad-blancos']
-    def L(cat, i=0): w, e, t = line[cat][i]; return clip(t, w, e)
-    def name(t, i, hot=False): return clip(f"{spoken(t['players'][i]['name'])}{'!' if hot else '.'}", 'L', 3 if hot else 1)
+    def L(cat, i=0): w, e, t, m = line[cat][i]; return clip(t, w, e, m)
+    def name(t, i, hot=False): return clip(f"{spoken(t['players'][i]['name'])}{'!' if hot else '.'}", 'L', 3 if hot else 1, 'excited' if hot else None)
     def render(path, seq):
         out = []
         for gap, mp3 in seq:

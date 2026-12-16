@@ -29,3 +29,21 @@ test('the commentary box: one voice at a time, every goal called, no line twice 
     assert.ok(said.some((s) => s.who.includes('C')) && said.some((s) => s.who.includes('L')), `${mode}: both voices`);
   }
 });
+
+test('the commentary audio: every file the manifest points into exists, and is fetched by its content hash', async () => {
+  const { readFileSync } = await import('node:fs'); const { createHash } = await import('node:crypto');
+  const files = [manifest.files.L, manifest.files.C, ...Object.values(manifest.teams).map((t) => t.file)];
+  for (const f of files) {
+    const bytes = readFileSync(new URL(`../public/commentary/${f}`, import.meta.url));
+    // the hash is what keeps a cached manifest and its audio together (the service worker serves both from cache)
+    assert.equal(manifest.hash?.[f], createHash('sha1').update(bytes).digest('hex').slice(0, 12), `${f}: the manifest's hash matches the file`);
+    // and every clip sits inside its file, starting on an MP3 frame
+    const spans = f === manifest.files.L || f === manifest.files.C
+      ? Object.values(manifest.lines).flat().filter(([who]) => manifest.files[who] === f).map(([, o, n]) => [o, n])
+      : Object.values(manifest.teams).filter((t) => t.file === f).flatMap((t) => [t.home, t.away, ...Object.values(t.players).flat()]).map(([o, n]) => [o, n]);
+    for (const [o, n] of spans) {
+      assert.ok(o + n <= bytes.length, `${f}: a clip at ${o} runs past the end`);
+      assert.ok(bytes[o] === 0xff || (bytes[o] === 0x49 && bytes[o + 1] === 0x44), `${f}: the clip at ${o} starts on an MP3 frame or ID3 tag`);
+    }
+  }
+});

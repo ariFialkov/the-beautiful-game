@@ -35,6 +35,8 @@ export class CommentaryDirector {
   private busyUntil = 0; private lastWho: Who = 'L'; private currentPrio = 0;
   private queue: Item[] = [];
   private recent = new Map<string, number[]>();
+  /** Which category (and which of its lines) a picked clip is, so it's remembered when it's actually said. */
+  private origin = new Map<Clip, [string, number]>();
   private cool = new Map<string, number>();
   private lastSpoke = 0; private lastLine = 0; private lastExchange = -30;
   private usedExchanges = new Set<string>();
@@ -71,6 +73,7 @@ export class CommentaryDirector {
   }
   private start(q: Item) {
     this.voice.play(q.parts);
+    for (const p of q.parts) { const o = this.origin.get(p.clip); if (o) this.heard(...o); }
     const len = q.parts.reduce((s, p) => s + p.gap + p.clip.d, 0);
     this.busyUntil = this.t + len; this.lastSpoke = this.busyUntil; this.currentPrio = q.prio;
     if (q.prio > P.name) this.lastLine = this.busyUntil; // (a passing name isn't talk: the lulls are judged without them)
@@ -87,14 +90,21 @@ export class CommentaryDirector {
     if (prio >= P.chance && this.busyUntil - this.t > 0.4 && this.currentPrio < prio && delay === 0) { this.voice.stop(); this.busyUntil = this.t; }
     return true;
   }
-  /** A line from a category, not one of the last few said from it. */
+  /** A line from a category: not one of the last few said from it, nor one already waiting to be said. (Lines are
+   *  remembered when they're said, not when they're picked: a pick can be dropped, its moment passed, and the lines
+   *  never heard mustn't push the one last heard out of the memory.) */
   private pick(cat: string): Clip | null {
     const all = this.bank.lines(cat); if (!all.length) return null;
-    const rec = this.recent.get(cat) ?? []; const keep = Math.min(all.length - 1, 3);
-    const free = all.map((_, i) => i).filter((i) => !rec.includes(i));
+    const rec = this.recent.get(cat) ?? []; const queued = new Set(this.queue.flatMap((q) => q.parts.map((p) => p.clip)));
+    const idx = all.map((_, i) => i); let free = idx.filter((i) => !rec.includes(i) && !queued.has(all[i]));
+    if (!free.length) free = idx.filter((i) => !rec.includes(i));
     const i = free[Math.floor(this.rand() * free.length)] ?? 0;
-    rec.push(i); while (rec.length > keep) rec.shift(); this.recent.set(cat, rec);
+    this.origin.set(all[i], [cat, i]);
     return all[i];
+  }
+  private heard(cat: string, i: number) {
+    const all = this.bank.lines(cat); const rec = (this.recent.get(cat) ?? []).filter((j) => j !== i); const keep = Math.min(all.length - 1, 3);
+    rec.push(i); while (rec.length > keep) rec.shift(); this.recent.set(cat, rec);
   }
   /** Not more often than every `sec` seconds (true: go ahead, and start the clock again). */
   private ready(key: string, sec: number) {
@@ -277,7 +287,9 @@ export class CommentaryDirector {
       this.lateSaid = true; this.say([this.pick('late')], P.minor, 3);
     }
     // the lulls: the two of them talking about the game
-    if (!this.talking && !this.queue.length && this.t - this.lastSpoke > 0.8 && this.t - this.lastLine > 11 + this.rand() * 8 && this.t - this.lastExchange > 26) this.exchange();
+    // (futsal never stops for long: a shorter lull will do there, or the two would hardly talk to each other)
+    const fut = this.m.pitch.futsal;
+    if (!this.talking && !this.queue.length && this.t - this.lastSpoke > 0.8 && this.t - this.lastLine > (fut ? 6 + this.rand() * 5 : 11 + this.rand() * 8) && this.t - this.lastExchange > (fut ? 20 : 26)) this.exchange();
   }
 
   private exchange() {
