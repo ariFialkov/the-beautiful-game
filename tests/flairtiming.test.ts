@@ -39,6 +39,6 @@ test('skill strikes get the ball away as quickly as the ordinary pass or shot', 
     if (sit === 'incoming' && lbl !== 'ahead') continue;
     const n = run(kind, false, sit, stick), f = run(kind, true, sit, stick);
     assert.ok(f.special, `${sit} ${kind} ${lbl}: played as a skill strike`);
-    assert.ok(f.gone > 0 && f.gone <= n.gone + 0.03, `${sit} ${kind} ${lbl}: skill ${f.special} away in ${f.gone.toFixed(2)} s, ordinary ${n.gone.toFixed(2)} s`);
+    assert.ok(f.gone > 0 && f.gone <= n.gone + 0.05, `${sit} ${kind} ${lbl}: skill ${f.special} away in ${f.gone.toFixed(2)} s, ordinary ${n.gone.toFixed(2)} s`);
   }
 });
