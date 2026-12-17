@@ -34,7 +34,7 @@ const orig = (Motion.prototype as any).solve;
   hinge(q[B.shinL], 0, 2.6, 'knee'); hinge(q[B.shinR], 0, 2.6, 'knee');
   hinge(q[B.foreL], -2.6, 0, 'elbow'); hinge(q[B.foreR], -2.6, 0, 'elbow');
   cone(q[B.thighL], 1, { f: 2.2, o: 1.0, b: 0.65, i: 0.45 }, 'hip'); cone(q[B.thighR], -1, { f: 2.2, o: 1.0, b: 0.65, i: 0.45 }, 'hip');
-  cone(q[B.armL], 1, { f: 3.1, o: 3.1, b: 1.2, i: 1.0, free: 1.75 }, 'shoulder'); cone(q[B.armR], -1, { f: 3.1, o: 3.1, b: 1.2, i: 1.0, free: 1.75 }, 'shoulder');
+  cone(q[B.armL], 1, { f: 3.1, o: 3.1, b: 1.2, i: 1.2, free: 1.25 }, 'shoulder'); cone(q[B.armR], -1, { f: 3.1, o: 3.1, b: 1.2, i: 1.2, free: 1.25 }, 'shoulder');
   let sp = 0; for (const i of [B.spine1, B.spine2, B.chest]) sp += 2 * Math.acos(Math.min(1, Math.abs(q[i].w)));
   add('spine total', sp, sp < 1.4);
   const nk = 2 * Math.acos(Math.min(1, Math.abs(q[B.neck].w))) + 2 * Math.acos(Math.min(1, Math.abs(q[B.head].w)));

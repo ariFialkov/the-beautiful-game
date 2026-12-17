@@ -327,6 +327,9 @@ test('still level late in extra time: both defences shut up shop and the shootou
 });
 
 test('11-a-side: level after 90 minutes, golden-goal extra time decides it (the first goal wins), penalties only if it never comes', () => {
+  // (seeded: the play is the AI's, and now and then - about one run in twenty - a golden goal didn't come by chance)
+  const random = Math.random; let rs = 20261217; Math.random = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+  try {
   const seeds: Array<[MatchTier, string]> = [];
   for (const tier of ['otwin', 'loss'] as MatchTier[]) {
     let found = 0;
@@ -360,4 +363,5 @@ test('11-a-side: level after 90 minutes, golden-goal extra time decides it (the 
     const t = m.shootoutTally();
     assert.equal(t[0].scored > t[1].scored ? 'home' : 'away', script.overtime!.side, `${tier}: the golden goal's side won the shootout (${t[0].scored}-${t[1].scored})`);
   }
+  } finally { Math.random = random; }
 });

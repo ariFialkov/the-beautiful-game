@@ -1121,7 +1121,7 @@ const _hf = new THREE.Vector3(), _hu = new THREE.Vector3(), _cd = new THREE.Vect
 /** How far a limb can swing from hanging straight down (radians), forward, out to the side, back and across the body. */
 interface Cone { f: number; o: number; b: number; i: number; free?: number }
 const HIP: Cone = { f: 2.2, o: 1.0, b: 0.65, i: 0.45 };
-const SHOULDER: Cone = { f: 3.1, o: 3.1, b: 1.2, i: 1.0, free: 1.75 }; // (raised above the shoulder, an arm goes anywhere up there)
+const SHOULDER: Cone = { f: 3.1, o: 3.1, b: 1.2, i: 1.2, free: 1.25 }; // (raised to the shoulder, an arm goes anywhere up there - no band between where it's held and where it's free, so it can't jump across one)
 /** Keep a ball joint's bone (local -Y, in its parent's frame) inside its cone; `out` is +1 for the left side, -1 the right. */
 function coneClamp(q: THREE.Quaternion, out: number, c: Cone) {
   _cd.set(0, -1, 0).applyQuaternion(q); const th = Math.acos(clamp(-_cd.y, -1, 1)); if (c.free && th > c.free) return;
