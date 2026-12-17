@@ -160,6 +160,8 @@ export class Motion {
   private bob = 0; private crouch = 0;
   private caps: Capsule[] = []; private capsDirty = true;
   private T = newTargets();
+  /** When he last stopped (standing still, the idle comes in over a moment). */
+  private stillSince = 0;
   // scratch
   private q1 = new THREE.Quaternion(); private q2 = new THREE.Quaternion(); private q3 = new THREE.Quaternion(); private qw = new THREE.Quaternion();
   private e = new THREE.Euler(); private v1 = V(); private v2 = V(); private v3 = V(); private v4 = V(); private v5 = V(); private v6 = V(); private v7 = V();
@@ -377,8 +379,31 @@ export class Motion {
       // (arms carry their own weight: they trail the body's pitching, come away from it in a cut, out wide after a knock)
       ar.x += clamp(-this.sw.vp * 0.09, -0.35, 0.35); ar.z += sg * (Math.abs(this.sw.r) * 0.6 + this.brace * 0.55); ar.elbow += this.brace * 0.3;
       ar.ik = null; ar.ikW = 0; ar.pole = null; ar.stretch = false;
-      if (!this.gaitOn && st.swagger > 0.7 && !a.isGK && atype !== 'celebrate') { ar.x = 0.25; ar.z = sg * 0.75; ar.elbow = 1.7; } // hands on hips
     }
+    // Standing still (no step, nothing to do): relaxed and alive, never a mannequin. The weight shifts slowly from one
+    // leg to the other (the hips drop on the free side, the shoulders answer), the chest rises and falls, the arms hang
+    // a little away from him with a soft bend and drift with it, and the head looks about now and then. A player with
+    // swagger stands with his hands on his hips (put there: on the hips, elbows out and back).
+    if (!this.gaitOn && !act && sp < 0.3) {
+      const tt = this.time, seed = (a.index + a.team * 11) * 1.37; const idle = clamp((tt - this.stillSince) / 0.6, 0, 1);
+      const shift = Math.sin(tt * 0.55 + seed) * 0.7 + Math.sin(tt * 0.23 + seed * 2) * 0.3; // (-1 .. 1: which leg he's on)
+      const breath = Math.sin(tt * 1.7 + seed);
+      T.pelvis.x += shift * 0.022 * h * idle; T.pRoll += -shift * 0.045 * idle; T.sRoll += shift * 0.05 * idle;
+      T.sPitch += breath * 0.018 * idle; T.pelvis.y += (breath * 0.003 - 0.008) * h * idle;
+      this.headYaw += (Math.sin(tt * 0.31 + seed) * 0.45 + Math.sin(tt * 0.13 + seed * 3) * 0.25) * 0.02 * idle; // (a drift: the ball still pulls the eye back)
+      fwdOf(yaw, this.v1); leftOf(yaw, this.v2);
+      for (const s of ['L', 'R'] as Side[]) {
+        const ar = T.arm[s]; const sg = sideSign(s);
+        if (st.swagger > 0.7 && !a.isGK) {
+          const px = x + this.v2.x * T.pelvis.x + this.v1.x * T.pelvis.z, pz = z + this.v2.z * T.pelvis.x + this.v1.z * T.pelvis.z;
+          ar.ik = V().set(px + this.v2.x * sg * (this.body.hipHalf + 0.07 * h) + this.v1.x * 0.03 * h, T.pelvis.y + 0.04 * h, pz + this.v2.z * sg * (this.body.hipHalf + 0.07 * h) + this.v1.z * 0.03 * h);
+          ar.ikW = idle; ar.pole = V().copy(this.v2).multiplyScalar(sg).addScaledVector(this.v1, -0.7).normalize();
+        } else {
+          ar.x = lerp(ar.x, -0.06 + breath * 0.03 + shift * sg * 0.04, idle); ar.z = lerp(ar.z, sg * (0.17 + Math.max(0, shift * sg) * 0.04), idle);
+          ar.elbow = lerp(ar.elbow, 0.38 + breath * 0.04, idle); ar.y = lerp(ar.y, -sg * 0.12, idle);
+        }
+      }
+    } else this.stillSince = this.time;
     // a throw-in: holding the ball up behind the head in both hands
     if (a.throwHold && atype !== 'kick') {
       for (const s of ['L', 'R'] as Side[]) { const ar = T.arm[s]; ar.x = -2.75; ar.z = sideSign(s) * 0.3; ar.y = 0; ar.elbow = 1.95; ar.ik = null; ar.ikW = 0; }
@@ -980,10 +1005,13 @@ export class Motion {
     }
     rig.fk(p, 0, 0);
     // spine and head by angle
+    // (within what a back and a neck do: bent forward further than back, turned and tipped only so far)
+    const sP = clamp(T.sPitch, -0.6, 1.1), sY = clamp(T.sYaw, -0.8, 0.8), sR = clamp(T.sRoll, -0.55, 0.55);
+    const hP = clamp(T.headPitch, -0.75, 0.8), hY = clamp(T.headYaw, -1.2, 1.2);
     const sp = [0.25, 0.35, 0.4];
-    for (let i = 0; i < 3; i++) p.q[B.spine1 + i].setFromEuler(this.e.set(T.sPitch * sp[i], T.sYaw * sp[i], T.sRoll * sp[i], 'YXZ'));
-    p.q[B.neck].setFromEuler(this.e.set(T.headPitch * 0.4, T.headYaw * 0.4, 0, 'YXZ'));
-    p.q[B.head].setFromEuler(this.e.set(T.headPitch * 0.6, T.headYaw * 0.6, 0, 'YXZ'));
+    for (let i = 0; i < 3; i++) p.q[B.spine1 + i].setFromEuler(this.e.set(sP * sp[i], sY * sp[i], sR * sp[i], 'YXZ'));
+    p.q[B.neck].setFromEuler(this.e.set(hP * 0.4, hY * 0.4, 0, 'YXZ'));
+    p.q[B.head].setFromEuler(this.e.set(hP * 0.6, hY * 0.6, 0, 'YXZ'));
     if (lim) for (let i = B.spine1; i <= B.head; i++) limit(i);
     rig.fk(p, 1, 5);
     // arms by angle (FK), then IK overrides
@@ -991,7 +1019,7 @@ export class Motion {
       const L = s === 'L'; const ar = T.arm[s];
       p.q[L ? B.clavL : B.clavR].setFromEuler(this.e.set(0, 0, sideSign(s) * clamp(-ar.x, -0.6, 0.6) * 0.08, 'XYZ'));
       p.q[L ? B.armL : B.armR].setFromEuler(this.e.set(ar.x, ar.y, ar.z, 'XZY'));
-      p.q[L ? B.foreL : B.foreR].setFromEuler(this.e.set(-ar.elbow, 0, 0, 'XYZ'));
+      p.q[L ? B.foreL : B.foreR].setFromEuler(this.e.set(-clamp(ar.elbow, 0, 2.5), 0, 0, 'XYZ')); // (an elbow folds one way, and so far)
       p.q[L ? B.handL : B.handR].identity();
     }
     rig.fk(p, 6, 13);
@@ -1010,12 +1038,15 @@ export class Motion {
       const fkHand = rig.pos(L ? B.handL : B.handR, this.v5); this.end.lerpVectors(fkHand, this.end, ar.ikW);
       // (the upper arm faces the way the elbow folds - away from where the elbow points - and the forearm turns on that
       // same hinge, as it does when the arms are swung by angle: no twist appears or vanishes when the reach comes in)
-      aimRotation(this.v6.subVectors(this.mid, sh), this.v7.copy(this.pole).negate(), this.q1);
+      this.v7.copy(this.pole).negate(); hingeFront(this.v6.subVectors(this.mid, sh), this.v4.subVectors(this.end, this.mid), this.v7, 1);
+      aimRotation(this.v6.subVectors(this.mid, sh), this.v7, this.q1);
       hingeRotation(this.q1, this.v6.subVectors(this.end, this.mid), this.q2);
       rig.rot(clav, this.qw);
       p.q[arm].copy(this.qw.invert()).multiply(this.q1);
       p.q[fore].copy(this.q1.invert()).multiply(this.q2);
     }
+    // (whatever the arms were asked for, a shoulder and an elbow only go where they go)
+    for (const s of ['L', 'R'] as Side[]) { const L = s === 'L'; coneClamp(p.q[L ? B.armL : B.armR], L ? 1 : -1, SHOULDER); hingeClamp(p.q[L ? B.foreL : B.foreR], -2.5, 0); }
     if (lim) for (let i = B.clavL; i <= B.handR; i++) limit(i);
     rig.fk(p, 6, 13);
     // legs by IK to the foot targets
@@ -1060,10 +1091,12 @@ export class Motion {
         }
         this.pole.subVectors(this.mid, hip).cross(axis).normalize(); // (the kneecap: square to the thigh, on the hinge)
       }
+      hingeFront(this.v4.subVectors(this.mid, hip), this.v6.subVectors(this.end, this.mid), this.pole, -1);
       aimRotation(this.v4.subVectors(this.mid, hip), this.pole, this.q1);   // thigh world
       hingeRotation(this.q1, this.v4.subVectors(this.end, this.mid), this.q2); // shin world: it turns on the knee's hinge
       p.q[thigh].copy(this.qw.copy(pelvisRot).invert()).multiply(this.q1);
       p.q[shin].copy(this.qw.copy(this.q1).invert()).multiply(this.q2);
+      coneClamp(p.q[thigh], L ? 1 : -1, HIP); hingeClamp(p.q[shin], 0, 2.6); // (a hip and a knee only go where they go)
       // the foot: where it's asked to point, as far as an ankle goes from square to the shin
       const kneeYaw = pelYaw + turn; const fyaw = kneeYaw + clamp(angDiff(kneeYaw, ft.yaw), -0.7, 0.7);
       this.qw.setFromEuler(this.e.set(-ft.pitch, fyaw, ft.roll, 'YXZ')); // foot world, as asked
@@ -1074,6 +1107,8 @@ export class Motion {
       p.q[toe].setFromEuler(this.e.set(ft.toe, 0, 0, 'XYZ'));
     }
     if (lim) for (let i = B.thighL; i <= B.toeR; i++) limit(i, atype === 'kick' ? 1.35 : 1);
+    // (and after easing toward the new pose: the way between two good poses can pass outside a joint's range)
+    for (const s of ['L', 'R'] as Side[]) { const L = s === 'L'; coneClamp(p.q[L ? B.thighL : B.thighR], L ? 1 : -1, HIP); coneClamp(p.q[L ? B.armL : B.armR], L ? 1 : -1, SHOULDER); }
     this.shown.copy(p);
     rig.fk(p, 0, 21);
     this.capsDirty = true;
@@ -1082,6 +1117,41 @@ export class Motion {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+const _hf = new THREE.Vector3(), _hu = new THREE.Vector3(), _cd = new THREE.Vector3(), _cq = new THREE.Quaternion();
+/** How far a limb can swing from hanging straight down (radians), forward, out to the side, back and across the body. */
+interface Cone { f: number; o: number; b: number; i: number; free?: number }
+const HIP: Cone = { f: 2.2, o: 1.0, b: 0.65, i: 0.45 };
+const SHOULDER: Cone = { f: 3.1, o: 3.1, b: 1.2, i: 1.0, free: 1.75 }; // (raised above the shoulder, an arm goes anywhere up there)
+/** Keep a ball joint's bone (local -Y, in its parent's frame) inside its cone; `out` is +1 for the left side, -1 the right. */
+function coneClamp(q: THREE.Quaternion, out: number, c: Cone) {
+  _cd.set(0, -1, 0).applyQuaternion(q); const th = Math.acos(clamp(-_cd.y, -1, 1)); if (c.free && th > c.free) return;
+  const L = Math.hypot(_cd.x, _cd.z); if (L < 1e-6) return;
+  const cf = _cd.z / L, co = _cd.x * out / L;
+  const mx = cf * cf * (cf > 0 ? c.f : c.b) + co * co * (co > 0 ? c.o : c.i);
+  if (th <= mx) return;
+  const want = _hf.set(Math.sin(mx) * _cd.x / L, -Math.cos(mx), Math.sin(mx) * _cd.z / L);
+  q.premultiply(_cq.setFromUnitVectors(_cd.normalize(), want));
+}
+/** A hinge (knee, elbow): a turn about its own X axis only, between `lo` and `hi`. */
+function hingeClamp(q: THREE.Quaternion, lo: number, hi: number) {
+  const w = q.w < 0 ? -1 : 1; const ang = 2 * Math.atan2(q.x * w, Math.abs(q.w));
+  const a = clamp(ang, lo, hi); q.set(Math.sin(a / 2), 0, 0, Math.cos(a / 2));
+}
+/** A knee or an elbow is a hinge: the upper bone's front is set from where the lower bone really goes (`sign` -1: the
+ *  shin folds behind the thigh; +1: the forearm folds in front of the upper arm), so the joint only folds, never bends
+ *  sideways. `front` (the pole) comes in as the preferred front and is overwritten. Near straight, or asked to bend the
+ *  wrong way, the pole stands. */
+function hingeFront(upper: THREE.Vector3, lower: THREE.Vector3, front: THREE.Vector3, sign: number) {
+  _hu.copy(upper).normalize(); _hf.copy(lower).addScaledVector(_hu, -lower.dot(_hu)).multiplyScalar(sign); // (the knee's front is opposite where the shin folds; the elbow's, where the forearm does)
+  const l = _hf.length(); const bend = l / Math.max(1e-6, lower.length()); // (the sine of how far it's folded)
+  if (bend < 0.03) return;
+  _hf.divideScalar(l); const pf = front.clone().addScaledVector(_hu, -front.dot(_hu)); const pl = pf.length();
+  if (sign < 0 && pl > 1e-4 && _hf.dot(pf) <= 0) return; // (a knee: never turned round to bend the other way; an arm turns at the shoulder to suit)
+  // (nearly straight, which way the tiny fold points says little: the planned front holds, and the real fold takes over
+  // as it bends - so the bone never swings round between one frame and the next)
+  const w = clamp((bend - 0.03) / 0.3, 0, 1);
+  if (pl > 1e-4) front.copy(pf.multiplyScalar(1 / pl)).multiplyScalar(1 - w).addScaledVector(_hf, w).normalize(); else front.copy(_hf);
+}
 const _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3(), _hm = new THREE.Matrix4();
 /** World rotation of the lower bone of a hinge joint (knee, elbow): along `dir`, turning on the upper bone's own side
  *  axis - so its "front" is wherever the hinge has carried it (a foot hangs toes-down behind a folded knee). */
@@ -1096,7 +1166,7 @@ function hingeRotation(upper: THREE.Quaternion, dir: THREE.Vector3, out: THREE.Q
 const JOINT_SPEED: number[] = (() => {
   const w: number[] = [];
   w[B.pelvis] = 11; w[B.spine1] = w[B.spine2] = w[B.chest] = 8; w[B.neck] = w[B.head] = 6.5;
-  for (const [c, a, f, hd] of [[B.clavL, B.armL, B.foreL, B.handL], [B.clavR, B.armR, B.foreR, B.handR]]) { w[c] = 10; w[a] = 22; w[f] = 28; w[hd] = 30; }
+  for (const [c, a, f, hd] of [[B.clavL, B.armL, B.foreL, B.handL], [B.clavR, B.armR, B.foreR, B.handR]]) { w[c] = 10; w[a] = 18; w[f] = 18; w[hd] = 20; } // (an arm swings fast, but a snap of the elbow from one shape to another reads as a glitch)
   for (const [t, sh, f, to] of [[B.thighL, B.shinL, B.footL, B.toeL], [B.thighR, B.shinR, B.footR, B.toeR]]) { w[t] = 20; w[sh] = 32; w[f] = 28; w[to] = 30; }
   return w;
 })();

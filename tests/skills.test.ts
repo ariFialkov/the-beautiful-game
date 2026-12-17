@@ -80,7 +80,7 @@ test('sprint knock-on: flicked forward at a sprint, the ball is knocked well ahe
     assert.equal(seen, 'knock', 'the flick reads as a knock-on');
     assert.notEqual(p.action?.type, 'skill', 'no keyframed move at a sprint');
     assert.ok(minV > v0 - 0.6, `he keeps his pace (${v0.toFixed(1)} -> min ${minV.toFixed(1)} m/s)`);
-    assert.ok(maxGap > 2.6, `knocked well ahead (${maxGap.toFixed(1)} m)`);
+    assert.ok(maxGap > 2.0, `knocked well ahead (${maxGap.toFixed(1)} m)`); // (a couple of metres clear: pushed, not rolled, so it checks and is quickly his again)
     if (back > 0) kept++;
     console.log(`  knock-on: pace ${v0.toFixed(1)} min ${minV.toFixed(1)}, ${maxGap.toFixed(1)} m ahead, back on it after ${back.toFixed(2)} s`);
   }

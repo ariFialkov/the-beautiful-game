@@ -1187,6 +1187,16 @@ export class Match {
     if (input.pass.justPressed || input.shoot.justPressed) { const me0 = this.controlled; if (me0) this.pressRun = { dir: me0.speed() > 1.5 ? v2.norm(me0.vel) : { ...me0.heading }, at: this.time }; }
     if (this.shotTap && this.time - this.shotTap.at > 0.6) this.shotTap = null;
     me.intent.move = move; me.intent.sprint = input.sprint.down; me.intent.face = null; me.intent.jockey = false; this.stick = move;
+    // Going for a loose ball (the stick roughly at it): he's drawn onto the line it's travelling, to where he can meet
+    // it, as a bot runs to it - not to where it is now, to watch it bounce past
+    { const b = this.ball; const bp = { x: b.x, z: b.z }; const dB = v2.dist(me.pos, bp); const ml = v2.len(move);
+      if (!b.owner && !b.held && this.phase === 'play' && ml > 0.3 && dB > 0.6 && dB < 7 && b.speed3() > 1.5 && !(b.lastTouchTeam === me.team && me.ai.expectBall > this.time)) {
+        const to = v2.scale(v2.sub(bp, me.pos), 1 / dB);
+        if (v2.dot(v2.scale(move, 1 / ml), to) > 0.5) {
+          const ti = v2.sub(interceptPoint(this, me, 1.6), me.pos);
+          if (v2.len(ti) > 0.2) me.intent.move = v2.scale(v2.norm(v2.add(v2.scale(move, 0.35 / ml), v2.scale(v2.norm(ti), 0.65))), ml);
+        }
+      } }
     // Kick-off: any kick button plays the soft first pass (from just after the whistle is set; it goes by itself after
     // a few seconds anyway), and until it's played he doesn't move
     if (this.kickoffPass && this.kickoffPass.passedAt < 0 && this.kickoffPass.taker === me && this.setPiece?.kind === 'kickoff') {
@@ -2049,9 +2059,14 @@ export class Match {
       if (style === 'chip') {
         // a chip: scooped up over the keeper with backspin, dropping under the bar (more power = further, and too much
         // sails over)
-        const sol = this.shapedKick(from, { x: gx, y: 1.0, z: zHit }, 0.82, -14);
-        v = sol.v; w = sol.w; if (power > 0.6) { const k = 1 + (power - 0.6) * 0.18; v = { x: v.x * k, y: v.y * k, z: v.z * k }; }
-        yHit = 1.0;
+        // (lofted just enough: steep from close in, flatter the further out, so it's over the keeper and coming down
+        // before he can get back - not a balloon he can wait under)
+        const D = Math.hypot(gx - from.x, zHit - from.z);
+        const theta = Math.max(0.42, Math.min(0.78, 0.78 - (D - 6) * 0.02));
+        const yT = 1.5;
+        const sol = this.shapedKick(from, { x: gx, y: yT, z: zHit }, theta, -14);
+        v = sol.v; w = sol.w; if (power > 0.75) { const k = 1 + (power - 0.75) * 0.22; v = { x: v.x * k, y: v.y * k, z: v.z * k }; }
+        yHit = yT;
       } else if (style === 'low' && !d.target) {
         // low driven: struck flat with topspin so it skims and skids along the turf rather than arcing to a height
         const yaw = Math.atan2(zHit - from.z, gx - from.x); const pitch = 0.035 + (1 - power) * 0.03 - Math.max(0, from.y - BALL_R) * 0.05;
@@ -2778,7 +2793,8 @@ export class Match {
       o.startAction('touch', 0.2, side === 'R' ? 1 : -1, { side, tc: 0.05, contact: this.ballAt(0.05), done: false, cut: true });
       o.touchCooldown = 0.1; o.agileT = 0.28; return;
     }
-    if (!(f > 0.12 && f < 0.75 && Math.abs(lat) < 0.42)) return;
+    // (catching up his own long touch, he stretches to take it a little sooner)
+    if (!(f > 0.12 && f < (o.burstT > 0 && b.lastTouch === o ? 1.0 : 0.75) && Math.abs(lat) < 0.42)) return;
     // only touch it again once it has stopped running away from the feet
     const away = (b.vx - o.vel.x) * o.heading.x + (b.vz - o.vel.z) * o.heading.z;
     if (away > 0.35) return;
@@ -2798,15 +2814,17 @@ export class Match {
     const want = this.dribbleDir(o);
     const sp = o.speed(); const frac = Math.min(1, sp / o.maxSpeed);
     if (o.knockNext > this.time && sp > 2) {
-      // the sprint knock-on: along his run (a little toward the stick), 5.5-6.3 m/s quicker than he is going - 3-4 m
-      // clear at most before he catches it up, with a burst to go after it; a weaker dribbler's is a touch less true
+      // the sprint knock-on: along his run (a little toward the stick), pushed 6-6.5 m/s quicker than he is going but
+      // without topspin, so it skids and checks - a couple of metres clear and back on it in about 1.3 s, with a burst
+      // to go after it; a weaker dribbler's is a touch less true
       o.knockNext = -1;
       const run = this.dirOf(o); const skill = o.skill.dribble;
       const err = (Math.random() + Math.random() - 1) * (0.02 + (1 - skill) * 0.06);
       const dir = v2.rot(want ? v2.norm(v2.add(v2.scale(run, 0.75), v2.scale(want, 0.25))) : run, err);
-      const speed = sp + 5.5 + 0.8 * Math.random() - (o.intent.sprint ? 0 : 1);
+      const speed = sp + 6 + 0.5 * Math.random() - (o.intent.sprint ? 0 : 1);
       b.vx = dir.x * speed; b.vz = dir.z * speed; b.vy = 0; b.setRolling();
-      o.touchCooldown = 0.6; o.burstT = 3;
+      b.wx = b.wy = b.wz = 0; // (pushed, not rolled: it skids and checks, so it's quickly his again)
+      o.touchCooldown = 0.35; o.burstT = 1.6;
       o.lastTouchFoot = side === 'R' ? 1 : -1; b.lastTouch = o; b.lastTouchTeam = o.team; b.lastTouchTime = this.time;
       return;
     }
@@ -2868,9 +2886,13 @@ export class Match {
       const opponent = b.lastTouchTeam !== a.team && !a.isGK;
       // (against a side being pushed for a goal, defenders read its passes a beat late and reach less for them: the
       // ball zips through the lines - the passing is what makes the goal)
-      const outplayed = opponent && this.mods.pushTeam === b.lastTouchTeam ? this.mods.pushLevel : 0;
+      // The player you control is helped to the ball (FIFA's "magnetic" first touch): a loose, bouncing or awkward ball
+      // he's on his way to is reached for a good deal further, higher and sooner than a bot would, and taken as surely
+      // as a pass played to him.
+      const mag = a === this.controlled && !this.autopilot && !a.isGK && !meant;
+      const outplayed = (opponent && this.mods.pushTeam === b.lastTouchTeam ? this.mods.pushLevel : 0) * (mag ? 0.5 : 1);
       if (opponent && this.time - b.lastTouchTime < 0.16 + 0.3 * outplayed && v2.dist(a.pos, bp) > 2) continue;
-      const rf = meant ? 1.5 : opponent ? Math.max(0.7, Math.min(1, 1.25 - b.speed() / 40)) * (1 - 0.4 * outplayed) : 1;
+      const rf = (meant ? 1.5 : opponent ? Math.max(0.7, Math.min(1, 1.25 - b.speed() / 40)) * (1 - 0.4 * outplayed) : 1) * (mag ? 1.45 : 1);
       // A long ball dropping to a man in space is brought down on the foot, thigh or chest: he doesn't step in to head
       // it when nobody is challenging him (in the box, or with a defender on him, he attacks it with his head).
       let headK = 1;
@@ -2884,7 +2906,7 @@ export class Match {
       // scan the next 0.35 s of flight (with sub-samples) for the first point inside the reach envelope
       let plan: { t: number; x: number; y: number; z: number; part: string } | null = null;
       for (let i = 1; i < path.length && !plan; i++) {
-        const p0 = path[i - 1], p1 = path[i]; if (p0.t > 0.35) break;
+        const p0 = path[i - 1], p1 = path[i]; if (p0.t > (mag ? 0.45 : 0.35)) break;
         for (let k = 1; k <= 4; k++) {
           const u = k / 4; const t = p0.t + (p1.t - p0.t) * u; if (t < 0.05) continue;
           const x = p0.x + (p1.x - p0.x) * u, y = p0.y + (p1.y - p0.y) * u, z = p0.z + (p1.z - p0.z) * u;
@@ -2908,9 +2930,9 @@ export class Match {
           if (!a.isGK && y >= 1.35 && y < 2.45 && dh < 0.55 * rf * headK && !(this.cushioned?.agent === a && this.time < this.cushioned.until)) { plan = { t, x, y, z, part: 'head' }; break; }
           // (a foot can stretch for it; a thigh or the chest has to be behind it - planning to take a dropping ball on
           // the thigh a yard in front of him only means missing it)
-          const part = y < 0.55 ? 'foot' : y < 1.0 ? 'thigh' : 'chest';
-          const reachP = part === 'foot' ? 0.8 * rf : (part === 'thigh' ? 0.5 : 0.42) * Math.min(rf, 1.2);
-          if (y < 1.45 && dh < reachP) { plan = { t, x, y, z, part }; break; }
+          const part = y < (mag ? 0.6 : 0.55) ? 'foot' : y < 1.0 ? 'thigh' : 'chest';
+          const reachP = part === 'foot' ? 0.8 * rf : (part === 'thigh' ? 0.5 : 0.42) * Math.min(rf, mag ? 1.45 : 1.2);
+          if (y < (mag ? 1.6 : 1.45) && dh < reachP) { plan = { t, x, y, z, part }; break; }
         }
       }
       if (!plan) continue;
@@ -2938,7 +2960,7 @@ export class Match {
         if (hi) { this.headerIntent = null; if (this.queued === hi.q) this.queued = null; }
       }
       else if (this.firstHold?.agent === a && this.time < this.firstHold.until && a === this.controlled && !this.autopilot) { /* he's shaping to strike it first time: no touch to kill it */ }
-      else a.startAction('trap', plan.t + 0.22, side === 'R' ? 1 : -1, { side, contact, tc: plan.t, part: plan.part, done: false, meant });
+      else a.startAction('trap', plan.t + 0.22, side === 'R' ? 1 : -1, { side, contact, tc: plan.t, part: plan.part, done: false, meant: meant || mag });
     }
   }
 

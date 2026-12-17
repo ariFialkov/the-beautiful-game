@@ -180,7 +180,7 @@ export class Agent {
       const tired = this.fatigue();
       let top = this.maxSpeed * speedMul * (this.intent.sprint || this.intent.boost ? 1 - 0.14 * tired : 0.7 * (1 - 0.06 * tired));
       if (this.hasBall) top *= 0.93;
-      if (this.burstT > 0 && (this.intent.sprint || this.intent.boost)) top *= 1.05; // (after a knock-on: away after it)
+      if (this.burstT > 0 && (this.intent.sprint || this.intent.boost)) top *= 1.12; // (after a knock-on: away after it)
       if (this.intent.jockey) top = Math.min(top, 3.4);
       if (act?.type === 'kick') top *= 0.45;
       if (this.stunned > 0) top *= 0.3;
