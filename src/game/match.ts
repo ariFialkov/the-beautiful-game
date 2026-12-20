@@ -369,7 +369,8 @@ export class Match {
       if (m.isGK && (!dir || ang > 0.35)) continue; // (back to the keeper only when you aim at him)
       let marked = 6; for (const o of opp) marked = Math.min(marked, v2.dist(o.pos, m.pos));
       const want = power === undefined ? null : long ? 12 + (R - 12) * power : 4 + 14 * power;
-      const s = -ang * 2 + marked * 0.09 - (want === null ? dist * (long ? -0.02 : 0.035) : Math.abs(dist - want) * 0.07)
+      // (the power, as with passes: how far off what it asks for, as a share of it)
+      const s = -ang * 2.5 + marked * 0.09 - (want === null ? dist * (long ? -0.02 : 0.035) : Math.min(3, Math.abs(dist - want) / (3 + 0.35 * want)) * 1.1)
         + (dir ? 0 : (m.pos.x - a.pos.x) * t.attackDir * 0.012) + (this.throwPlan?.offers.has(m) ? 0.25 : 0);
       cands.push({ m, ang, s });
     }
@@ -732,7 +733,7 @@ export class Match {
         if (this.phase === 'restart' && !this.restartClear()) this.phaseTimer = STEP; // wait for the opponents to retreat
         else if (this.phase === 'kickoff' || this.phase === 'restart') { this.phase = 'play'; if (this.setPiece) this.giveControl(this.setPiece.taker); }
         else if (this.phase === 'dead') { const r = this.pendingRestart; this.pendingRestart = null; r?.(); }
-        else if (this.phase === 'goal') { if (this.overtime || (this.extraTime && !this.level())) this.fullTime(); else this.kickoff(this.lastConceded); } // golden goal
+        else if (this.phase === 'goal') { if (this.lastPlay) this.lastPlay.done = true; if (this.overtime || (this.extraTime && !this.level())) this.fullTime(); else this.kickoff(this.lastConceded); } // golden goal (a goal in the last play: the whistle at the kick-off)
         else if (this.phase === 'halftime') { if (this.extraTime) this.kickoff(this.firstKickoff); else { this.half = 2; this.kickoff(this.firstKickoff === 0 ? 1 : 0); } }
       }
     }
@@ -950,18 +951,39 @@ export class Match {
     }
   }
 
+  /** Time's up, but the whistle waits for the last play: the side on the ball when the added time ran out (or with a
+   *  set piece to take) keeps it until an opponent actually has it - he controls it, the keeper gathers it, or the
+   *  other side is given the restart (a goal kick, a throw, a free kick, the kick-off after a goal). A touch, a block or
+   *  a clearance that nobody brings under control doesn't end it; a corner, free kick or penalty is played out, and a
+   *  goal ends it. A side that just keeps the ball gets `LAST_PLAY_MAX` of the match's length (about half a minute of
+   *  a full match) before the referee loses patience. */
+  lastPlay: { team: number; at: number; done: boolean } | null = null;
+  static LAST_PLAY_MAX = 0.09;
+  private lastPlayOver(): boolean {
+    const lp = this.lastPlay ?? (this.lastPlay = { team: this.possessionTeam, at: this.time, done: false });
+    if (lp.team < 0 || this.possessionTeam !== lp.team || this.time - lp.at > Math.max(8, Match.LAST_PLAY_MAX * this.opts.durationSec)) lp.done = true;
+    return lp.done;
+  }
+  /** The whistle goes with a set piece pending (the other side's restart): nothing of it carries over the break. */
+  private clearRestart() {
+    this.pendingRestart = null; this.freeKick = null; this.corner = null; this.throwPlan = null; this.kickoffPass = null; this.advantage = null;
+    if (!this.shootout) this.penalty = null;
+    for (const a of this.agents) { a.pendingKick = null; if (a.action?.type === 'kick') a.action = null; }
+  }
+
   private updateClockPhases() {
-    if (this.phase !== 'play' && this.phase !== 'restart' && this.phase !== 'dead') return;
+    if (this.phase !== 'play' && this.phase !== 'restart' && this.phase !== 'dead' && !(this.lastPlay && this.phase === 'kickoff')) return;
     if (this.shootout) return;
     const f = this.frac;
     const pending = this.director ? !this.director.done : false;
     const perMin = 1 / this.opts.clockMinutes;
-    if (this.half === 1 && f >= 0.5 && this.phase === 'play') {
-      // the board goes up: a minute or three (one more if an attack is building), and the half ends once they're played -
-      // or a moment later if a move is still on
+    if (this.half === 1 && f >= 0.5 && (this.phase === 'play' || this.added[0] >= 0)) {
+      // the board goes up: a minute or three (one more if an attack is building), and the half ends once they're played
+      // and the side on the ball has lost it (the last play) - or a moment later if a forced goal is still on
       if (this.added[0] < 0) { this.added[0] = 1 + Math.floor(Math.random() * (this.pitch.futsal ? 2 : 3)) + (this.director?.pushing ? 1 : 0); this.emit({ type: 'addedTime', half: 1, minutes: this.added[0] }); }
       const end = 0.5 + this.added[0] * perMin;
-      if (f >= end && (!this.director?.pushing || f >= end + 1.5 * perMin)) {
+      if (f >= end && this.lastPlayOver() && (!this.director?.pushing || f >= end + 1.5 * perMin)) {
+        this.clearRestart(); this.lastPlay = null;
         this.phase = 'halftime'; this.phaseTimer = 3; this.setPiece = null;
         for (const t of this.teams) t.attackDir = (t.attackDir === 1 ? -1 : 1);
         this.ball.owner = null; this.ball.held = false; for (const a of this.agents) a.energy = Math.min(1, a.energy + 0.15); this.emit({ type: 'halftime' }); this.stoppage = false; return; // (a breather at the break)
@@ -981,8 +1003,8 @@ export class Match {
       // and it goes to penalties.
       const et = this.extraTime; const owed = this.level() && (this.needsWinner() || this.director?.goldenGoalSide != null);
       if (this.director) this.director.locked = owed && f >= et.end - 6 * perMin;
-      if (f >= et.end && this.phase === 'play') {
-        if (this.director) this.director.locked = false;
+      if (f >= et.end && this.lastPlayOver()) {
+        if (this.director) this.director.locked = false; this.clearRestart();
         if (owed) this.startShootout();
         else if (!this.director || this.director.inRange()) this.fullTime();
         else this.awardRemaining();
@@ -994,10 +1016,11 @@ export class Match {
       // the result is still open, extra time (sudden death in futsal)
       if (this.added[1] < 0) { this.added[1] = this.pitch.futsal ? 1 + Math.floor(Math.random() * 2) + (pending ? 1 : 0) : Math.min(6, 2 + Math.floor(Math.random() * 4) + (pending ? 1 : 0)); this.emit({ type: 'addedTime', half: 2, minutes: this.added[1] }); }
       this.stoppage = true;
-      if (f >= 1 + this.added[1] * perMin && this.phase === 'play') {
+      if (f >= 1 + this.added[1] * perMin && this.lastPlayOver()) {
         const ot = this.opts.script?.overtime;
-        if (ot && this.level()) { if (this.pitch.futsal) this.startOvertime(ot); else this.startExtraTime(ot); return; }
-        if (!this.director || this.director.inRange()) { this.fullTime(); return; }
+        if (ot && this.level()) { this.clearRestart(); if (this.pitch.futsal) this.startOvertime(ot); else this.startExtraTime(ot); return; }
+        if (!this.director || this.director.inRange()) { this.clearRestart(); this.fullTime(); return; }
+        if (this.phase !== 'play') return; // (playing on for the result: the rest waits for the ball to be in play)
         // level and the result needs a winner: extra time. Anything else (a goal still owed either way) plays on a little
         // longer, as referees do, and goes to extra time if that makes it level - the failsafe only as a last resort
         if (this.level() && this.needsWinner()) { this.unresolved(); return; }
@@ -1026,7 +1049,7 @@ export class Match {
    *  golden goal (`ot`) belongs to its side and comes around its time; otherwise it's the side the result needs. */
   private startExtraTime(ot: { side: 'home' | 'away'; at: number } | null) {
     const perMin = 1 / this.opts.clockMinutes;
-    this.extraTime = { start: this.frac, end: this.frac + 30 * perMin }; this.stoppage = false;
+    this.extraTime = { start: this.frac, end: this.frac + 30 * perMin }; this.stoppage = false; this.lastPlay = null;
     this.phase = 'halftime'; this.phaseTimer = 3; this.setPiece = null; this.ball.owner = null; this.ball.held = false;
     for (const a of this.agents) a.energy = Math.min(1, a.energy + 0.08);
     if (ot) this.director?.startOvertime(ot.side === 'home' ? 0 : 1, (this.clock + ot.at) / this.opts.durationSec);
@@ -1110,7 +1133,7 @@ export class Match {
 
   /** Level after regulation (futsal): sudden death, starting 3v3; the golden goal is now the director's next event. */
   private startOvertime(ot: { side: 'home' | 'away'; at: number }) {
-    this.overtime = { start: this.clock, size: 4, at: ot.at }; this.stoppage = false;
+    this.overtime = { start: this.clock, size: 4, at: ot.at }; this.stoppage = false; this.lastPlay = null;
     this.director?.startOvertime(ot.side === 'home' ? 0 : 1, (this.clock + ot.at) / this.opts.durationSec);
     this.shrinkTo(3);
     this.kickoff(this.firstKickoff);
@@ -1780,10 +1803,12 @@ export class Match {
    *  similar angles, nearer, unmarked players with a clear lane win. Through balls judge the angle to the space the
    *  runner is heading for; crosses favour players in the box. Beyond ~55° off (45° for lofted balls) there is no target
    *  and the ball goes into space. */
-  /** Who a pass is for. The stick decides: the team-mate nearest the line you're aiming along (at him, or at where
-   *  he's going) is the one - nothing outvotes a clear aim. Only between men on much the same line (within a few
-   *  degrees of the best; wider on a keyboard, whose eight directions are coarse) do the power bar (near or far), how
-   *  open each is and the passing lane pick. The cone is wide, so a rough aim still finds someone. */
+  /** Who a pass is for. The stick and the power bar decide together. The stick names the line: a team-mate well off
+   *  it (more than about 11 degrees further off than the best-aimed man; wider on a keyboard, whose eight directions
+   *  are coarse) is never the one. Between the men on that line the power says how far you meant it: a short ball on a
+   *  line that also runs on to a man 30 m away is for the near man, a full-power one for the far man - an aim a few
+   *  degrees out doesn't send a tap to someone three times as far away. Then how open each man is and the passing lane
+   *  (a long ball through traffic is a risk a short one isn't). The cone is wide, so a rough aim still finds someone. */
   pickPassTarget(a: Agent, dir: V2, through: boolean, lofted = false, power?: number): Agent | null {
     const t = this.teams[a.team]; const opp = this.opponentsOf(a.team).agents;
     const L = this.pitch.length; const human = a === this.controlled;
@@ -1804,16 +1829,19 @@ export class Match {
       let lane = 1;
       if (!lofted) for (const o of opp) { const r = v2.sub(o.pos, a.pos); const along = v2.dot(r, d) / dist; if (along < 0.5 || along > dist - 0.5) continue; const perp = Math.abs(r.x * d.z - r.z * d.x) / dist; lane = Math.min(lane, Math.max(0, (perp - 0.6) / 1.6)); }
       const inBox = Math.abs(m.pos.x - t.attackDir * L / 2) < this.pitch.boxDepth && Math.abs(m.pos.z) < this.pitch.boxWidth / 2;
-      // between men on the same line: the power bar says how far (a harder ball finds the further man), then how
-      // open he is and whether the lane is clear
-      const depth = power === undefined ? 0 : through ? Math.abs(v2.dist(m.pos, a.pos) - (6 + 30 * power)) * 0.05 : lofted ? Math.abs(dist - (10 + 45 * power)) * 0.055 : Math.abs(dist - (4 + 34 * power)) * 0.055;
-      const sc = -ang * 2 - depth - (power === undefined ? dist * (lofted ? 0.002 : through ? 0.006 : 0.012) : 0) - (through ? Math.max(0, dist - 34) * 0.06 : 0) + Math.min(marked, 6) * (lofted ? 0.1 : 0.06) - (lofted && marked < 1.8 && !a.isGK ? 0.35 : 0) + lane * 0.4
+      // how far the power asks for, and how far off this man is from that (as a share of it: 5 m out on a 10 m ball is
+      // as wrong as 15 m out on a 40 m one)
+      const want = power === undefined ? null : through ? 6 + 30 * power : lofted ? 10 + 45 * power : 4 + 34 * power;
+      const reachD = through ? v2.dist(m.pos, a.pos) : dist;
+      const depth = want === null ? 0 : Math.min(3, Math.abs(reachD - want) / (5 + 0.35 * want));
+      const risk = lofted ? 0 : (1 - lane) * Math.min(1, dist / 30) * 0.5; // (a long ball through traffic)
+      const sc = -ang * 7 - depth * 1.3 - (want === null ? dist * (lofted ? 0.002 : through ? 0.006 : 0.012) : 0) - (through ? Math.max(0, dist - 34) * 0.06 : 0) + Math.min(marked, 6) * (lofted ? 0.1 : 0.06) - (lofted && marked < 1.8 && !a.isGK ? 0.35 : 0) + lane * 0.4 - risk
         + (through ? Math.max(0, fwd) * 0.02 : 0) + (lofted && inBox ? 0.5 : 0) - (m.isGK ? 0.4 : 0);
       cands.push({ m, ang, s: sc });
     }
     if (!cands.length) return null;
     const a0 = Math.min(...cands.map((c) => c.ang));
-    const win = semi ? 0.06 : this.coarseAim && human ? 0.3 : 0.13; // "the same line": about 7 degrees on a stick
+    const win = semi ? 0.08 : this.coarseAim && human ? 0.35 : 0.2; // "the line": about 11 degrees either side on a stick
     let best = cands[0]; for (const c of cands) { if (c.ang > a0 + win) continue; if (best.ang > a0 + win || c.s > best.s) best = c; }
     return best.m;
   }

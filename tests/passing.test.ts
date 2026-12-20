@@ -346,3 +346,19 @@ test('a through ball down the line that loses its legs: the runner checks back f
     assert.ok(furthest < 7.5, `checked back instead of running on (${furthest.toFixed(1)} m)`); // (a few strides toward where it was played, until he can see it has died)
   }
 });
+
+test('two men on roughly the same line: the power decides, not a few degrees of aim', () => {
+  const { m, passer } = sandbox(); const mates = m.teams[0].agents;
+  place(passer, 0, 0, 0, 1);
+  const near = mates[9], far = mates[10]; const deg = Math.PI / 180;
+  const put = (a: Agent, ang: number, d: number) => place(a, Math.sin(ang) * d, Math.cos(ang) * d);
+  put(near, 14 * deg, 11); put(far, 0, 34);
+  // meant for the near man, the aim drifted most of the way toward the far one (11° off him, 3° off the far man)
+  const drift = { x: Math.sin(3 * deg), z: Math.cos(3 * deg) };
+  assert.equal(m.pickPassTarget(passer, drift, false, false, 0.2), near, 'a tap: the near man');
+  assert.equal(m.pickPassTarget(passer, drift, false, true, 0.1), near, 'a short lofted ball: the near man');
+  assert.equal(m.pickPassTarget(passer, drift, false, false, 0.9), far, 'a hard one: the far man');
+  // and the other way: a hard pass meant for the far man, the aim drifted toward the near one
+  const drift2 = { x: Math.sin(10 * deg), z: Math.cos(10 * deg) };
+  assert.equal(m.pickPassTarget(passer, drift2, false, false, 0.9), far, 'a hard pass aimed between: the far man');
+});
