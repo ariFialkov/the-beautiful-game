@@ -1,0 +1,222 @@
+[
+ {
+  "id": 494360,
+  "file": "data/train-00581-of-01352.parquet",
+  "rg": 1,
+  "row": 7,
+  "user": "Sandermotions",
+  "license": "CC0-1.0",
+  "title": "Soccer Stadium 10",
+  "url": "https://freesound.org/people/Sandermotions/sounds/494360/"
+ },
+ {
+  "id": 612046,
+  "file": "data/train-01309-of-01352.parquet",
+  "rg": 0,
+  "row": 0,
+  "user": "felix.blume",
+  "license": "CC0-1.0",
+  "title": "Crowd yelling (60k persons) during a soccer game in Brazil",
+  "url": "https://freesound.org/people/felix.blume/sounds/612046/"
+ },
+ {
+  "id": 486203,
+  "file": "data/train-00003-of-01352.parquet",
+  "rg": 0,
+  "row": 0,
+  "user": "craigsmith",
+  "license": "CC0-1.0",
+  "title": "R07-02-Large Crowd Booing and Cheering",
+  "url": "https://freesound.org/people/craigsmith/sounds/486203/"
+ },
+ {
+  "id": 494352,
+  "file": "data/test-00004-of-00123.parquet",
+  "rg": 0,
+  "row": 80,
+  "user": "Sandermotions",
+  "license": "CC0-1.0",
+  "title": "Goal",
+  "url": "https://freesound.org/people/Sandermotions/sounds/494352/"
+ },
+ {
+  "id": 237678,
+  "file": "data/train-00385-of-01352.parquet",
+  "rg": 2,
+  "row": 67,
+  "user": "Quistard",
+  "license": "CC-BY-3.0",
+  "title": "Football Crowd - Goal- Cheer -  Southampton Vs Hull at Saint Mary's Stadium",
+  "url": "https://freesound.org/people/Quistard/sounds/237678/"
+ },
+ {
+  "id": 463492,
+  "file": "data/train-00250-of-01352.parquet",
+  "rg": 2,
+  "row": 52,
+  "user": "PARROT_",
+  "license": "CC0-1.0",
+  "title": "Golo",
+  "url": "https://freesound.org/people/PARROT_/sounds/463492/"
+ },
+ {
+  "id": 397434,
+  "file": "data/test-00104-of-00123.parquet",
+  "rg": 2,
+  "row": 42,
+  "user": "FoolBoyMedia",
+  "license": "CC0-1.0",
+  "title": "Crowd Cheer",
+  "url": "https://freesound.org/people/FoolBoyMedia/sounds/397434/"
+ },
+ {
+  "id": 237683,
+  "file": "data/train-00841-of-01352.parquet",
+  "rg": 2,
+  "row": 49,
+  "user": "Quistard",
+  "license": "CC-BY-3.0",
+  "title": "Football Crowd - Near Miss ooh - Southampton Vs Hull at Saint Mary's Stadium",
+  "url": "https://freesound.org/people/Quistard/sounds/237683/"
+ },
+ {
+  "id": 237684,
+  "file": "data/train-00334-of-01352.parquet",
+  "rg": 3,
+  "row": 22,
+  "user": "Quistard",
+  "license": "CC-BY-3.0",
+  "title": "Football Crowd - Near miss ooh 2 - Southampton Vs Hull at Saint Mary's Stadium",
+  "url": "https://freesound.org/people/Quistard/sounds/237684/"
+ },
+ {
+  "id": 237674,
+  "file": "data/train-00611-of-01352.parquet",
+  "rg": 0,
+  "row": 15,
+  "user": "Quistard",
+  "license": "CC-BY-3.0",
+  "title": "Football Crowd - 3 Near misses- Southampton Vs Hull at Saint Mary's Stadium",
+  "url": "https://freesound.org/people/Quistard/sounds/237674/"
+ },
+ {
+  "id": 494362,
+  "file": "data/train-00538-of-01352.parquet",
+  "rg": 2,
+  "row": 29,
+  "user": "Sandermotions",
+  "license": "CC0-1.0",
+  "title": "Soccer stadium Oehh",
+  "url": "https://freesound.org/people/Sandermotions/sounds/494362/"
+ },
+ {
+  "id": 494361,
+  "file": "data/train-00611-of-01352.parquet",
+  "rg": 0,
+  "row": 18,
+  "user": "Sandermotions",
+  "license": "CC0-1.0",
+  "title": "Soccer stadium Oehh 2",
+  "url": "https://freesound.org/people/Sandermotions/sounds/494361/"
+ },
+ {
+  "id": 612131,
+  "file": "data/test-00099-of-00123.parquet",
+  "rg": 2,
+  "row": 63,
+  "user": "felix.blume",
+  "license": "CC0-1.0",
+  "title": "Crowd yelling huuuuu (60k persons) during a soccer game in Brazil",
+  "url": "https://freesound.org/people/felix.blume/sounds/612131/"
+ },
+ {
+  "id": 494359,
+  "file": "data/train-00453-of-01352.parquet",
+  "rg": 1,
+  "row": 74,
+  "user": "Sandermotions",
+  "license": "CC0-1.0",
+  "title": "Soccer stadium Booohh",
+  "url": "https://freesound.org/people/Sandermotions/sounds/494359/"
+ },
+ {
+  "id": 440087,
+  "file": "data/test-00066-of-00123.parquet",
+  "rg": 4,
+  "row": 6,
+  "user": "Processaurus",
+  "license": "CC-BY-4.0",
+  "title": "S Disapproval - ",
+  "url": "https://freesound.org/people/Processaurus/sounds/440087/"
+ },
+ {
+  "id": 463919,
+  "file": "data/train-00304-of-01352.parquet",
+  "rg": 2,
+  "row": 69,
+  "user": "Rosachoque",
+  "license": "CC0-1.0",
+  "title": "discontent people",
+  "url": "https://freesound.org/people/Rosachoque/sounds/463919/"
+ },
+ {
+  "id": 189822,
+  "file": "data/train-00594-of-01352.parquet",
+  "rg": 2,
+  "row": 44,
+  "user": "blaukreuz",
+  "license": "CC0-1.0",
+  "title": "Foul!",
+  "url": "https://freesound.org/people/blaukreuz/sounds/189822/"
+ },
+ {
+  "id": 463920,
+  "file": "data/train-00383-of-01352.parquet",
+  "rg": 1,
+  "row": 64,
+  "user": "Rosachoque",
+  "license": "CC0-1.0",
+  "title": "whistles",
+  "url": "https://freesound.org/people/Rosachoque/sounds/463920/"
+ },
+ {
+  "id": 463915,
+  "file": "data/train-00183-of-01352.parquet",
+  "rg": 0,
+  "row": 10,
+  "user": "Rosachoque",
+  "license": "CC0-1.0",
+  "title": "applause",
+  "url": "https://freesound.org/people/Rosachoque/sounds/463915/"
+ },
+ {
+  "id": 57587,
+  "file": "data/train-00508-of-01352.parquet",
+  "rg": 2,
+  "row": 45,
+  "user": "cognito perceptu",
+  "license": "CC0-1.0",
+  "title": "applause",
+  "url": "https://freesound.org/people/cognito perceptu/sounds/57587/"
+ },
+ {
+  "id": 263678,
+  "file": "data/train-00149-of-01352.parquet",
+  "rg": 2,
+  "row": 98,
+  "user": "avakas",
+  "license": "CC-BY-4.0",
+  "title": "Football stadium fans clap after a near miss",
+  "url": "https://freesound.org/people/avakas/sounds/263678/"
+ },
+ {
+  "id": 463924,
+  "file": "data/train-00387-of-01352.parquet",
+  "rg": 3,
+  "row": 4,
+  "user": "Rosachoque",
+  "license": "CC0-1.0",
+  "title": "clap",
+  "url": "https://freesound.org/people/Rosachoque/sounds/463924/"
+ }
+]

@@ -1,4 +1,6 @@
-/** Small procedural sound design: crowd bed, kicks, whistles, goal roar. No assets needed. */
+/** Small procedural sound design (kicks, whistles, the woodwork) and the buses the recorded sound plays through: the
+ *  commentary's, and the crowd's (crowdSound.ts), which dips under the commentary. Until the recorded crowd is in, a
+ *  procedural swell stands in for it. */
 class Audio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -27,19 +29,28 @@ class Audio {
     const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const src = this.ctx.createBufferSource(); src.buffer = buf; return src;
   }
+  /** The crowd's way to the speakers: dipped while the commentators talk (kept for the session). */
+  private duckNode(): GainNode | null {
+    this.ensure(); if (!this.ctx || !this.master) return null;
+    if (!this.crowdDuck) { this.crowdDuck = this.ctx.createGain(); this.crowdDuck.connect(this.master); }
+    return this.crowdDuck;
+  }
+  /** Where the recorded crowd plays. While it does, the procedural swell is silent. */
+  crowdBus(): { ctx: AudioContext; out: GainNode } | null { const d = this.duckNode(); return d && this.ctx ? { ctx: this.ctx, out: d } : null; }
+  /** The recorded crowd is playing (the procedural swell stands aside). */
+  realCrowd = false;
   startCrowd() {
-    this.ensure(); if (!this.ctx || !this.master || this.crowd) return;
+    const duck = this.duckNode(); if (!this.ctx || !duck || this.crowd) return;
     const src = this.noise(4); if (!src) return; src.loop = true;
     const filter = this.ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 900; filter.Q.value = 0.7;
     const gain = this.ctx.createGain(); gain.gain.value = 0;
-    this.crowdDuck = this.ctx.createGain(); this.crowdDuck.connect(this.master);
-    src.connect(filter).connect(gain).connect(this.crowdDuck); src.start();
+    src.connect(filter).connect(gain).connect(duck); src.start();
     this.crowd = { gain, filter };
   }
-  stopCrowd() { if (this.crowd && this.ctx) { this.crowd.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.5); setTimeout(() => { this.crowd?.gain.disconnect(); this.crowdDuck?.disconnect(); this.crowd = null; this.crowdDuck = null; }, 600); } }
+  stopCrowd() { if (this.crowd && this.ctx) { const c = this.crowd; this.crowd = null; c.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.5); setTimeout(() => c.gain.disconnect(), 600); } }
   /** No constant background bed (a looping noise hum reads as cabin noise): the crowd is only heard as a swell when
    *  something happens — a goal, a big save — and falls silent again. */
-  crowdLevel(level: number) { if (this.crowd && this.ctx) this.crowd.gain.gain.setTargetAtTime(level < 0.3 ? 0 : level * 0.22, this.ctx.currentTime, level < 0.3 ? 0.5 : 0.15); }
+  crowdLevel(level: number) { if (this.realCrowd) level = 0; if (this.crowd && this.ctx) this.crowd.gain.gain.setTargetAtTime(level < 0.3 ? 0 : level * 0.22, this.ctx.currentTime, level < 0.3 ? 0.5 : 0.15); }
   /** Where the commentary plays (through the master: the sound setting and the platform's mute apply to it). */
   voiceBus(): { ctx: AudioContext; out: GainNode } | null {
     this.ensure(); if (!this.ctx || !this.master) return null;

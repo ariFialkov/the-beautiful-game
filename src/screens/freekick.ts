@@ -16,6 +16,7 @@ import { focus } from '../ui/focus';
 import { showResults } from '../ui/results';
 import { crestSvg } from '../ui/crest';
 import { spinDialHTML, paintSpinDial, spinPad } from '../ui/spin';
+import { CrowdSound } from '../app/crowdSound';
 
 /** How well he strikes a dead ball, for the list: mostly his shooting, some of his passing. */
 export const fkSkill = (c: PlayerCard) => Math.round(c.attrs.shooting * 0.65 + c.attrs.passing * 0.35);
@@ -33,6 +34,8 @@ function side(teamId: string, kit: any, kitKey: string, taker?: PlayerCard): FKS
 export class FreeKickScreen implements Screen {
   private root!: HTMLElement;
   private game: FreeKickGame | null = null;
+  /** The crowd (once its sound has loaded). */
+  private crowd: CrowdSound | null = null;
   private showcase: Showcase | null = null;
   private hud: HTMLElement | null = null;
   private round: OpenRound | null = null; private script: FreeKickScript | null = null;
@@ -126,6 +129,9 @@ export class FreeKickScreen implements Screen {
     const game = new FreeKickGame(app.stage, script, side(homeId, hk, `${homeId}:${hk === home.home ? 'h' : 'a'}`, taker), side(awayId, ak, `${awayId}:${ak === away.home ? 'h' : 'a'}`), Math.random() < 0.7, resolveSurface(false));
     this.game = game;
     input.menuMode = false; audio.unlock(); audio.startCrowd(); audio.crowdLevel(0.12);
+    // the crowd (your side's ground): the murmur, a hush and a swell on each run-up, the reactions, a chant between kicks
+    this.crowd = null; CrowdSound.load([homeId, awayId]).then((c) => { if (!c || this.ended || this.game !== game) { c?.stop(); return; } this.crowd = c; audio.realCrowd = true; c.setBeds(0.75, 0, 0); });
+    let lastChant = 0;
     const hud = el('div', 'hud fk-hud'); this.hud = hud;
     hud.innerHTML = `<div class="stake-tag"><span>Stake<b>${money(this.round!.stake)}</b></span><span>Win pays<b>${money(this.round!.toWin)}</b></span></div>
       <div class="scoreboard">${teamBlock(home, hk, home.short, 'home')}<div class="sb-score"><span class="pips you"></span><i></i><span class="pips them"></span></div>${teamBlock(away, ak, away.short, 'away')}</div>
@@ -164,9 +170,22 @@ export class FreeKickScreen implements Screen {
       switch (e.type) {
         case 'kick': audio.kick(0.9); break;
         case 'timing': showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
-        case 'goal': showBanner(e.who === 'player' ? 'GOAL!<small>Top class</small>' : 'THEY SCORE<small>Rival levels it</small>', 2); audio.goal(); if (e.who === 'player' && state.settings.vibration && navigator.vibrate) navigator.vibrate(100); break;
-        case 'miss': showBanner(e.who === 'player' ? 'MISS<small>' + e.how + '</small>' : 'RIVAL MISSES<small>' + e.how + '</small>', 2); if (e.how === 'post' || e.how === 'bar') audio.post(); else if (e.how === 'saved') { audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0), 1500); } break;
-        case 'phase': if (e.phase === 'aim') showToast(`Round ${game.round + 1} · your kick`); if (e.phase === 'botThink') showToast('Rival steps up…'); pips(); break;
+        case 'goal': this.crowd?.shot('goal', e.who === 'player' ? 1 : 0.32, 0, { distant: e.who !== 'player', minGap: 0 }); if (e.who === 'player') this.crowd?.shot('cheer', 0.5, 2, { minGap: 0 });
+          showBanner(e.who === 'player' ? 'GOAL!<small>Top class</small>' : 'THEY SCORE<small>Rival levels it</small>', 2); audio.goal(); if (e.who === 'player' && state.settings.vibration && navigator.vibrate) navigator.vibrate(100); break;
+        case 'miss': if (e.who === 'player') this.crowd?.shot(e.how === 'post' || e.how === 'bar' ? 'huuu' : 'ooh', 0.95); else this.crowd?.shot('applause', 0.6, 0.4);
+          showBanner(e.who === 'player' ? 'MISS<small>' + e.how + '</small>' : 'RIVAL MISSES<small>' + e.how + '</small>', 2); if (e.how === 'post' || e.how === 'bar') audio.post(); else if (e.how === 'saved') { audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0), 1500); } break;
+        case 'phase': {
+          const c = this.crowd;
+          if (c) {
+            // quiet for his run-up, back up after; the bot's kick: their end hushes, ours whistles at it
+            if (e.phase === 'aim' || e.phase === 'runup') c.setBeds(0.55, 0.12, 0, 0.8); else if (e.phase === 'botThink') { c.setBeds(0.7, 0, 0.18, 0.8); c.shot('whistles', 0.45, 0.5); } else c.setBeds(0.85, 0, 0, 1.2);
+            if (e.phase === 'result' && performance.now() - lastChant > 30000 && Math.random() < 0.55) {
+              const opts = game.results.length && game.results[game.results.length - 1].player ? ['shit', 'whoareya', 'sitdown'] : ['comeon', 'whoareya'];
+              const id = opts[Math.floor(Math.random() * opts.length)]; lastChant = performance.now(); void c.chant(id, { teamId: awayId, own: homeId }, 0.85);
+            }
+          }
+        }
+          if (e.phase === 'aim') showToast(`Round ${game.round + 1} · your kick`); if (e.phase === 'botThink') showToast('Rival steps up…'); pips(); break;
         case 'end': showBanner(e.won ? 'YOU WIN<small>Duel over</small>' : 'DEFEAT<small>Duel over</small>', 3); setTimeout(() => this.finish(false), 2600); break;
       }
     });
@@ -189,7 +208,7 @@ export class FreeKickScreen implements Screen {
   }
 
   private finish(early: boolean) {
-    if (this.ended || !this.round || !this.script) return; this.ended = true; input.menuMode = true; audio.stopCrowd();
+    if (this.ended || !this.round || !this.script) return; this.ended = true; input.menuMode = true; audio.stopCrowd(); this.crowd?.setLevel(0.4, 1.5);
     const g = this.game!;
     const you = g.results.filter((r) => r.player).length, them = g.results.filter((r) => r.bot).length;
     // What the game shows: the duel as it ended (or, leaving early, the result it was heading to).
@@ -197,5 +216,5 @@ export class FreeKickScreen implements Screen {
     const detail = early ? 'Settled early at the scheduled result' : `${you} – ${them} after ${g.results.length} round${g.results.length === 1 ? '' : 's'}`;
     showResults(this.root, { title: won ? 'Duel won' : 'Duel lost', detail, round: this.round, won, score: early ? (won ? 1 : -1) : you - them, again: () => app.router.go('freekick', undefined, true) });
   }
-  unmount() { this.off?.(); this.off = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); }
+  unmount() { this.off?.(); this.off = null; input.menuMode = true; audio.stopCrowd(); this.crowd?.stop(); this.crowd = null; audio.realCrowd = false; app.stage.setScene(null, null); }
 }

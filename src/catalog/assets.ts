@@ -626,5 +626,34 @@ export function buildCatalog(): AssetDef[] {
       return { object: g, env: 'studio', bounds: box(-0.08, 0, -0.08, 0.08, 0.38, 0.08) };
     },
   });
+  list.push({
+    id: 'crowd-sound', name: 'Crowd sound and chants', category: 'Audio', kinds: ['audio'], modes: ['11-a-side', 'futsal', 'free kicks'],
+    summary: 'The ground, from real football crowd recordings: a murmur, a roar that follows the danger, oohs, boos, applause and goal roars. Over it, terrace chants at the opposition by name, sung by a crowd of text-to-speech voices.',
+    description: [
+      'The stadium is made of real crowds from Freesound, all under licences that allow commercial use (credits below). Three beds loop under the match: a full ground’s murmur, a 60,000-strong roar mixed in as the ball nears goal, and booing for time-wasting. Each is read at two points half its length apart, one per ear, so the ground is wide. One-shots answer the play: goal roars, a near miss’s “ooh”, boos and whistles for a foul, applause for a save.',
+      'In the lulls the home end sings: at the other side’s keeper and best players by name (“His dick is offside”, “He’s got a tiny willy”, “[name], you’re a wanker”), at their team (“Same old [team], always cheating”, “Who are ya?”), at the referee, or for its own side. After a home goal, “You’re not singing anymore”; their keeper’s goal kick, the rising “ooooh… you’re shit, aaah”.',
+      'The chants are sung by forty voices: Kokoro text-to-speech voices (16 stock voices and blends, no real person’s), each syllable held on its note with Praat’s PSOLA, every performer a touch off in pitch and timing, then put far across a stadium (distance, effort, a long reverb). Names are sung separately and laid into each chant on the beat as it plays. The tunes are original.',
+    ],
+    facts: [['Beds', 'Murmur 80 s, roar 60 s, booing 30 s; seamless loops (3 s cross-fade), mono 48 kHz, 64 kb/s'], ['Reactions', '19 clips: goal ×3, cheer, ooh ×6, huuu, boo ×3, foul, whistles, applause ×4'],
+      ['Chants', '14, at 120 bpm, 40 performers each; names for 56 teams (keeper, best forward, best player, and the team), one sprite per team'],
+      ['Size', '10.8 MB in all; a match loads about 4.2 MB'], ['Credits', 'Sandermotions, felix.blume, craigsmith, PARROT_, FoolBoyMedia, Rosachoque, blaukreuz, cognito perceptu (CC0); Quistard (CC BY 3.0), Processaurus, avakas (CC BY 4.0): full list in public/crowd/CREDITS.md']],
+    reskin: ['Chants: edit tools/crowd/chants.py (syllables on a beat grid with notes, and name slots) and run npm run crowd; the sung syllables are cached.',
+      'The stadium (distance, reverb, loudness) is tools/crowd/stadium.py, applied as the files are assembled, so it can be changed without singing again.',
+      'Recordings: the cuts are in tools/crowd/generate.py (BEDS, SHOTS), the sources (with their licences) in tools/crowd/sources.json.',
+      'Behaviour (what the crowd does when, which chant for which moment) is in src/app/crowdDirector.ts.'],
+    source: [{ file: 'tools/crowd/chants.py', find: 'CHANTS = {', label: 'The chant book', lines: 40 }, { file: 'src/app/crowdDirector.ts', find: 'export class CrowdDirector', label: 'The director', lines: 40 },
+      { file: 'tools/crowd/sing.py', find: 'def sing(', label: 'Singing a syllable', lines: 30 }, { file: 'tools/crowd/stadium.py', find: 'def stadium(', label: 'The stadium', lines: 20 }],
+    tags: ['audio', 'crowd', 'fans', 'chants', 'singing', 'stadium', 'atmosphere', 'boo', 'cheer'],
+    html: `<div class="block"><h3>Listen</h3><p>A passage of play: a chant with a name in it, the roar building into an “ooh”, a foul booed, a goal and the song after it</p><audio controls preload="none" src="../crowd/samples/demo.mp3"></audio><p>“His dick is offside”</p><audio controls preload="none" src="../crowd/samples/offside.mp3"></audio><p>Their keeper’s goal kick</p><audio controls preload="none" src="../crowd/samples/goalkick.mp3"></audio><p>“Same old Blancos, always cheating”</p><audio controls preload="none" src="../crowd/samples/cheating.mp3"></audio></div>`,
+    build: () => {
+      // (a megaphone, to stand for it in the viewer)
+      const g = new THREE.Group(); const red = new THREE.MeshStandardMaterial({ color: 0xd2283c, roughness: 0.45 }); const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 });
+      const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.04, 0.32, 32, 1, true), red); horn.rotation.z = Math.PI / 2; horn.position.set(0.05, 0.18, 0);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.012, 12, 40), white); rim.rotation.y = Math.PI / 2; rim.position.set(-0.11, 0.18, 0);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.04), white); grip.position.set(0.12, 0.08, 0);
+      g.add(horn, rim, grip);
+      return { object: g, env: 'studio', bounds: box(-0.14, 0, -0.13, 0.22, 0.31, 0.13) };
+    },
+  });
   return list;
 }

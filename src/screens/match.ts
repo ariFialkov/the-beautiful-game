@@ -28,6 +28,8 @@ import { focus } from '../ui/focus';
 import { Minimap } from '../ui/minimap';
 import { CommentaryDirector } from '../commentary/director';
 import { CommentaryVoices } from '../commentary/voices';
+import { CrowdSound } from '../app/crowdSound';
+import { CrowdDirector } from '../app/crowdDirector';
 import * as THREE from 'three';
 
 export { futsalFive } from '../game/lineup';
@@ -48,6 +50,8 @@ export class MatchScreen implements Screen {
   private shownLead: number | null = null;
   /** The commentary box (once its audio has loaded; none if it's turned off or couldn't be had). */
   private commentary: CommentaryDirector | null = null; private voices: CommentaryVoices | null = null; private gone = false;
+  /** The crowd's sound (once loaded) and what it does, from the match. */
+  private crowd: CrowdSound | null = null; private crowdDir: CrowdDirector | null = null;
   private ended = false;
 
   mount(root: HTMLElement, params?: Record<string, unknown>) {
@@ -163,6 +167,12 @@ export class MatchScreen implements Screen {
       const named = p.mode !== 'fut' && !home.national && !away.national; // (the booth has the clubs' names recorded, not the national sides')
       if (match.half === 1 && match.clock < 4) this.commentary.intro(named ? home.id : null, named ? away.id : null, futsal);
     });
+    // the crowd: the ground, the reactions, the chants (with the names of these two teams)
+    CrowdSound.load([home.id, away.id]).then((c) => {
+      if (!c || this.gone) { c?.stop(); return; }
+      this.crowd = c; audio.realCrowd = true; this.crowdDir = new CrowdDirector(match, c, 0);
+      if (this.paused) c.setLevel(0.2);
+    });
     this.showBanner(`<span>${match.teams[0].setup.short}<i>v</i>${match.teams[1].setup.short}</span><small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4, { primary: hk.primary, secondary: ak.primary });
   }
 
@@ -180,11 +190,12 @@ export class MatchScreen implements Screen {
     if (this.view.replaying) {
       // any button skips the replay (pause included, so it doesn't open the menu)
       if (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed || input.pause.justPressed) this.view.endReplay();
-      this.commentary?.update(dt);
+      this.commentary?.update(dt); this.crowdDir?.update(dt);
       this.view.frame(dt, time);
       return;
     }
     if (input.pause.justPressed && !this.ended) this.togglePause();
+    if (!this.paused) this.crowdDir?.update(dt);
     // the celebration: shot in widescreen, and any button cuts it short (on to the replay)
     const celeb = m.phase === 'goal' && !!m.celebration && !this.paused;
     if (celeb !== this.hud.classList.contains('celebrating')) { this.hud.classList.toggle('celebrating', celeb); if (celeb) this.updateSkipHint(); }
@@ -435,6 +446,7 @@ export class MatchScreen implements Screen {
     if (this.ended) return;
     this.paused = !this.paused; this.match.setPaused(this.paused); input.menuMode = this.paused;
     if (this.paused) this.commentary?.hush();
+    this.crowd?.setLevel(this.paused ? 0.2 : 1);
     const existing = this.root.querySelector('.modal.pause'); existing?.remove();
     if (!this.paused) { focus.setRoot(null); return; }
     const modal = el('div', 'modal pause'); const card = el('div', 'panel card col');
@@ -462,7 +474,7 @@ export class MatchScreen implements Screen {
     if (this.ended) return; this.ended = true;
     input.menuMode = true; if (early) this.commentary?.hush();
     const m = this.match; if (early) { m.setPaused(true); }
-    audio.stopCrowd();
+    audio.stopCrowd(); setTimeout(() => this.crowd?.setLevel(0.4, 1.5), 6000); // (the full-time reaction first)
     const p = this.params;
     const script = p.script as MatchScript;
     // The result the game shows: the match as it ended on the pitch (or, leaving early, the result it was heading
@@ -481,7 +493,7 @@ export class MatchScreen implements Screen {
     });
   }
 
-  unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
+  unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; this.crowd?.stop(); this.crowd = null; audio.realCrowd = false; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
 }
 
 /** A button that's never pressed (stands in for one the HUD has taken this frame). */

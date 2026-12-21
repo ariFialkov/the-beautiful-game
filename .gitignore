@@ -7,3 +7,6 @@ tools/commentary/.cache
 tools/commentary/.models
 tools/commentary/.venv
 __pycache__
+tools/crowd/.cache
+tools/crowd/.sources
+tools/crowd/.venv
