@@ -58,7 +58,11 @@ test('two national sides play a match', () => {
     teams: [{ team: a, players: startingXI(rosterOf(a.id)), kit: a.home, kitKey: `${a.id}:h`, name: a.name, short: a.short }, { team: b, players: startingXI(rosterOf(b.id)), kit: b.home, kitKey: `${b.id}:h`, name: b.name, short: b.short }] });
   assert.equal(m.teams[0].agents.length, 11); assert.equal(m.teams[1].agents.length, 11);
   assert.equal(new Set(m.agents.map((x) => `${x.team}:${x.card.number}`)).size, 22, 'no number twice on a side');
-  for (let i = 0; i < 60 * 25; i++) m.update(1 / 60);
-  assert.ok(m.clock > 15, 'it kicked off and ran');
+  // (seeded: the clock stops for a goal's celebration, and now and then - 1 run in 200, measured - one goes in within
+  // a few seconds, from a free kick won straight away; a goal still counts as having kicked off and run)
+  const random = Math.random; let rs = 20261221; Math.random = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+  try { for (let i = 0; i < 60 * 25; i++) m.update(1 / 60); } finally { Math.random = random; }
+  const goals = m.teams[0].score + m.teams[1].score;
+  assert.ok(m.clock > 15 || (goals > 0 && m.clock > 6), `it kicked off and ran (clock ${m.clock.toFixed(1)}, ${goals} goals)`);
   for (const ag of m.agents) assert.ok(Number.isFinite(ag.pos.x) && Number.isFinite(ag.pos.z));
 });
