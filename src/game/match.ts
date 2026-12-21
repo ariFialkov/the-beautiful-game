@@ -12,7 +12,10 @@ import { SKILLS, SkillStick, skillExit, skillFrame, type SkillMove } from './ski
 import { pointSegment, segmentSegment, type Capsule, type Side } from './skeleton';
 import type { InputManager } from '../input/input';
 
-export interface TeamSetup { team: Team; players: PlayerCard[]; kit: Kit; kitKey: string; name: string; short: string; tactics?: Partial<Tactics>; }
+/** `ordered`: the players are already in the order of the side's formation slots (a line-up set up in the menu), and
+ *  each starts in his slot; otherwise they come in the 4-3-3 (or futsal) template's order and are fitted to the
+ *  formation. */
+export interface TeamSetup { team: Team; players: PlayerCard[]; kit: Kit; kitKey: string; name: string; short: string; tactics?: Partial<Tactics>; ordered?: boolean; }
 export interface MatchOptions {
   pitch: PitchSpec;
   mode: 'kickoff' | 'futsal' | 'fut';
@@ -185,15 +188,16 @@ export class Match {
     // never goes out, and the walls are there to play off
     if (futsal) this.ball.cage = { hx: L / 2 + CAGE_GAP, hz: W / 2 + CAGE_GAP, gapHalf: goalWidth / 2 + 0.06, gapTop: goalHeight, board: CAGE_BOARD };
     this.teams = [new TeamState(0, 1, opts.teams[0], futsal), new TeamState(1, -1, opts.teams[1], futsal)];
-    const formation = futsal ? FORMATION_FUTSAL : FORMATION_433;
     for (const t of this.teams) {
+      const own = t.setup.ordered ? formationById(t.tactics.formation, futsal).slots : null;
+      const formation = own ?? (futsal ? FORMATION_FUTSAL : FORMATION_433);
       t.setup.players.slice(0, formation.length).forEach((card, i) => {
         const a = new Agent(card, t.index, i);
         a.home = { x: formation[i].x, z: formation[i].z }; a.role = formation[i].role; a.isGK = i === 0;
         a.motion = new Motion(a);
         t.agents.push(a); this.agents.push(a);
       });
-      this.applyFormation(t);
+      if (!own) this.applyFormation(t);
     }
     if (opts.script) { this.director = new Director(opts.script, this); this.mods = this.director.mods; }
     this.firstKickoff = Math.random() < 0.5 ? 0 : 1;

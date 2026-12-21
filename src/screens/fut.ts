@@ -12,6 +12,7 @@ import { playerById, TEAM_BY_ID, type Kit } from '@shared/teams';
 import { crestSvg } from '../ui/crest';
 import { chemistry, SLOTS_433, LINKS, linkStrength, positionFit, autoPlace, type Slot } from '../fut/chemistry';
 import { focus } from '../ui/focus';
+import { pitchAt, turfSvg } from '../ui/pitch';
 import { resolveSurface, conditionsPanel, sheet } from './setup';
 
 export const FUT_HOME_KIT: Kit = { primary: '#0d1a52', secondary: '#ff2147', shorts: '#0d1a52', socks: '#ff2147', pattern: 'sash' };
@@ -98,18 +99,8 @@ export class FutScreen implements Screen {
   /* ------------------------------ drawing ------------------------------ */
   /** Where a slot sits on the pitch (in % of it). Upright, the far end is drawn narrower, as you'd see it from behind
    *  your goal; on a short screen the pitch lies on its side (your goal on the left). */
-  private at(s: Slot): { x: number; y: number; k: number } {
-    if (this.horizontal) return { x: 7 + (100 - s.y) * 0.98, y: 8 + s.x * 0.84, k: 1 };
-    const y = 5 + s.y * 0.87; const w = 0.7 + 0.3 * (y / 100);
-    return { x: 50 + (s.x - 50) * w, y, k: 0.84 + 0.16 * (y / 100) };
-  }
-  private turf(): string {
-    const L = 'fill="none" stroke="rgba(255,255,255,.5)" stroke-width="2" vector-effect="non-scaling-stroke"';
-    if (this.horizontal) return `<svg class="turf" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x="1.5" y="3" width="97" height="94" ${L}/><line x1="50" y1="3" x2="50" y2="97" ${L}/><ellipse cx="50" cy="50" rx="7" ry="14" ${L}/><rect x="1.5" y="24" width="13" height="52" ${L}/><rect x="85.5" y="24" width="13" height="52" ${L}/></svg>`;
-    const m = (x: number, y: number) => `${(50 + (x - 50) * (0.7 + 0.3 * (y / 100))).toFixed(2)},${y}`;
-    const box = (y0: number, y1: number, hw: number) => `<polygon points="${m(50 - hw, y0)} ${m(50 + hw, y0)} ${m(50 + hw, y1)} ${m(50 - hw, y1)}" ${L}/>`;
-    return `<svg class="turf" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${m(0, 1)} ${m(100, 1)} ${m(100, 99)} ${m(0, 99)}" ${L}/><line x1="${m(0, 50).split(',')[0]}" y1="50" x2="${m(100, 50).split(',')[0]}" y2="50" ${L}/><ellipse cx="50" cy="50" rx="11" ry="7.5" ${L}/>${box(1, 15, 26)}${box(85, 99, 26)}${box(1, 6, 11)}${box(94, 99, 11)}</svg>`;
-  }
+  private at(s: Slot) { return pitchAt(s.x, s.y, this.horizontal); }
+  private turf() { return turfSvg(this.horizontal); }
   private render() {
     const before = this.rects();
     const club = this.club; const chem = chemistry(club.squad, this.cards);

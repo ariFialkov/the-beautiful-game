@@ -222,8 +222,9 @@ export function formationSvg(id: string, futsal: boolean, w = 132, h = 104): str
 }
 
 /** Formation and team instructions: formation chips with a diagram, then mentality, pressing, width and build-up. */
-export function tacticsPanel(futsal: boolean, get: () => Tactics, set: (t: Partial<Tactics>) => void, compact = false): HTMLElement {
-  const p = el('div', `tactics${compact ? ' compact' : ''}`);
+/** (`noPic`: the formation is shown elsewhere, as it is on the line-up pitch, so the small diagram is left out) */
+export function tacticsPanel(futsal: boolean, get: () => Tactics, set: (t: Partial<Tactics>) => void, compact = false, noPic = false): HTMLElement {
+  const p = el('div', `tactics${compact ? ' compact' : ''}${noPic ? ' no-pic' : ''}`);
   const top = el('div', 'tactics-top'); const pic = el('div', 'tactics-pic'); const chips = el('div', 'league-tabs formations');
   const render = () => {
     chips.innerHTML = '';

@@ -125,15 +125,19 @@
 .league-name b { font-family: var(--font-display); font-weight: 900; font-size: 18px; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .league-name small { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .arrow:disabled { opacity: 0.22; pointer-events: none; }
-.side-main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex: 1 1 auto; min-height: 0; }
-.side-crest { border: 0; background: none; padding: 0; display: flex; height: 100%; max-height: 170px; aspect-ratio: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)); transition: transform 0.15s; }
+/* (every part of the panel above the stats has a fixed height, whatever the team: the arrows never move) */
+.side-main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex: 0 0 auto; height: clamp(110px, 23vh, 170px); }
+.side-crest { border: 0; background: none; padding: 0; display: flex; height: 100%; width: auto; flex: none; aspect-ratio: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)); transition: transform 0.15s; }
 .side-crest svg { width: 100%; height: 100%; }
 .side-crest:hover, .side-crest.focused { transform: scale(1.06); }
 .arrow { width: 44px; height: 64px; border: 0; background: color-mix(in srgb, var(--tink) 55%, transparent); position: relative; flex: 0 0 auto; clip-path: polygon(0 50%, 100% 0, 100% 100%); transition: background 0.12s, transform 0.12s; }
 .arrow.next { clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .arrow:hover, .arrow.focused { background: var(--tink); transform: scale(1.12); outline: none !important; filter: none !important; }
-.side-name { font-family: var(--font-display); font-weight: 900; font-size: clamp(30px, 3.6vw, 52px); line-height: 0.88; letter-spacing: 0.01em; text-transform: uppercase; text-align: center; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.18); }
-.side-sub { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.85; text-align: center; }
+.side-name { --fs: clamp(30px, 3.6vw, 52px); display: flex; align-items: center; justify-content: center; width: 100%; height: calc(clamp(30px, 3.6vw, 52px) * 1.84); flex: 0 0 auto; font-family: var(--font-display); font-weight: 900; font-size: var(--fs); line-height: 0.92; letter-spacing: 0.01em; text-transform: uppercase; text-align: center; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.18); overflow: hidden; }
+.side-name.long { --fs: clamp(26px, 2.9vw, 42px); }
+.side-name.longer { --fs: clamp(22px, 2.4vw, 35px); }
+.side-stats { margin-top: auto; }
+.side-sub { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.85; text-align: center; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; }
 .side-stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; width: 100%; align-items: center; padding: 8px 12px; background: rgba(0, 0, 0, 0.3); color: #fff; }
 .side-stats .ovr { grid-row: span 3; display: flex; flex-direction: column; align-items: center; line-height: 0.85; }
 .side-stats .ovr b { font-family: var(--font-display); font-weight: 900; font-size: 58px; }
@@ -143,7 +147,7 @@
 .side-stats .line em { display: block; height: 100%; background: #fff; }
 .side-stats .line b { text-align: right; font-weight: 900; }
 .side-roster { display: flex; justify-content: center; gap: 5px; width: 100%; }
-.side-note { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.85; text-align: center; }
+.side-note { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.85; text-align: center; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side .btn.small { background: rgba(0, 0, 0, 0.35); color: #fff; }
 .versus { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; padding-top: 6px; pointer-events: none; }
 .versus .vs { font-family: var(--font-display); font-weight: 900; font-size: clamp(54px, 8vw, 120px); line-height: 0.8; color: transparent; -webkit-text-stroke: 3px #fff; text-shadow: 0 0 34px rgba(74, 147, 255, 0.7); }
@@ -157,16 +161,18 @@
   .side-league { gap: 4px; }
   .side-league .arrow { width: 18px; height: 26px; } .league-name { height: 28px; padding: 0 8px; gap: 6px; } .league-name b { font-size: 15px; } .league-name small { display: none; } .league-name .flag { width: 21px; height: 14px; }
   .side-main { grid-row: 2 / 4; width: auto; gap: 4px; }
+  .side-main { height: auto; }
   .side-crest { height: 62px; max-height: 62px; }
   .arrow { width: 26px; height: 40px; }
-  .side-name { font-size: 24px; text-align: left; }
+  .side-name { --fs: 24px; height: 46px; justify-content: flex-start; text-align: left; } .side-name.long { --fs: 21px; } .side-name.longer { --fs: 18px; }
   .side-sub { font-size: 10px; text-align: left; }
   .side-stats { grid-column: 1 / -1; padding: 4px 8px; gap: 1px 10px; }
   .side-stats .ovr b { font-size: 34px; } .side-stats .line { font-size: 13px; } .side-stats .line i { height: 5px; }
   .side-roster { grid-column: 1 / -1; display: none; } .side-roster.five { display: flex; align-self: start; }
   /* (futsal: the five take the place of the three lines) */
   .side:has(.side-roster.five) .side-stats { display: none; }
-  .side:has(.side-roster.five) .side-name::after { content: attr(data-ovr); margin-left: 8px; padding: 0 6px; background: var(--tink); color: var(--t1); }
+  .side:has(.side-roster.five) .side-name::after { content: attr(data-ovr); margin-left: 8px; padding: 0 6px; background: var(--tink); color: var(--t1); flex: none; }
+  .side:has(.side-roster.five) .side-name { --fs: 21px; } .side:has(.side-roster.five) .side-name.long { --fs: 18px; } .side:has(.side-roster.five) .side-name.longer { --fs: 16px; }
   .side-roster.five .fcard { --w: clamp(40px, 11.5vh, 54px); }
   .side-note { display: none; }
   .side-bg { top: 50%; }

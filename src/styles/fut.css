@@ -83,7 +83,7 @@
   linear-gradient(180deg, rgba(4, 6, 14, 0.55), transparent 45%),
   repeating-linear-gradient(180deg, #17803d 0 9%, #126b32 9% 18%); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.2); }
 .fut-pitch.flat::before { clip-path: none; background: linear-gradient(90deg, rgba(4, 6, 14, 0.35), transparent 40%), repeating-linear-gradient(90deg, #17803d 0 9%, #126b32 9% 18%); }
-.fut-pitch svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fut-pitch > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .fut-pitch .links line { stroke-width: 5; stroke-linecap: round; stroke: rgba(255, 255, 255, 0.16); }
 .fut-pitch .links line.none { stroke: var(--red); opacity: 0.85; stroke-dasharray: 2 9; }
 .fut-pitch .links line.ok { stroke: var(--gold); filter: drop-shadow(0 0 3px rgba(255, 210, 63, 0.8)); }
@@ -218,4 +218,43 @@
   .fut-right { max-height: 240px; }
   .fut-meter { flex-wrap: wrap; } .club-name { flex-basis: 100%; }
   .po-cards { flex-wrap: wrap; row-gap: 34px; }
+}
+
+/* ---------- Lineup & tactics (team select): the XI on the pitch, the subs, the instructions ---------- */
+.modal.sheet .card.xl { width: min(1220px, calc(100% - 24px)); height: calc(100% - 24px); max-height: none; overflow: hidden; }
+.manage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 330px); gap: 18px; }
+.lineup { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.lu-pitch { flex: 1 1 auto; min-height: 200px; }
+.lu-pitch.futsal::before { background: linear-gradient(180deg, rgba(4, 6, 14, 0.5), transparent 45%), repeating-linear-gradient(180deg, #1f5fd1 0 9%, #1b55bd 9% 18%); }
+.lu-pitch.futsal.flat::before { background: linear-gradient(90deg, rgba(4, 6, 14, 0.35), transparent 40%), repeating-linear-gradient(90deg, #1f5fd1 0 9%, #1b55bd 9% 18%); }
+.lu-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lu-subs-wrap { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; background: rgba(0, 0, 0, 0.28); border-top: 3px solid var(--blue); padding: 6px 10px 0; }
+.lu-subs { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 10px 4px 10px; touch-action: pan-x; }
+.lu-subs .fcard { --w: clamp(52px, 5.6vw, 72px); }
+.manage-side { min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.manage-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: rgba(255, 255, 255, 0.07); border-left: 4px solid var(--red); }
+.manage-head > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.manage-head b { font-family: var(--font-display); font-weight: 900; font-size: 22px; line-height: 1; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.manage-head span { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.manage-head i { font-style: normal; }
+.manage-head em { font-style: normal; color: var(--gold); font-family: var(--font-display); font-weight: 900; font-size: 18px; letter-spacing: 0.02em; }
+.manage-head .btn { flex: none; }
+.manage .tactics-opts { grid-template-columns: 1fr; }
+.tactics.no-pic .tactics-pic { display: none; }
+.manage .conditions .league-tabs { flex-wrap: wrap; }
+@media (max-height: 520px) {
+  .modal.sheet .card.xl { height: calc(100% - 12px); width: calc(100% - 16px); padding: 8px 12px; gap: 6px; }
+  .modal.sheet .card.xl h2 { font-size: 24px; }
+  .manage { grid-template-columns: minmax(0, 1fr) 230px; gap: 10px; }
+  .lu-pitch { min-height: 150px; }
+  .lu-hint { display: none; }
+  .lu-subs-wrap { padding: 2px 6px 0; } .lu-subs-wrap .label { display: none; }
+  .lu-subs { padding: 6px 2px; gap: 5px; } .lu-subs .fcard { --w: 44px; }
+  .manage-head { padding: 4px 8px; gap: 6px; } .manage-head b { font-size: 16px; } .manage-head svg { width: 28px; height: 28px; flex: none; } .manage-head i { display: none; } .manage-head span { white-space: nowrap; }
+  .manage-head .btn.small { min-height: 28px; font-size: 13px; padding: 2px 8px; }
+}
+@media (max-aspect-ratio: 1/1) {
+  .modal.sheet .card.xl { overflow-y: auto; }
+  .manage { grid-template-columns: 1fr; }
+  .lu-pitch { min-height: 0; height: 100vw; flex: none; }
 }

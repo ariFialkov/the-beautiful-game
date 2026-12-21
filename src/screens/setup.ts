@@ -9,6 +9,8 @@ import { botStrengthFor, scriptFor, standingFor, STANDING_LABEL, type Standing }
 import type { RoundScript, PlayerCard } from '@shared/types';
 import { el, button, topbar, teamPicker, betPanel, tacticsPanel, futCard, teamVars } from '../ui/components';
 import { audio } from '../app/audio';
+import { lineupEditor } from '../ui/lineup';
+import { benchOf } from '../game/lineup';
 import { teamTactics, TACTIC_OPTIONS, formationById } from '../game/tactics';
 import { crestSvg } from '../ui/crest';
 import { Showcase } from '../render/showcase';
@@ -59,8 +61,8 @@ export function lineRatings(xi: PlayerCard[]): { att: number; mid: number; def: 
 const futsalOf = (xi: PlayerCard[]) => [xi[0], xi[2], xi[8], xi[10], xi[9]];
 
 /** A modal sheet over a menu: a titled panel with whatever is put in it. Returns the way to close it. */
-export function sheet(root: HTMLElement, title: string, body: HTMLElement, onClose: () => void, wide = false): () => void {
-  const modal = el('div', 'modal sheet'); const card = el('div', `panel card col${wide ? ' wide' : ''}`);
+export function sheet(root: HTMLElement, title: string, body: HTMLElement, onClose: () => void, wide: boolean | 'xl' = false): () => void {
+  const modal = el('div', 'modal sheet'); const card = el('div', `panel card col${wide === 'xl' ? ' wide xl' : wide ? ' wide' : ''}`);
   const head = el('div', 'row'); head.appendChild(el('h2', 'grow', title));
   const close = () => { modal.remove(); onClose(); };
   head.appendChild(button('Done', 'small', close)); card.append(head, body); modal.appendChild(card); root.appendChild(modal);
@@ -126,7 +128,7 @@ export class SetupScreen implements Screen {
     };
     const renderSide = (which: 'home' | 'away') => {
       const t = TEAM_BY_ID[which === 'home' ? state.homeTeamId : state.awayTeamId]; const box = sides[which];
-      const xi = startingXI(rosterOf(t.id)); const squad = futsal ? futsalOf(xi) : xi; const lr = lineRatings(squad);
+      const xi = startingXI(rosterOf(t.id)); const squad = which === 'home' ? state.lineupFor(t.id, futsal) : futsal ? futsalOf(xi) : xi; const lr = lineRatings(squad);
       box.setAttribute('style', teamVars(t)); box.innerHTML = '';
       box.appendChild(el('div', 'side-bg', crestSvg(t, 400)));
       // the top row: whose side this is, and the country (its league) or the national sides: a smaller selector over the team's
@@ -143,7 +145,7 @@ export class SetupScreen implements Screen {
       const next = el('button', 'arrow next'); next.setAttribute('data-focus', ''); next.setAttribute('aria-label', 'Next team'); next.addEventListener('click', () => cycle(which, 1));
       const crest = el('button', 'side-crest', crestSvg(t, 150)); crest.setAttribute('data-focus', ''); crest.setAttribute('aria-label', 'Choose a team'); crest.addEventListener('click', () => pick(which));
       main.append(prev, crest, next); box.appendChild(main);
-      const name = el('div', 'side-name', t.name); name.dataset.ovr = String(t.rating); box.appendChild(name);
+      const name = el('div', `side-name${t.name.length > 20 ? ' longer' : t.name.length > 15 ? ' long' : ''}`, `<span>${t.name}</span>`); name.dataset.ovr = String(t.rating); box.appendChild(name);
       box.appendChild(el('div', 'side-sub', which === 'home' ? `${t.stadium.name} · ${t.city}` : t.national ? `${t.city}` : `${t.city} · ${t.country}`));
       if (comp.teams.length < 2 || comp.teams.every((x) => x === t || x.id === (which === 'home' ? state.awayTeamId : state.homeTeamId))) { prev.disabled = true; next.disabled = true; }
       const stats = el('div', 'side-stats');
@@ -163,11 +165,26 @@ export class SetupScreen implements Screen {
     };
     // The price follows the matchup: back the favourites and a win pays less, back the underdogs and it pays more.
     const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[state.awayTeamId].rating);
-    const settings = button(futsal ? 'Tactics' : 'Tactics · Weather', 'small blue', () => {
-      const body = el('div', 'col');
-      body.appendChild(tacticsPanel(futsal, () => state.tacticsFor(futsal), (t) => state.saveTactics(futsal, t)));
-      if (!futsal) body.appendChild(conditionsPanel());
-      sheet(root, 'Match settings', body, () => { restore(); render(); });
+    // your line-up, tactics and the weather, together: the XI on the pitch in your formation, the subs under it
+    const settings = button('Lineup · Tactics', 'small blue', () => {
+      const team = TEAM_BY_ID[state.homeTeamId]; const body = el('div', 'manage');
+      const head = el('div', 'manage-head');
+      const reset = button('Reset', 'small ghost', () => { state.saveLineup(team.id, futsal, null); editor.render(); paintHead(); });
+      const paintHead = () => {
+        const xi = state.lineupFor(team.id, futsal); const avg = Math.round(xi.reduce((n, c) => n + c.rating, 0) / xi.length);
+        head.innerHTML = `${crestSvg(team, 40)}<div><b>${team.name}</b><span><i>${futsal ? 'Your five' : 'Your starting XI'} · </i>rated <em>${avg}</em></span></div>`; head.appendChild(reset);
+      };
+      const editor = lineupEditor({
+        futsal, formation: () => state.tacticsFor(futsal).formation, kit: team.home, kitKey: `${team.id}:h`,
+        get: () => state.lineupFor(team.id, futsal), set: (cards) => state.saveLineup(team.id, futsal, cards),
+        bench: () => benchOf(team.id, state.lineupFor(team.id, futsal)), onChange: paintHead,
+      });
+      const side = el('div', 'manage-side'); paintHead();
+      side.append(head, el('div', 'label bar', 'Tactics'), tacticsPanel(futsal, () => state.tacticsFor(futsal), (t) => { state.saveTactics(futsal, t); if (t.formation) { editor.render(); paintHead(); } }, false, true));
+      if (!futsal) side.appendChild(conditionsPanel());
+      body.append(editor.el, side);
+      const close = sheet(root, 'Lineup & tactics', body, () => { editor.dispose(); restore(); render(); this.updateShowcase(); this.refreshBet(); }, 'xl');
+      focus.onBack = () => { if (!editor.cancel()) close(); }; // (back drops a picked card first)
     });
     const bet = betPanel({
       standing, startLabel: futsal ? 'Play Futsal' : 'Kick Off', extra: [settings],
@@ -177,7 +194,7 @@ export class SetupScreen implements Screen {
           const home = TEAM_BY_ID[state.homeTeamId], away = TEAM_BY_ID[state.awayTeamId];
           const round = await rounds.play(this.mode, stake, st, testOutcome(st));
           const script = scriptFor(this.mode, { roundId: round.roundId, hit: round.hit, odds: round.price.odds }, botStrengthFor(home.rating, away.rating));
-          app.router.go('match', { mode: this.mode, round, script, homeTeamId: home.id, awayTeamId: away.id, surface: resolveSurface(this.mode === 'futsal') });
+          app.router.go('match', { mode: this.mode, round, script, homeTeamId: home.id, awayTeamId: away.id, homeSquad: state.lineupFor(home.id, this.mode === 'futsal'), homeOrdered: true, surface: resolveSurface(this.mode === 'futsal') });
         } catch (e: any) { bet.setError(e.message ?? 'Could not start the round'); bet.setBusy(false); }
       },
     });
@@ -193,11 +210,11 @@ export class SetupScreen implements Screen {
   private updateShowcase() {
     if (!this.showcase) return;
     const h = TEAM_BY_ID[state.homeTeamId], a = TEAM_BY_ID[state.awayTeamId]; const [hk, ak] = pickKits(h, a);
-    const star = (t: Team) => startingXI(rosterOf(t.id)).slice(1).sort((x, y) => y.rating - x.rating)[0];
+    const star = (t: Team) => (t === h ? state.lineupFor(t.id, this.mode === 'futsal') : startingXI(rosterOf(t.id))).filter((c) => c.position !== 'GK').sort((x, y) => y.rating - x.rating)[0];
     this.showcase.setAccent(accentOf(h));
     this.showcase.setPlayers([{ card: star(h), kit: hk, kitKey: `${h.id}:h` }, { card: star(a), kit: ak, kitKey: `${a.id}:${ak === a.home ? 'h' : 'a'}` }]);
   }
   unmount() { this.off?.(); this.off = null; app.stage.setScene(null, null); this.showcase = null; }
 }
 
-export type MatchParams = { mode: GameMode; round: OpenRound; script: RoundScript; homeTeamId?: string; awayTeamId?: string; homeSquad?: any[]; awaySquad?: any[]; clubName?: string; homeKit?: Kit; awayKit?: Kit; chemistry?: number; surface?: SurfaceId };
+export type MatchParams = { mode: GameMode; round: OpenRound; script: RoundScript; homeTeamId?: string; awayTeamId?: string; homeSquad?: any[]; homeOrdered?: boolean; awaySquad?: any[]; clubName?: string; homeKit?: Kit; awayKit?: Kit; chemistry?: number; surface?: SurfaceId };

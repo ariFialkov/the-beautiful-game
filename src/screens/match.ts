@@ -15,6 +15,7 @@ import { Match } from '../game/match';
 import { PITCH_11, PITCH_FUTSAL } from '../game/pitch';
 import { MatchView } from '../render/matchView';
 import { TouchControls } from '../input/touch';
+import { futsalFive } from '../game/lineup';
 import { input } from '../input/input';
 import { TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
 import { CLOCK_MINUTES } from '@shared/script';
@@ -25,7 +26,7 @@ import { CommentaryDirector } from '../commentary/director';
 import { CommentaryVoices } from '../commentary/voices';
 import * as THREE from 'three';
 
-export function futsalFive(xi: PlayerCard[]): PlayerCard[] { return [xi[0], xi[2], xi[8], xi[10], xi[9]]; }
+export { futsalFive } from '../game/lineup';
 
 /** The live match: HUD, controls, pause menu and the settlement screen. */
 export class MatchScreen implements Screen {
@@ -56,7 +57,7 @@ export class MatchScreen implements Screen {
     const match = new Match({
       pitch: futsal ? PITCH_FUTSAL : PITCH_11, mode: p.mode as any, humanTeam: 0, script, surface: p.surface ?? (futsal ? 'court' : 'dry'), durationSec: script.durationSec, clockMinutes: CLOCK_MINUTES[p.mode as 'kickoff' | 'futsal' | 'fut'],
       teams: [
-        { team: home, players: futsal ? futsalFive(hxi) : hxi, kit: hk as Kit, kitKey: `${home.id}:${hk === home.home ? 'h' : 'a'}`, name: p.clubName ?? home.name, short: p.clubName ? p.clubName.slice(0, 3).toUpperCase() : home.short, tactics: state.tacticsFor(futsal) },
+        { team: home, players: futsal && !p.homeOrdered ? futsalFive(hxi) : hxi, ordered: !!p.homeOrdered, kit: hk as Kit, kitKey: `${home.id}:${hk === home.home ? 'h' : 'a'}`, name: p.clubName ?? home.name, short: p.clubName ? p.clubName.slice(0, 3).toUpperCase() : home.short, tactics: state.tacticsFor(futsal) },
         { team: away, players: futsal ? futsalFive(axi) : axi, kit: ak as Kit, kitKey: `${away.id}:${ak === away.home ? 'h' : 'a'}`, name: p.mode === 'fut' ? 'Rival UT' : away.name, short: p.mode === 'fut' ? 'RIV' : away.short, tactics: teamTactics(away.id, away.rating, futsal) },
       ],
     });
@@ -209,7 +210,10 @@ export class MatchScreen implements Screen {
         const row = tally.querySelector(`.row.${cls} i`)!; if (row.innerHTML !== html) row.innerHTML = html;
       }
     }
-    if (m.charge) { this.power.classList.add('show'); (this.power.firstElementChild as HTMLElement).style.width = `${Math.min(100, (m.charge.t / (m.charge.kind === 'fk' || m.charge.kind === 'pen' ? 1.0 : m.charge.kind === 'through' ? 0.6 : m.charge.kind === 'shoot' ? 0.9 : m.charge.kind === 'lob' ? 0.7 : 0.5)) * 100)}%`; } else this.power.classList.remove('show');
+    // (no power meter in open play: a pass, a shot, a cross or a through ball is judged by feel, as in FIFA; only a direct
+    // free kick or a penalty, where the strike is lined up on its own, shows how hard it will be hit)
+    const setShot = m.charge && (m.charge.kind === 'fk' || m.charge.kind === 'pen') ? m.charge : null;
+    if (setShot) { this.power.classList.add('show'); (this.power.firstElementChild as HTMLElement).style.width = `${Math.min(100, (setShot.t / 1.0) * 100)}%`; } else this.power.classList.remove('show');
     // free kick: the taker's panel (curl meter) and hints
     const fk = m.freeKick && m.freeKick.taker === m.controlled && !m.autopilot ? m.freeKick : null;
     const panel = this.hud.querySelector('.fk-panel') as HTMLElement; panel.classList.toggle('show', !!fk);
