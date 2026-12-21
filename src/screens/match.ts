@@ -17,6 +17,8 @@ import { MatchView } from '../render/matchView';
 import { TouchControls } from '../input/touch';
 import { futsalFive, benchOf } from '../game/lineup';
 import { lineupEditor } from '../ui/lineup';
+import { spinDialHTML, paintSpinDial } from '../ui/spin';
+import { SPIN_LABEL } from '../game/spinGesture';
 import type { Agent } from '../game/player';
 import { input } from '../input/input';
 import { TEAM_BY_ID, rosterOf, startingXI, playerById, type Team, type Kit } from '@shared/teams';
@@ -85,7 +87,7 @@ export class MatchScreen implements Screen {
       <div class="plate"></div><div class="sub-pop"></div><div class="sub-suggest"></div>
       <div class="banner"></div><div class="card-pop"><i></i><div><b></b><small></small></div></div><div class="toast"></div><div class="power"><i></i></div>
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
-      <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
+      <div class="fk-panel"><b>FREE KICK</b>${spinDialHTML()}<div class="fk-curl-label"></div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="controls-hint"></div>
       <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div><div class="wipe"></div>
       <div class="letterbox top"></div><div class="letterbox bottom"><span class="skip"></span></div>
@@ -222,15 +224,21 @@ export class MatchScreen implements Screen {
     // free kick or a penalty, where the strike is lined up on its own, shows how hard it will be hit)
     const setShot = m.charge && (m.charge.kind === 'fk' || m.charge.kind === 'pen') ? m.charge : null;
     if (setShot) { this.power.classList.add('show'); (this.power.firstElementChild as HTMLElement).style.width = `${Math.min(100, (setShot.t / 1.0) * 100)}%`; } else this.power.classList.remove('show');
-    // free kick: the taker's panel (curl meter) and hints
+    // free kick: the taker's panel (the spin dial, for a shot at goal) and hints
     const fk = m.freeKick && m.freeKick.taker === m.controlled && !m.autopilot ? m.freeKick : null;
     const panel = this.hud.querySelector('.fk-panel') as HTMLElement; panel.classList.toggle('show', !!fk);
+    this.hud.classList.toggle('fk-taking', !!fk);
     if (fk) {
-      (panel.querySelector('.fk-curl i') as HTMLElement).style.left = `${50 + fk.curl * 50}%`;
+      const dial = panel.querySelector('.spin-dial') as HTMLElement; dial.style.display = fk.direct ? '' : 'none';
+      if (fk.direct) paintSpinDial(dial, fk.spin);
+      const src = input.lastSource; const how = src === 'touch' ? 'the spin pad' : src === 'gamepad' ? 'the right stick' : 'the arrow keys';
+      const hint = fk.direct ? (fk.stage === 'runup' ? `Spin with ${how} · press shoot again as he strikes it` : `Aim · hold shoot for power, then draw spin with ${how}`) : 'Aim with the stick · shoot to strike it · pass, through or cross to play it short';
+      const lab = panel.querySelector('.fk-curl-label') as HTMLElement; if (lab.textContent !== hint) lab.textContent = hint;
       const tm = m.freeKickTiming(); const bar = panel.querySelector('.pen-timing') as HTMLElement; bar.style.display = fk.direct ? '' : 'none'; bar.style.visibility = tm ? 'visible' : 'hidden';
       if (tm) { (bar.querySelector('i') as HTMLElement).style.left = `${tm.progress * 100}%`; const g = bar.querySelector('.green') as HTMLElement; g.style.left = `${tm.green[0] * 100}%`; g.style.width = `${(tm.green[1] - tm.green[0]) * 100}%`; }
     }
     this.touch?.setFreeKick(!!fk);
+    if (fk?.direct) this.touch?.setSpinLabel(fk.spin.spin.kind === 'none' ? 'Spin' : SPIN_LABEL[fk.spin.spin.kind]);
     // penalty: the taker's panel with the timing bar (and the keeper's hint when facing one)
     const pen = m.penalty; const penPanel = this.hud.querySelector('.pen-panel') as HTMLElement;
     const taking = !!pen && pen.taker === m.controlled && !m.autopilot && pen.stage !== 'struck'; const facing = !!pen && pen.team !== m.humanTeam && pen.stage !== 'struck';

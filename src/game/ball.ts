@@ -17,6 +17,9 @@ export type ContactEvent = 'post' | 'bar' | 'net' | 'board' | null;
 function dragCd(speed: number): number { return speed < 12 ? 0.45 : speed > 20 ? 0.22 : 0.45 - ((speed - 12) / 8) * 0.23; }
 
 /** Spin vector for a strike along `yaw` with sidespin (+ curls right) and topspin (+ dips, - floats/backspin), in rad/s. */
+/** How hard a knuckleball wobbles: the sideways force per (m/s)² of pace at full strength. */
+export const KNUCKLE_K = 0.0075;
+
 export function spinVector(yaw: number, side: number, top: number): V3 {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   return { x: top * s, y: -side, z: -top * c };
@@ -28,6 +31,11 @@ export class BallBody {
   vx = 0; vy = 0; vz = 0;
   /** Angular velocity (rad/s). Drives Magnus curve in the air and skid/roll/check on the ground. */
   wx = 0; wy = 0; wz = 0;
+  /** A knuckleball: struck with next to no spin, it wobbles in the air, side to side and up and down, more the faster
+   *  it's going. `knuckle` is how strongly (0: an ordinary ball), `knuckleSeed` picks its pattern and `knuckleT` is how
+   *  far into its flight it is. The wobble is a fixed function of those, so a copy of the ball flies the same way (the
+   *  director's checks stay exact); a bounce or a new strike ends it. */
+  knuckle = 0; knuckleSeed = 0; knuckleT = 0;
   radius = BALL_R;
   surface: Surface = SURFACES.dry;
   /** A futsal cage round the court: the ball comes back off it, and only leaves through a goal mouth. */
@@ -36,7 +44,7 @@ export class BallBody {
   speed() { return Math.hypot(this.vx, this.vz); }
   speed3() { return Math.hypot(this.vx, this.vy, this.vz); }
   onGround() { return this.y <= this.radius + 0.005 && Math.abs(this.vy) < 0.05; }
-  copyFrom(b: BallBody) { this.x = b.x; this.y = b.y; this.z = b.z; this.vx = b.vx; this.vy = b.vy; this.vz = b.vz; this.wx = b.wx; this.wy = b.wy; this.wz = b.wz; this.surface = b.surface; this.cage = b.cage; return this; }
+  copyFrom(b: BallBody) { this.x = b.x; this.y = b.y; this.z = b.z; this.vx = b.vx; this.vy = b.vy; this.vz = b.vz; this.wx = b.wx; this.wy = b.wy; this.wz = b.wz; this.surface = b.surface; this.cage = b.cage; this.knuckle = b.knuckle; this.knuckleSeed = b.knuckleSeed; this.knuckleT = b.knuckleT; return this; }
   setRolling() { this.wx = this.vz / this.radius; this.wz = -this.vx / this.radius; }
 
   /** Advance the physics by dt seconds (sub-stepped). Returns the last goal-frame contact, if any. */
@@ -67,6 +75,15 @@ export class BallBody {
       const f = mag > cap && mag > 0 ? cap / mag : 1;
       ax += mx * MAGNUS_K * f; ay += my * MAGNUS_K * f; az += mz * MAGNUS_K * f;
       const decay = Math.exp(-0.08 * h); this.wx *= decay; this.wy *= decay; this.wz *= decay;
+      if (this.knuckle > 0 && sp > 8) {
+        // the wobble: two slow swings across the line and up and down (a few a second), with a force like the Magnus
+        // force's, growing with the square of the pace (a 30 m/s knuckleball moves about a foot or two; a soft one hardly)
+        this.knuckleT += h; const t = this.knuckleT, q = this.knuckleSeed;
+        const side = Math.sin(t * 4.6 + q * 6.28) * 0.55 + Math.sin(t * 7.9 + q * 17.3) * 0.45;
+        const up = (Math.sin(t * 5.7 + q * 11.1) * 0.6 + Math.sin(t * 9.1 + q * 23.7) * 0.4) * 0.6;
+        const a = this.knuckle * KNUCKLE_K * sp * sp; const hs = Math.hypot(this.vx, this.vz) || 1;
+        ax += (-this.vz / hs) * side * a; az += (this.vx / hs) * side * a; ay += up * a;
+      }
     }
     this.vx += ax * h; this.vy += ay * h; this.vz += az * h;
     this.x += this.vx * h; this.y += this.vy * h; this.z += this.vz * h;
@@ -74,7 +91,7 @@ export class BallBody {
     if (this.y <= r) {
       if (this.vy < -0.7) {
         // Bounce: restitution on the normal, friction impulse (bounded by μ·Jn) on the contact point.
-        const vin = -this.vy;
+        const vin = -this.vy; this.knuckle = 0;
         const e = s.bounce * (1 - Math.min(0.3, vin / 40));
         this.vy = e * vin;
         this.y = r + (r - this.y) * e;
@@ -209,7 +226,7 @@ export class Ball extends BallBody {
   /** Strike the ball: full 3D velocity and spin. */
   strike(v: V3, w: V3, by: Agent | null, time: number) {
     this.vx = v.x; this.vy = v.y; this.vz = v.z; this.wx = w.x; this.wy = w.y; this.wz = w.z;
-    this.owner = null; this.held = false; this.flight = 0;
+    this.owner = null; this.held = false; this.flight = 0; this.knuckle = 0;
     if (by) { this.lastTouch = by; this.lastTouchTeam = by.team; this.lastTouchTime = time; }
     if (this.y < this.radius + 0.01 && this.vy > 0) this.y = this.radius + 0.01;
   }
@@ -225,9 +242,10 @@ export class Ball extends BallBody {
 /* ------------------------------ prediction ------------------------------ */
 export interface PathPoint { t: number; x: number; y: number; z: number; vx: number; vz: number; }
 const scratch = new BallBody();
-/** Simulate the ball forward (ignoring players and goals), sampling every `step` seconds. */
-export function predictPath(b: BallBody, duration = 3, step = 1 / 30): PathPoint[] {
-  const s = scratch.copyFrom(b); const out: PathPoint[] = [{ t: 0, x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz }];
+/** Simulate the ball forward (ignoring players and goals), sampling every `step` seconds. `asSeen`: the flight as a
+ *  player reads it, without a knuckleball's wobble (he can't know which way it'll go). */
+export function predictPath(b: BallBody, duration = 3, step = 1 / 30, asSeen = false): PathPoint[] {
+  const s = scratch.copyFrom(b); if (asSeen) s.knuckle = 0; const out: PathPoint[] = [{ t: 0, x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz }];
   for (let t = step; t <= duration + 1e-9; t += step) { s.integrate(step); out.push({ t, x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz }); if (s.speed3() < 0.05 && s.y <= s.radius + 0.001) break; }
   return out;
 }

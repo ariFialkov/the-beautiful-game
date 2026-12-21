@@ -1,4 +1,5 @@
 import { input } from './input';
+import { spinPad } from '../ui/spin';
 
 /** Touch controls for phones and tablets: a floating joystick and four buttons, nothing else.
  *
@@ -11,7 +12,7 @@ import { input } from './input';
  *    sideways a finesse shot, slid down a skill shot; Through slid up is lofted; Pass slid down is a skill pass, any
  *    other way driven. Double-tap Pass or Through for the bounce versions, as on a pad.
  *  - Skill moves: swipe anywhere on the open right side of the screen (the right stick, from where the swipe starts).
- *  - Free kicks: two curl buttons appear. */
+ *  - Free kicks: a spin pad appears, to draw spin on it with a thumb (the right stick's gestures). */
 export class TouchControls {
   el: HTMLElement;
   private joy: HTMLElement; private knob: HTMLElement; private zone: HTMLElement;
@@ -39,8 +40,7 @@ export class TouchControls {
         <button class="tb pass" data-b="pass"><span>Pass</span><em></em></button>
         <button class="tb through" data-b="through"><span>Through</span><em></em></button>
         <button class="tb lob" data-b="lob"><span>Cross</span><em></em></button>
-      </div>
-      <div class="tcurl"><button type="button" data-c="-1">◀ Curl</button><button type="button" data-c="1">Curl ▶</button></div>`;
+      </div>`;
     parent.appendChild(this.el);
     // the joystick (fixed in the corner), with sprint by pushing into the outer ring
     this.zone = this.el.querySelector('.joy-zone')!; this.joy = this.el.querySelector('.joy')!; this.knob = this.joy.querySelector('i')!;
@@ -72,15 +72,8 @@ export class TouchControls {
     sz.addEventListener('pointermove', (e) => { if (e.pointerId !== sid) return; const dx = e.clientX - so.x, dy = e.clientY - so.y; const l = Math.hypot(dx, dy); const k = Math.min(1, l / 45) / Math.max(1, l); input.setTouchAim(dx * k, -dy * k); });
     const sEnd = (e: PointerEvent) => { if (e.pointerId !== sid) return; sid = null; input.setTouchAim(0, 0); };
     sz.addEventListener('pointerup', sEnd); sz.addEventListener('pointercancel', sEnd);
-    // free kicks: hold a curl button to bend it
-    this.curlEl = this.el.querySelector('.tcurl')!;
-    for (const c of Array.from(this.curlEl.querySelectorAll<HTMLElement>('button'))) {
-      const v = Number(c.dataset.c);
-      c.addEventListener('pointerdown', (e) => { e.preventDefault(); c.classList.add('pressed'); input.touchCurl = v; input.lastSource = 'touch'; });
-      const up = () => { c.classList.remove('pressed'); if (input.touchCurl === v) input.touchCurl = 0; };
-      c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); c.addEventListener('pointerleave', up);
-      c.addEventListener('contextmenu', (e) => e.preventDefault());
-    }
+    // free kicks: a pad to draw spin on it
+    this.spinEl = spinPad((x, y) => input.setTouchAim(x, y)); this.spinEl.classList.add('tspin'); this.el.appendChild(this.spinEl);
     // the four buttons, with the slide-for-a-modifier gesture
     for (const b of Array.from(this.el.querySelectorAll<HTMLElement>('.tb'))) {
       const name = b.dataset.b!; this.buttons[name] = b;
@@ -114,14 +107,16 @@ export class TouchControls {
     }
   }
   private defending = false;
-  private curlEl!: HTMLElement; private fkOn = false; private modTimer = 0;
+  private spinEl!: HTMLElement; private fkOn = false; private modTimer = 0;
   private setMods(loft: boolean, finesse: boolean, flair = false) { input.setTouchButton('loft', loft); input.setTouchButton('finesse', finesse); input.setTouchButton('flair', flair); }
-  /** Free-kick mode: the curl buttons appear (and the minimap steps aside for them). */
+  /** Free-kick mode: the spin pad appears (and the minimap steps aside for it). */
   setFreeKick(on: boolean) {
     if (on === this.fkOn) return; this.fkOn = on;
-    this.curlEl.classList.toggle('on', on); this.parent.classList.toggle('fk-on', on);
-    if (!on) input.touchCurl = 0;
+    this.spinEl.classList.toggle('on', on); this.parent.classList.toggle('fk-on', on);
+    if (!on) input.setTouchAim(0, 0);
   }
+  /** What the spin drawn on the pad adds up to, shown over it. */
+  setSpinLabel(text: string) { const sp = this.spinEl.querySelector('span') as HTMLElement; if (sp.textContent !== text) sp.textContent = text; }
   setDefending(d: boolean) {
     if (d === this.defending) return; this.defending = d; this.el.classList.toggle('defending', d);
     this.relabel();

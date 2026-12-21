@@ -15,6 +15,7 @@ import { input } from '../input/input';
 import { focus } from '../ui/focus';
 import { showResults } from '../ui/results';
 import { crestSvg } from '../ui/crest';
+import { spinDialHTML, paintSpinDial, spinPad } from '../ui/spin';
 
 /** How well he strikes a dead ball, for the list: mostly his shooting, some of his passing. */
 export const fkSkill = (c: PlayerCard) => Math.round(c.attrs.shooting * 0.65 + c.attrs.passing * 0.35);
@@ -129,9 +130,8 @@ export class FreeKickScreen implements Screen {
     hud.innerHTML = `<div class="stake-tag"><span>Stake<b>${money(this.round!.stake)}</b></span><span>Win pays<b>${money(this.round!.toWin)}</b></span></div>
       <div class="scoreboard">${teamBlock(home, hk, home.short, 'home')}<div class="sb-score"><span class="pips you"></span><i></i><span class="pips them"></span></div>${teamBlock(away, ak, away.short, 'away')}</div>
       <div class="reticle"></div><div class="banner"></div><div class="toast"></div><div class="power"><i></i></div><div class="controls-hint"></div>
-      <div class="pen-panel fk-meters"><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
+      <div class="pen-panel fk-meters">${spinDialHTML()}<div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="aimpad"></div>
-      <div class="curl"><button class="tbtn" data-c="-1">Curl ◀</button><button class="tbtn" data-c="1">Curl ▶</button></div>
       <button class="tbtn shootbtn">Shoot</button>
       <div class="pausebtn"></div>`;
     hud.querySelector('.pausebtn')!.appendChild(button('✕', 'small', () => this.finish(true)));
@@ -148,11 +148,9 @@ export class FreeKickScreen implements Screen {
     shoot.addEventListener('pointerdown', (e) => { e.preventDefault(); shoot.classList.add('pressed'); input.setTouchButton('shoot', true); });
     const up = () => { shoot.classList.remove('pressed'); input.setTouchButton('shoot', false); };
     shoot.addEventListener('pointerup', up); shoot.addEventListener('pointercancel', up); shoot.addEventListener('pointerleave', up);
-    for (const b of Array.from(hud.querySelectorAll<HTMLElement>('.curl .tbtn'))) {
-      const v = Number(b.dataset.c); b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('pressed'); input.touchCurl = v; });
-      const rel = () => { b.classList.remove('pressed'); input.touchCurl = 0; }; b.addEventListener('pointerup', rel); b.addEventListener('pointercancel', rel); b.addEventListener('pointerleave', rel);
-    }
-    if (!touch) { (hud.querySelector('.curl') as HTMLElement).style.display = 'none'; shoot.style.display = 'none'; }
+    // (the spin pad: drawn on with a thumb, as the right stick)
+    if (touch) hud.insertBefore(spinPad((x, y) => input.setTouchAim(x, y)), shoot);
+    else shoot.style.display = 'none';
     const banner = hud.querySelector<HTMLElement>('.banner')!; const toast = hud.querySelector<HTMLElement>('.toast')!; const power = hud.querySelector<HTMLElement>('.power')!; const reticle = hud.querySelector<HTMLElement>('.reticle')!;
     let bannerT = 0, toastT = 0; let shownLead: number | null = null;
     const showBanner = (h: string, s: number) => { banner.innerHTML = h; banner.classList.add('show'); bannerT = s; };
@@ -177,12 +175,11 @@ export class FreeKickScreen implements Screen {
       game.update(dt, input, t);
       const a = game.aimScreen(); reticle.style.left = `${a.x}px`; reticle.style.top = `${a.y}px`; reticle.style.display = game.phase === 'aim' || game.phase === 'runup' ? 'block' : 'none';
       const meters = hud.querySelector('.fk-meters') as HTMLElement; meters.classList.toggle('show', game.phase === 'aim' || game.phase === 'runup');
-      (meters.querySelector('.fk-curl i') as HTMLElement).style.left = `${50 + game.curl * 50}%`;
+      paintSpinDial(meters.querySelector('.spin-dial') as HTMLElement, game.spin);
       const tm = game.timingBar(); const bar = meters.querySelector('.pen-timing') as HTMLElement; bar.style.visibility = tm ? 'visible' : 'hidden';
       if (tm) { (bar.querySelector('i') as HTMLElement).style.left = `${tm.progress * 100}%`; const g = bar.querySelector('.green') as HTMLElement; g.style.left = `${tm.green[0] * 100}%`; g.style.width = `${(tm.green[1] - tm.green[0]) * 100}%`; }
       if (game.charging) { power.classList.add('show'); (power.firstElementChild as HTMLElement).style.width = `${game.power * 100}%`; } else power.classList.remove('show');
-      const hint = hud.querySelector('.controls-hint')!; const txt = game.phase === 'aim' || game.phase === 'runup' ? (touch ? 'Drag to aim (springs back) · Curl buttons · Hold Shoot for power, tap again as he strikes it' : 'Aim: WASD / left stick · Curl: arrows / right stick, or U / O, L1 / R1 (all spring back) · Hold L / ○ for power, press again as he strikes it') : ''; if (hint.textContent !== txt) hint.textContent = txt;
-      const cur = hud.querySelector('.curl')!; cur.querySelectorAll('.tbtn').forEach((b, i) => (b as HTMLElement).style.opacity = (i === 0 ? game.curl < -0.2 : game.curl > 0.2) ? '1' : '0.6');
+      const hint = hud.querySelector('.controls-hint')!; const txt = game.phase === 'aim' || game.phase === 'runup' ? (touch ? 'Drag to aim (springs back) · Hold Shoot for power · Draw spin on the pad · Tap Shoot again as he strikes it' : 'Aim: WASD / left stick · Hold L / ○ for power · Spin: arrows / right stick (↓→↑ / ↓←↑ curl, ↓↑ dip, ↑↓ riser, ↓↑↓ knuckle) · Press again as he strikes it') : ''; if (hint.textContent !== txt) hint.textContent = txt;
       if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) banner.classList.remove('show'); }
       if (toastT > 0) { toastT -= dt; if (toastT <= 0) toast.classList.remove('show'); }
       // how the duel stands, told to the platform whenever it changes (ahead: the round would pay)

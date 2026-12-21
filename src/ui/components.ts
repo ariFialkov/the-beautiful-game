@@ -167,12 +167,15 @@ export function keyboardDiagram(compact = false): HTMLElement {
 
 /** Controls while lining up a free kick (direct: aim on the goal; otherwise a direction to play it). */
 export function freeKickHint(direct: boolean): string {
-  const l = input.buttonLabels(); const aim = direct ? 'aim' : 'direction';
-  // (direct: the target and the curl both spring back when let go, and the strike is a second press, as a penalty)
-  const strike = direct ? ', press again as he strikes it' : ', release to strike';
-  return input.lastSource === 'gamepad' ? `Stick ${aim} · Right stick or ${l.switch}/${l.finesse} curl · Hold ${l.shoot} power${strike} · ${l.pass} Pass · ${l.lob} Cross`
-    : input.lastSource === 'touch' ? `Drag to ${direct ? 'aim' : 'turn'} · Hold Curl to bend · Hold Shoot for power${direct ? ', tap again as he strikes it' : ''} · Pass / Cross to play it short`
-    : `WASD ${aim} · Arrows or U / O curl · Hold L for power${strike} · K pass · J cross · I through`;
+  const l = input.buttonLabels();
+  // (direct: the target springs back when let go, the spin is drawn on the right stick in the run-up, and the strike
+  // is a second press, as a penalty)
+  if (!direct) return input.lastSource === 'gamepad' ? `Stick direction · Hold ${l.shoot} power, release to strike · ${l.pass} Pass · ${l.lob} Cross`
+    : input.lastSource === 'touch' ? 'Drag to turn · Hold Shoot for power · Pass / Cross to play it short'
+    : 'WASD direction · Hold L for power, release to strike · K pass · J cross · I through';
+  return input.lastSource === 'gamepad' ? `Stick aim · Hold ${l.shoot} power · Right stick spin: ↓→↑ / ↓←↑ curl, ↓↑ dip, ↑↓ riser, ↓↑↓ knuckle · ${l.shoot} again as he strikes it`
+    : input.lastSource === 'touch' ? 'Drag to aim · Hold Shoot for power · Draw spin on the pad · Tap Shoot again as he strikes it'
+    : 'WASD aim · Hold L for power · Arrow keys spin: ↓→↑ / ↓←↑ curl, ↓↑ dip, ↑↓ riser, ↓↑↓ knuckle · L again as he strikes it';
 }
 
 /** Taking a corner: the marker, the cross, the short option. */

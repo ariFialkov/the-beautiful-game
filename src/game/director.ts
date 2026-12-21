@@ -285,7 +285,8 @@ export class Director {
     const { goalWidth: gw, goalHeight: gh } = mt.pitch;
     const keeper = mt.opponentsOf(hit.team).agents.find((a) => a.isGK);
     // (a keeper you're diving yourself can't be relied on to make the save: then the strike itself goes wrong)
-    if (keeper && !keeper.busy() && !(mt.penalty && mt.humanTeam === keeper.team) && Math.abs(keeper.pos.x - hit.lineX) < 5 && Math.abs(hit.z) < gw / 2) {
+    // (and a knuckleball: the keeper reads it as it looks, not as it'll wobble, so he can't be relied on either)
+    if (keeper && !keeper.busy() && b.knuckle <= 0 && !(mt.penalty && mt.humanTeam === keeper.team) && Math.abs(keeper.pos.x - hit.lineX) < 5 && Math.abs(hit.z) < gw / 2) {
       const kp = keeperSavePlan(mt, keeper, { t: hit.t, y: hit.y, z: hit.z });
       const avail = hit.t - kp.reaction - 0.06;
       // (off his line, a ball that's still above his reach as it passes him isn't his, however gently it's dropping in)

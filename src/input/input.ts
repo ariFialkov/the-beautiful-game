@@ -51,8 +51,6 @@ export class InputManager {
   loft = new Button();
   /** The pass key on a keyboard is down: defending, the same key switches player (and holds to contain). */
   passKey = false;
-  /** Free-kick curl from touch buttons: -1, 0, 1. */
-  touchCurl = 0;
   gamepadConnected = false;
   gamepadKind: 'xbox' | 'playstation' | 'generic' = 'generic';
   lastSource: 'keyboard' | 'gamepad' | 'touch' = 'keyboard';

@@ -5,7 +5,7 @@ import { PITCH_11, v2 } from '../src/game/pitch';
 import { TEAM_BY_ID, rosterOf, startingXI } from '../shared/teams';
 
 const btn = (down = false, justPressed = false, justReleased = false) => ({ down, justPressed, justReleased });
-const pad = (o: Record<string, any> = {}) => ({ move: { x: 0, y: 0 }, sprint: btn(), pass: btn(), shoot: btn(), through: btn(), lob: btn(), switch: btn(), slide: btn(), finesse: btn(), shield: btn(), touchCurl: 0, ...o }) as any;
+const pad = (o: Record<string, any> = {}) => ({ move: { x: 0, y: 0 }, sprint: btn(), pass: btn(), shoot: btn(), through: btn(), lob: btn(), switch: btn(), slide: btn(), finesse: btn(), shield: btn(), aim: { x: 0, y: 0 }, ...o }) as any;
 
 function match(human: number | null) {
   const home = TEAM_BY_ID['lon-royals'], away = TEAM_BY_ID['mad-blancos'];
@@ -40,7 +40,7 @@ test('free kick: a full wall close in, a short one wide, none when it can only b
   assert.ok(!far.direct && far.wall.length === 0, 'a free kick from deep: no wall');
 });
 
-test('free kick: the human lines it up at leisure, aims, curls and strikes it; the wall jumps', () => {
+test('free kick: the human lines it up at leisure, aims, draws spin in the run-up and strikes it; the wall jumps', () => {
   const m = match(0); const fk = freeKick(m, 22, 3);
   const taker = fk.taker; assert.equal(m.controlled, taker);
   // nothing happens on its own: no auto-pilot, no kick
@@ -51,15 +51,18 @@ test('free kick: the human lines it up at leisure, aims, curls and strikes it; t
   for (let i = 0; i < 20; i++) m.update(1 / 60, pad({ move: { x: 1, y: 0.5 } }));
   const right = m.stickToWorld(1, 0);
   assert.ok((fk.aim.z - z0) * Math.sign(right.z) > 0.6 && fk.aim.y > y0 + 0.2, 'aim moved right and up');
-  // curl with RB
-  for (let i = 0; i < 30; i++) m.update(1 / 60, pad({ finesse: btn(true) }));
-  assert.ok(fk.curl > 0.6, `curl ${fk.curl}`);
   // hold shoot for power, then release
   for (let i = 0; i < 36; i++) m.update(1 / 60, pad({ shoot: btn(true, i === 0) }));
   assert.equal(m.charge?.kind, 'fk');
   m.update(1 / 60, pad({ shoot: btn(false, false, true) }));
-  let struck = false, jumped = false;
-  for (let i = 0; i < 90 && !struck; i++) { m.update(1 / 60, pad()); struck = m.ball.lastTouch === taker && !m.ball.owner; }
+  // the run-up: long enough to draw spin on it (down, round the right-hand side, up: curl to the left)
+  assert.equal(fk.stage, 'runup');
+  for (const [x, y] of [[0, -1], [0.7, -0.7], [1, 0], [0.7, 0.7], [0, 1], [0, 0]]) for (let i = 0; i < 4; i++) m.update(1 / 60, pad({ aim: { x, y } }));
+  assert.equal(fk.spin.spin.kind, 'curlL');
+  assert.ok(!(m.ball.lastTouch === taker && !m.ball.owner), 'not struck yet: still in the run-up');
+  let struck = false, jumped = false; const t0 = m.time;
+  for (let i = 0; i < 150 && !struck; i++) { m.update(1 / 60, pad()); struck = m.ball.lastTouch === taker && !m.ball.owner; }
+  assert.ok(m.time - t0 > 0.6, 'a measured run-up');
   assert.ok(struck, 'the taker steps up and strikes it');
   assert.equal(m.freeKick, null, 'the free kick is over once it is struck');
   for (const w of fk.wall) jumped ||= w.action?.type === 'header';

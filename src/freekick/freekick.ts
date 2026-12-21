@@ -3,8 +3,13 @@ import type { FreeKickScript, FreeKickRoundPlan, PlayerCard, MissStyle, ShotStyl
 import type { Kit, Team } from '@shared/teams';
 import { Ball, BallBody, BALL_R, solveKick, type GoalFrame, type V3 } from '../game/ball';
 import { SURFACES, type SurfaceId } from '../game/surface';
+import { SpinGesture, spinStrike } from '../game/spinGesture';
 
-interface Launch { v: V3; w: V3; }
+/** A strike: launch velocity and spin, and for a knuckleball its wobble (the seed fixes it, so a preview of the
+ *  flight is the flight). */
+interface Launch { v: V3; w: V3; knuckle?: number; seed?: number }
+/** A clean free kick's topspin with none put on it (as in the match). */
+const FK_TOP = 18;
 import { PITCH_11 } from '../game/pitch';
 import { Stadium } from '../render/stadium';
 import { makeLighting, type Stage } from '../render/scene';
@@ -29,8 +34,8 @@ export class FreeKickGame {
   round = 0;
   results: Array<{ player: boolean; bot: boolean }> = [];
   aim = { z: 0, y: 1.4 };        // target point on the goal plane (metres)
-  /** Curl, -1..1, as the meter shows it: the side the ball swings out to before it bends back in to the target. */
-  curl = 0;
+  /** Your spin, drawn with the right stick (arrow keys, the touch spin pad) from the first press of shoot to the strike. */
+  spin = new SpinGesture();
   /** A touch drag held on the aim pad, as a stick (-1..1): the aim follows it and springs back when it's let go. */
   touchStick = { x: 0, y: 0 };
   /** The second press in the run-up (seconds after the release), and how it was timed to the strike. */
@@ -108,7 +113,7 @@ export class FreeKickGame {
     const keeper = who === 'player' ? this.keeper : this.botKeeper;
     const otherKeeper = who === 'player' ? this.botKeeper : this.keeper;
     const back = this.goalDir.clone().multiplyScalar(-1);
-    kicker.root.position.copy(this.ballPos0).addScaledVector(back, 2.2).add(new THREE.Vector3(0, 0, -0.35)); kicker.root.position.y = 0;
+    kicker.root.position.copy(this.ballPos0).addScaledVector(back, who === 'player' ? 3.4 : 2.2).add(new THREE.Vector3(0, 0, -0.35)); kicker.root.position.y = 0;
     kicker.root.rotation.y = Math.atan2(this.goalDir.x, this.goalDir.z);
     other.root.position.set(-20, 0, 0); // bench
     otherKeeper.root.position.set(-25, 0, 3);
@@ -123,23 +128,31 @@ export class FreeKickGame {
     this.keeperState = { x: L / 2 - 0.6, z: kz, diveT: -1, diveDir: 0, diveTarget: { z: 0, y: 1 }, reach: 1.6, save: false };
     keeper.root.position.set(L / 2 - 0.6, 0, kz); keeper.root.rotation.y = -Math.PI / 2;
     this.wallJump = 0; this.kickAnim = -1; this.pendingLaunch = null; this.shotResolved = false; this.flightTime = 0; this.magnetActive = false;
-    this.aim = { z: 0, y: 1.3 }; this.curl = 0; this.power = 0; this.charging = false; this.pressAt = -1; this.timing = null;
+    this.aim = { z: 0, y: 1.3 }; this.spin.reset(); this.power = 0; this.charging = false; this.pressAt = -1; this.timing = null;
   }
 
   /** Launch toward (goal line, z, y) at `speed` with curl (-1..1, + bends right), using the shared physics solver.
    *  `sigma` adds strike error. */
-  private launchFor(targetZ: number, targetY: number, speed: number, curl: number, sigma: number, top = 12): Launch {
+  private launchFor(targetZ: number, targetY: number, speed: number, curl: number, sigma: number, top = 12, knuckle = 0): Launch {
     const sol = solveKick({ x: this.ballPos0.x, y: BALL_R, z: this.ballPos0.z }, { x: this.pitch.length / 2 + 0.2, y: targetY, z: targetZ }, speed, curl * 55, top, this.ball.surface);
     const g = () => (Math.random() * 2 - 1) * sigma;
     const hs = Math.hypot(sol.v.x, sol.v.z), sp = Math.hypot(hs, sol.v.y);
     const yaw = Math.atan2(sol.v.z, sol.v.x) + g() * 1.4, pitch = Math.atan2(sol.v.y, hs) + g();
-    return { v: { x: Math.cos(yaw) * Math.cos(pitch) * sp, y: Math.sin(pitch) * sp, z: Math.sin(yaw) * Math.cos(pitch) * sp }, w: sol.w };
+    return { v: { x: Math.cos(yaw) * Math.cos(pitch) * sp, y: Math.sin(pitch) * sp, z: Math.sin(yaw) * Math.cos(pitch) * sp }, w: sol.w, knuckle, seed: Math.random() };
   }
+  /** A fresh ball on the spot, struck with `l` (its knuckleball wobble too). */
+  private launched(l: Launch): BallBody {
+    const b = new BallBody(); b.surface = this.ball.surface;
+    b.x = this.ballPos0.x; b.y = BALL_R; b.z = this.ballPos0.z; b.vx = l.v.x; b.vy = l.v.y; b.vz = l.v.z; b.wx = l.w.x; b.wy = l.w.y; b.wz = l.w.z;
+    b.knuckle = l.knuckle ?? 0; b.knuckleSeed = l.seed ?? 0; b.knuckleT = 0;
+    return b;
+  }
+  /** Free-kick pace (as in the match): struck like a shot, harder from further out. */
+  private shotSpeed(power: number, targetZ: number) { const d = Math.hypot(this.pitch.length / 2 - this.ballPos0.x, targetZ - this.ballPos0.z); return Math.min(34, 10 + 0.5 * d + power * 12); }
 
   /** Full flight simulation with wall and woodwork (no keeper): does this strike end up in the net? */
   private wouldScore(l: Launch): boolean {
-    const b = new BallBody(); b.surface = this.ball.surface;
-    b.x = this.ballPos0.x; b.y = BALL_R; b.z = this.ballPos0.z; b.vx = l.v.x; b.vy = l.v.y; b.vz = l.v.z; b.wx = l.w.x; b.wy = l.w.y; b.wz = l.w.z;
+    const b = this.launched(l);
     const wall = this.kickWho === 'player' ? this.wall : this.botWall; const line = this.pitch.length / 2 + BALL_R;
     for (let t = 0; t < 4; t += 1 / 120) {
       const px = b.x; b.integrate(1 / 120, [this.goalFrame]);
@@ -152,8 +165,7 @@ export class FreeKickGame {
 
   /** Simulate a launch: where it crosses the keeper's line, and whether it clears the wall. */
   private preview(l: Launch): { z: number; y: number; clearsWall: boolean } {
-    const b = new BallBody(); b.surface = this.ball.surface;
-    b.x = this.ballPos0.x; b.y = BALL_R; b.z = this.ballPos0.z; b.vx = l.v.x; b.vy = l.v.y; b.vz = l.v.z; b.wx = l.w.x; b.wy = l.w.y; b.wz = l.w.z;
+    const b = this.launched(l);
     const wall = this.kickWho === 'player' ? this.wall : this.botWall; let clears = true;
     for (let t = 0; t < 3 && b.x < this.pitch.length / 2 - 0.6; t += 1 / 120) {
       b.integrate(1 / 120);
@@ -170,15 +182,16 @@ export class FreeKickGame {
     this.emit({ type: 'kick', power: Math.hypot(launch.v.x, launch.v.y, launch.v.z) / 30 });
   }
 
-  /** The human's kick: aim point, power and curl. */
+  /** The human's kick: aim point, power and the spin drawn on it. */
   private playerShoot() {
     const plan = this.plan;
-    const speed = 15 + this.power * 14;
+    const speed = this.shotSpeed(this.power, this.aim.z);
+    // the spin: the camera is behind him, so a curl to the left of the picture is to his left (the solver's - side)
+    const sp = spinStrike(this.spin.spin, FK_TOP); const top = sp.top, knuckle = sp.knuckle;
     // (the second press: green is true, early or late spreads it, and none at all is worst)
     const tk = this.timing === 'green' ? 0.3 : this.timing === 'good' ? 1 : 2.2;
-    const sigma = (0.012 + this.power * 0.025 + Math.abs(this.curl) * 0.01) * tk;
-    // (the meter's side is where it swings out to, so it bends back the other way: spin the opposite side)
-    let targetZ = this.aim.z, targetY = this.aim.y, curl = -this.curl;
+    const sigma = (0.012 + this.power * 0.025 + Math.abs(sp.curl) * 0.01) * tk;
+    let targetZ = this.aim.z, targetY = this.aim.y; const curl = sp.curl;
     if (plan.goalMagnet) {
       // scripted assist: nudge the aim inside the frame away from the keeper
       const gw = this.pitch.goalWidth; const away = this.keeperState.z >= 0 ? -1 : 1;
@@ -186,13 +199,13 @@ export class FreeKickGame {
       targetY = Math.min(this.pitch.goalHeight - 0.5, Math.max(0.5, targetY));
       this.magnetActive = true;
     }
-    let launch = this.launchFor(targetZ, targetY, speed, curl, plan.goalMagnet ? 0 : sigma);
+    let launch = this.launchFor(targetZ, targetY, speed, curl, plan.goalMagnet ? 0 : sigma, top, knuckle);
     if (plan.goalMagnet) {
       // scripted assist: find a version of this strike that clears the wall and finds the corner
       const gw = this.pitch.goalWidth, gh = this.pitch.goalHeight; const away = this.keeperState.z >= 0 ? -1 : 1;
       outer: for (const y of [targetY, 1.9, 2.05, 2.15]) for (const z of [targetZ, away * (gw / 2 - 0.6), away * (gw / 2 - 0.9)]) for (const c of [curl, -away * 0.8, away * 0.8]) {
         if (Math.abs(z) > gw / 2 - 0.4 || y > gh - 0.25) continue;
-        const l = this.launchFor(z, y, Math.max(speed, 20), c, 0); const pv = this.preview(l);
+        const l = this.launchFor(z, y, Math.max(speed, 20), c, 0, c === curl ? top : FK_TOP, c === curl ? knuckle : 0); const pv = this.preview(l);
         if (pv.clearsWall && Math.abs(pv.z) < gw / 2 - 0.3 && pv.y < gh - 0.2 && this.wouldScore(l)) { launch = l; targetZ = z; targetY = y; break outer; }
       }
     }
@@ -256,7 +269,8 @@ export class FreeKickGame {
         this.steer(dt, input);
         // hold for power, release to start the run-up
         const btn = input.shoot.down || input.pass.down;
-        if (btn) { this.charging = true; this.power = Math.min(1, this.power + dt / 1.1); }
+        if (btn && !this.charging) this.spin.reset(); // (the first press: from here to the strike, the right stick draws spin)
+        if (btn) { this.charging = true; this.power = Math.min(1, this.power + dt / 1.1); this.spin.feed(input.aim?.x ?? 0, input.aim?.y ?? 0); }
         if ((btn && this.power >= 1) || (!btn && this.charging)) {
           this.power = Math.max(0.18, this.power); this.charging = false; this.pressAt = -1; this.timing = null;
           this.kickAnim = 0; this.kickWho = 'player'; this.setPhase('runup');
@@ -264,11 +278,11 @@ export class FreeKickGame {
         break;
       }
       case 'runup': {
-        // still aiming and curling (both spring back if let go) - and the second press, timed to the strike
-        this.steer(dt, input);
+        // still aiming (it springs back if let go) and drawing spin - and the second press, timed to the strike
+        this.steer(dt, input); this.spin.feed(input.aim?.x ?? 0, input.aim?.y ?? 0);
         if ((input.shoot.justPressed || input.pass.justPressed) && this.pressAt < 0) this.pressAt = this.kickAnim;
-        if (this.kickAnim + dt >= FreeKickGame.STRIKE) {
-          const diff = this.pressAt < 0 ? 9 : this.pressAt - (FreeKickGame.STRIKE - 0.06);
+        if (this.kickAnim + dt >= this.strikeAt) {
+          const diff = this.pressAt < 0 ? 9 : this.pressAt - (this.strikeAt - 0.06);
           this.timing = Math.abs(diff) < 0.07 ? 'green' : Math.abs(diff) < 0.17 ? 'good' : 'poor';
           this.emit({ type: 'timing', result: this.timing });
           this.playerShoot(); this.setPhase('flight');
@@ -287,31 +301,33 @@ export class FreeKickGame {
     // kick animation + ball launch at the strike moment
     if (this.kickAnim >= 0) {
       this.kickAnim += dt;
-      if (this.pendingLaunch && this.kickAnim >= FreeKickGame.STRIKE) { const l = this.pendingLaunch; this.ball.strike(l.v, l.w, null, 0); this.pendingLaunch = null; this.flightTime = 0; this.wallJump = 0.01; }
-      if (this.kickAnim > 1.2) this.kickAnim = -1;
+      if (this.pendingLaunch && this.kickAnim >= this.strikeAt) {
+        const l = this.pendingLaunch; this.ball.strike(l.v, l.w, null, 0); this.pendingLaunch = null; this.flightTime = 0; this.wallJump = 0.01;
+        if (l.knuckle) { this.ball.knuckle = l.knuckle; this.ball.knuckleSeed = l.seed ?? 0; this.ball.knuckleT = 0; }
+      }
+      if (this.kickAnim > this.strikeAt + 0.8) this.kickAnim = -1;
     }
     if (this.wallJump > 0) this.wallJump += dt;
     this.render(dt, time, input);
   }
 
-  /** Seconds from the release to the strike (the run-up). */
-  static readonly STRIKE = 0.42;
+  /** Seconds from the release to the strike: your run-up (time to draw spin on it, then press again as he strikes it). */
+  static readonly STRIKE = 1.2;
+  /** The bot's run-up. */
+  static readonly BOT_STRIKE = 0.42;
+  private get strikeAt() { return this.kickWho === 'player' ? FreeKickGame.STRIKE : FreeKickGame.BOT_STRIKE; }
   /** For the HUD: how far through the run-up, and where the green zone is. */
   timingBar(): { progress: number; green: [number, number] } | null {
-    if (this.phase !== 'runup') return null; const T = FreeKickGame.STRIKE;
+    if (this.phase !== 'runup') return null; const T = this.strikeAt;
     return { progress: Math.min(1, Math.max(0, this.kickAnim) / T), green: [(T - 0.13) / T, 1] };
   }
-  /** Aim and curl, both elastic (as a penalty's aim): the stick pulls the target out from the middle of the goal and
-   *  it springs back when let go; the right stick (or holding L1 / R1, the curl buttons) pulls the curl out to a side,
-   *  and it springs back to none. */
+  /** The aim, elastic (as a penalty's): the stick pulls the target out from the middle of the goal and it springs back
+   *  when let go. */
   private steer(dt: number, input: InputManager) {
     const { goalWidth: gw, goalHeight: gh } = this.pitch;
     const st = Math.hypot(this.touchStick.x, this.touchStick.y) > 0.02 ? this.touchStick : input.move;
     const tz = st.x * (gw / 2 + 1.2), ty = 1.3 + st.y * (gh / 2 + 0.6);
     const k = 1 - Math.exp(-dt * 7); this.aim.z += (tz - this.aim.z) * k; this.aim.y += (Math.max(0.3, Math.min(3.4, ty)) - this.aim.y) * k;
-    const held = input.loft?.down || input.switch?.down || input.touchCurl < 0 ? -1 : input.finesse.down || input.touchCurl > 0 ? 1 : 0;
-    const ax = input.aim?.x ?? 0; const want = Math.abs(ax) > 0.12 ? ax : held;
-    this.curl += (want - this.curl) * (1 - Math.exp(-dt * (want ? 4 : 7)));
   }
 
   private setPhase(p: FKPhase) {
@@ -409,12 +425,13 @@ export class FreeKickGame {
     const wall = this.kickWho === 'player' ? this.wall : this.botWall;
     // kicker: run-up then strike
     if (this.kickAnim >= 0) {
-      const t = this.kickAnim;
+      const t = this.kickAnim; const T = this.strikeAt; const k0 = T - 0.17; // (the swing starts 0.17 s before the strike)
       const back = this.goalDir.clone().multiplyScalar(-1);
-      const runT = Math.min(1, t / 0.42);
-      kicker.root.position.copy(this.ballPos0).addScaledVector(back, 2.2 - 1.75 * runT).add(new THREE.Vector3(0, 0, -0.35 * (1 - runT * 0.5))); kicker.root.position.y = 0;
+      // the run-up: a longer, measured one for yours (from further back), easing into the last stride
+      const from = T > 0.6 ? 3.4 : 2.2; const u = Math.min(1, t / T); const runT = T > 0.6 ? u * (2 - u) * 0.15 + u * 0.85 : u;
+      kicker.root.position.copy(this.ballPos0).addScaledVector(back, from - (from - 0.45) * runT).add(new THREE.Vector3(0, 0, -0.35 * (1 - runT * 0.5))); kicker.root.position.y = 0;
       const ballAt = { x: this.ballPos0.x, y: 0.11, z: this.ballPos0.z };
-      kicker.puppetUpdate(dt, t < 0.25 ? { state: 'run', ball: ballAt } : { state: 'kick', t: t - 0.25, duration: 0.6, strike: 0.17, contact: ballAt, dir: { x: this.goalDir.x, z: this.goalDir.z }, kind: 'shoot', side: 'R', ball: ballAt });
+      kicker.puppetUpdate(dt, t < k0 ? { state: 'run', ball: ballAt } : { state: 'kick', t: t - k0, duration: 0.6, strike: 0.17, contact: ballAt, dir: { x: this.goalDir.x, z: this.goalDir.z }, kind: 'shoot', side: 'R', ball: ballAt });
     } else kicker.puppetUpdate(dt, { state: 'idle', ball: { x: b.x, y: b.y, z: b.z } });
     idle.puppetUpdate(dt, { state: 'idle', ball: { x: b.x, y: b.y, z: b.z } });
     const ks = this.keeperState;

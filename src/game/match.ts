@@ -11,6 +11,7 @@ import { SURFACES, type Surface, type SurfaceId } from './surface';
 import { Motion } from './motion';
 import { SKILLS, SkillStick, skillExit, skillFrame, type SkillMove } from './skills';
 import { pointSegment, segmentSegment, type Capsule, type Side } from './skeleton';
+import { SpinGesture, spinStrike } from './spinGesture';
 import type { InputManager } from '../input/input';
 
 /** `ordered`: the players are already in the order of the side's formation slots (a line-up set up in the menu), and
@@ -49,9 +50,9 @@ export interface FreeKick {
   aim: { z: number; y: number };
   /** Indirect: the direction the taker is facing to play it. */
   dir: V2;
-  /** -1..1, the curl meter: the side (as you look at it) the ball swings out to before bending back in to the aim, so
-   *  + goes out to the right and bends in from there. Held out by the right stick or a shoulder button; springs back. */
-  curl: number;
+  /** Your direct free kick's spin, put on with the right stick (the arrow keys, the touch spin pad) between the first
+   *  press of shoot and the strike: curl either way, topspin, backspin or a knuckleball (see `SpinGesture`). */
+  spin: SpinGesture;
   /** Your direct free kick: aiming, or in the run-up after the power is set (the second press is timed to the strike). */
   stage?: 'aim' | 'runup'; releasedAt?: number; pressAt?: number;
   /** Where the defending keeper stands. */
@@ -84,6 +85,11 @@ export type MatchEvent =
 
 /** Substitutions a side may make in 11-a-side (futsal subs roll, without a limit). */
 export const MAX_SUBS = 5;
+/** A direct free kick's topspin with none put on it: struck clean, like a shot, it dips a little. */
+export const FK_TOP = 18;
+/** Seconds from releasing shoot (the power set) to the strike of your direct free kick: the run-up, long enough to put
+ *  spin on it with the right stick and then time the second press. */
+export const FK_RUNUP = 1.25;
 
 export class TeamState {
   score = 0; agents: Agent[] = []; kickoffs = 0;
@@ -140,6 +146,12 @@ export class Match {
   passAssist: { passer: Agent; receiver: Agent; aim: V2; until: number; lofted: boolean; spot: V2 | null; run: V2 | null } | null = null;
   /** The controlled player is being steered by the receive assist this step (his first touch then takes it on, or settles it). */
   private receiveAssisting = false;
+  /** The air-ball magnet (FIFA style) is on: your man is drawn under a loose high ball. (Off only to measure it.) */
+  airMagnetOn = true;
+  /** How long the stick has been pushed hard (the air magnet lets go of a man you're steering hard elsewhere). */
+  private airHold = 0;
+  /** Your man is being drawn under a high ball (for tests and the HUD). */
+  airMagnetActive = false;
   /** The human's stick this frame (world space). */
   private stick: V2 = { x: 0, z: 0 };
   private restartAt = 0;
@@ -271,7 +283,7 @@ export class Match {
   /** Predicted free flight of the ball (cached per step), used by AI interception, keepers and the director. */
   predicted(): PathPoint[] {
     if (this.pathCache?.step === this.stepCount) return this.pathCache.path;
-    const path = this.ball.held ? [{ t: 0, x: this.ball.x, y: this.ball.y, z: this.ball.z, vx: 0, vz: 0 }] : predictPath(this.ball, 4.5, 1 / 30); // (as far ahead as the longest ball is played: a through ball rolled 40 m is still on its way after three seconds)
+    const path = this.ball.held ? [{ t: 0, x: this.ball.x, y: this.ball.y, z: this.ball.z, vx: 0, vz: 0 }] : predictPath(this.ball, 4.5, 1 / 30, true); // (as the players read it: a knuckleball's wobble can't be seen coming) (as far ahead as the longest ball is played: a through ball rolled 40 m is still on its way after three seconds)
     this.pathCache = { step: this.stepCount, path }; return path;
   }
 
@@ -604,14 +616,14 @@ export class Match {
     wall.forEach((a, i) => {
       a.pos = { ...spots[i] }; a.prevPos = { ...a.pos }; a.vel = { x: 0, z: 0 }; a.heading = v2.norm(v2.sub(pos, a.pos)); a.action = null;
     });
-    // a run-up for a shot: the taker stands a couple of strides back, off to one side
+    // a run-up for a shot: the taker stands a few strides back, off to one side
     if (direct) {
-      const side = Math.random() < 0.5 ? 1 : -1; const back = v2.add(v2.scale(toGoal, -1.7), v2.scale({ x: -toGoal.z, z: toGoal.x }, side * 0.9));
+      const side = Math.random() < 0.5 ? 1 : -1; const back = v2.add(v2.scale(toGoal, -2.6), v2.scale({ x: -toGoal.z, z: toGoal.x }, side * 1.1));
       taker.pos = v2.add(pos, back); taker.prevPos = { ...taker.pos }; taker.heading = toGoal;
     }
     this.freeKick = {
       team: teamIdx, taker, pos: { ...pos }, direct, wall, wallSpots: spots, nearSide: s,
-      aim: { z: 0, y: 1.3 }, dir: toGoal, curl: 0, // (the target springs back to the middle of the goal)
+      aim: { z: 0, y: 1.3 }, dir: toGoal, spin: new SpinGesture(), // (the target springs back to the middle of the goal)
       keeperZ: direct ? -s * gw * (n >= 3 ? 0.13 : 0.06) : 0,
       aiAt: this.time + (direct ? 2.5 : 1.6),
     };
@@ -624,27 +636,29 @@ export class Match {
     return v2.norm({ x: gx - fk.pos.x, z: fk.aim.z - fk.pos.z });
   }
 
-  /** Strike a free kick at a point on the goal plane: power sets the pace, curl bends it (around or over the wall). */
-  takeFreeKickShot(a: Agent, power: number, z: number, y: number, curl: number, botSkill?: number) {
+  /** Strike a free kick at a point on the goal plane: power sets the pace, curl (+ bends to the taker's right) takes it
+   *  round the wall, topspin dips it over, and a knuckleball wobbles. */
+  takeFreeKickShot(a: Agent, power: number, z: number, y: number, curl: number, botSkill?: number, top = FK_TOP, knuckle = 0) {
     const gx = this.teams[a.team].attackDir * (this.pitch.length / 2 + 0.2);
     const dir = v2.norm({ x: gx - this.ball.x, z: z - this.ball.z });
-    this.startKick(a, 'shoot', power, dir, { fk: { z, y, curl, speed: this.freeKickSpeed(power) }, botSkill });
+    this.startKick(a, 'shoot', power, dir, { fk: { z, y, curl, top, knuckle, speed: this.freeKickSpeed(power, Math.hypot(gx - this.ball.x, z - this.ball.z)) }, botSkill });
   }
 
-  /** The spin for your free kick's curl meter: it swings out to the meter's side (as the camera sees it), so it bends
-   *  back the other way - toward the taker's left for a + meter when looking along the strike. */
-  freeKickSpin(fk: FreeKick): number {
+  /** Your free kick's spin as struck: the gesture's curl is as you see it on screen (a curl to the left bends to the
+   *  left of the picture), turned into side spin for the solver (+ to the taker's right). */
+  freeKickSpin(fk: FreeKick): { curl: number; top: number; knuckle: number } {
     const gx = this.teams[fk.team].attackDir * this.pitch.length / 2; const f = v2.norm({ x: gx - fk.pos.x, z: fk.aim.z - fk.pos.z });
     const scr = this.stickToWorld(1, 0); const facing = Math.sign(scr.x * -f.z + scr.z * f.x) || 1; // (+1: screen right is his right)
-    return -fk.curl * facing;
+    const s = spinStrike(fk.spin.spin, FK_TOP); return { ...s, curl: s.curl * facing };
   }
   /** For the HUD: your free kick's run-up - how far through it, and where the green zone is. */
   freeKickTiming(): { progress: number; green: [number, number] } | null {
     const fk = this.freeKick; if (!fk || fk.stage !== 'runup' || fk.releasedAt === undefined) return null;
-    return this.strikeTiming(fk.taker, fk.releasedAt);
+    return this.strikeTiming(fk.taker, fk.releasedAt, FK_RUNUP);
   }
-  /** Free-kick pace for a power (a futsal court is small: slower, so it can get up and down again). */
-  freeKickSpeed(power: number) { return this.pitch.futsal ? 11 + power * 13 : 16 + power * 15; }
+  /** Free-kick pace for a power and the distance to goal: struck like a shot, harder the further out it is so it
+   *  doesn't have to be looped up there (a futsal court is small: slower, so it can get up and down again). */
+  freeKickSpeed(power: number, dist = 20) { return this.pitch.futsal ? Math.min(26, 9 + 0.45 * dist + power * 11) : Math.min(34, 10 + 0.5 * dist + power * 12); }
 
   /** Simulate a free-kick strike: does it clear the wall (over it, or bent round it), and where does it cross the goal line? */
   freeKickFlight(fk: FreeKick, v: V3, w: V3, margin = 0): { clears: boolean; z: number; y: number } {
@@ -668,31 +682,37 @@ export class Match {
   aiFreeKick(a: Agent, skill: number): boolean {
     const fk = this.freeKick!; const { goalWidth: gw, goalHeight: gh } = this.pitch; const s = fk.nearSide;
     const gx = this.teams[a.team].attackDir * (this.pitch.length / 2 + 0.2); const from = { x: this.ball.x, y: BALL_R, z: this.ball.z };
-    let pick: { z: number; y: number; curl: number; power: number } | null = null;
+    let pick: { z: number; y: number; curl: number; power: number; top: number; knuckle: number } | null = null;
+    const dist = Math.hypot(gx - from.x, from.z);
     for (let i = 0; i < 28 && !pick; i++) {
       const far = Math.random() < 0.7; // usually the keeper's far side, now and then over the wall to the near post
       const z = (far ? -s : s) * (gw / 2 - 0.5 - Math.random() * 0.6), y = far ? 0.9 + Math.random() * 1.3 : 1.8 + Math.random() * 0.4;
-      const curl = (Math.random() < 0.8 ? 1 : -1) * Math.sign(-s * (this.teams[a.team].attackDir) || 1) * (0.3 + Math.random() * 0.7) * (far ? 1 : -1);
+      let curl = (Math.random() < 0.8 ? 1 : -1) * Math.sign(-s * (this.teams[a.team].attackDir) || 1) * (0.3 + Math.random() * 0.7) * (far ? 1 : -1);
+      // now and then the other spins: a dipping one over the wall, or a knuckleball from range
+      const style = Math.random(); let top = FK_TOP, knuckle = 0;
+      if (style < 0.2 && !far) { top = FK_TOP + 26; curl *= 0.3; }
+      else if (style > 0.8 && dist > 24) { top = 1; curl = 0; knuckle = 1; }
       const power = 0.4 + Math.random() * 0.45;
-      const sol = solveKick(from, { x: gx, y, z }, this.freeKickSpeed(power), curl * 55, 8, this.surface);
-      const f = this.freeKickFlight(fk, sol.v, sol.w, 0.2); // (room for the strike's error)
-      if (f.clears && Math.abs(f.z) < gw / 2 - 0.25 && f.y < gh - 0.15 && f.y > 0.15) pick = { z, y, curl, power };
+      const sol = solveKick(from, { x: gx, y, z }, this.freeKickSpeed(power, Math.hypot(gx - from.x, z - from.z)), curl * 55, top, this.surface);
+      const f = this.freeKickFlight(fk, sol.v, sol.w, knuckle ? 0.45 : 0.2); // (room for the strike's error, and a knuckleball's wobble)
+      if (f.clears && Math.abs(f.z) < gw / 2 - (knuckle ? 0.6 : 0.25) && f.y < gh - (knuckle ? 0.4 : 0.15) && f.y > 0.15) pick = { z, y, curl, power, top, knuckle };
     }
     if (!pick) return false; // no way past the wall: play it short instead
-    this.takeFreeKickShot(a, pick.power, pick.z, pick.y, pick.curl, skill);
+    this.takeFreeKickShot(a, pick.power, pick.z, pick.y, pick.curl, skill, pick.top, pick.knuckle);
     return true;
   }
 
   /** The human lining up a free kick: the stick moves the aim (on the goal for a shooting chance, otherwise the direction),
-   *  LB / RB (Q / E, or R) set the curl, shoot is held for power and released to strike; pass, through ball and cross
-   *  play it short. */
+   *  shoot is held for power and released to start the run-up, the right stick puts spin on it meanwhile, and shoot
+   *  again, timed to the strike, decides how true it goes; pass, through ball and cross play it short. */
   private freeKickInput(input: InputManager, dt: number) {
     const fk = this.freeKick!; const me = fk.taker; const b = this.ball; const { goalWidth: gw, goalHeight: gh } = this.pitch;
     me.intent.move = { x: 0, z: 0 }; me.intent.sprint = false; me.intent.jockey = false;
-    // the curl: elastic - the right stick (or a shoulder button held) pulls it out to a side, and it springs back to none
-    const pull = input.loft?.down || input.switch.down || input.touchCurl < 0 ? -1 : input.finesse.down || input.touchCurl > 0 ? 1 : 0;
-    const ax = input.aim?.x ?? 0; const want = Math.abs(ax) > 0.12 ? ax : pull;
-    fk.curl += (want - fk.curl) * (1 - Math.exp(-dt * (want ? 4 : 7)));
+    // the spin: drawn with the right stick from the first press of shoot until he strikes it
+    if (fk.direct && (fk.stage === 'runup' || input.shoot.down || this.charge?.kind === 'fk')) {
+      if (input.shoot.justPressed && fk.stage !== 'runup') fk.spin.reset();
+      fk.spin.feed(input.aim?.x ?? 0, input.aim?.y ?? 0);
+    }
     const st = input.move; const held = Math.hypot(st.x, st.y) > 0.2;
     if (fk.direct) {
       // the target: elastic, as a penalty's - pulled out from the middle of the goal by the stick, back when it's let go
@@ -715,7 +735,7 @@ export class Match {
     const c = this.charge;
     if (c?.kind === 'fk' && (input.shoot.justReleased || c.t >= 1.15)) {
       const p = Math.max(0.12, Math.min(1, c.t / 1.0)); this.charge = null;
-      if (fk.direct) { fk.stage = 'runup'; fk.releasedAt = this.time; fk.pressAt = -1; this.takeFreeKickShot(me, p, fk.aim.z, fk.aim.y, this.freeKickSpin(fk)); }
+      if (fk.direct) { fk.stage = 'runup'; fk.releasedAt = this.time; fk.pressAt = -1; this.takeFreeKickShot(me, p, fk.aim.z, fk.aim.y, 0); }
       else this.startKick(me, 'shoot', p, aim, {});
     } else if (input.pass.justReleased) { const p = Math.min(1, Math.max(0.2, c?.t ?? 0.2) / 0.5); this.startKick(me, 'pass', p, passDir, { targetAgent: this.pickPassTarget(me, passDir, false, false, p) ?? undefined }); this.charge = null; }
     else if (input.through.justPressed) this.startKick(me, 'through', 0.7, passDir, { targetAgent: this.pickPassTarget(me, passDir, true) ?? undefined });
@@ -1318,6 +1338,7 @@ export class Match {
         this.receiveAssisting = true;
       }
     }
+    if (!this.receiveAssisting) this.airMagnet(input, me, move, dt); else this.airHold = 0;
     const dBall = v2.dist(me.pos, bp);
     if (me.isGK) {
       // done with it: control goes back to an outfield player
@@ -1576,8 +1597,8 @@ export class Match {
     const pen = this.penalty; if (!pen || pen.stage !== 'runup') return null;
     return this.strikeTiming(pen.taker, pen.releasedAt);
   }
-  private strikeTiming(taker: Agent, releasedAt: number): { progress: number; green: [number, number] } {
-    const act = taker.action; const strikeAt = act?.type === 'kick' ? this.time - act.t + (act.data.strike ?? 0.2) : releasedAt + 0.7;
+  private strikeTiming(taker: Agent, releasedAt: number, runup = 0.7): { progress: number; green: [number, number] } {
+    const act = taker.action; const strikeAt = act?.type === 'kick' ? this.time - act.t + (act.data.strike ?? 0.2) : releasedAt + runup;
     const total = Math.max(0.2, strikeAt - releasedAt);
     return { progress: Math.min(1, (this.time - releasedAt) / total), green: [Math.max(0, (total - 0.13) / total), Math.min(1, (total - 0.01) / total)] };
   }
@@ -1596,6 +1617,49 @@ export class Match {
   private firstHold: { agent: Agent; until: number } | null = null;
   /** A held press that has been played first time: the button it was on, until it's let go. */
   private heldDone: KickKind | null = null;
+  /** The air-ball magnet: a loose ball in the air that your man is the one to deal with (a cross, a clearance, a
+   *  deflection, a high bounce) draws him smoothly to where he can take it - walking or running so he's there a beat
+   *  before it, then facing it. A light touch on the stick shades him a step to that side of where it comes down; the
+   *  stick pushed hard and held takes him wherever it says, as without the magnet. */
+  private airMagnet(input: InputManager, me: Agent, move: V2, dt: number) {
+    this.airMagnetActive = false;
+    const ml = v2.len(move);
+    this.airHold = ml > 0.85 ? this.airHold + dt : Math.max(0, this.airHold - dt * 3);
+    const b = this.ball;
+    if (!this.airMagnetOn || this.phase !== 'play' || b.owner || b.held || me.isGK || me.busy() || me.pendingKick || me.action?.type === 'kick') return;
+    if (b.inFlightShot || (b.lastTouch === me && this.time - b.lastTouchTime < 0.6)) return;
+    const land = predictLanding(b); if (!land || land.t < 0.3 || (b.y < 0.9 && land.apex < 1.3)) return; // (in the air, and properly up)
+    const rp = this.airReception(me); if (!rp) return;
+    if (Math.abs(rp.p.x) > this.pitch.length / 2 - 0.3 || Math.abs(rp.p.z) > this.pitch.width / 2 - 0.3) return; // (going out: let it)
+    const tl0 = v2.dist(me.pos, rp.p); if (rp.t < 0.2 || tl0 > 18) return;
+    // his ball to deal with: nobody on his side is clearly better placed for it
+    for (const a of this.teams[me.team].agents) if (a !== me && !a.isGK && !a.sentOff && v2.dist(a.pos, rp.p) < tl0 - 3 && tl0 > 4) return;
+    // a hard push of the stick, held, takes over (eased out, not snapped)
+    const w = 1 - Math.max(0, Math.min(1, (this.airHold - 0.15) / 0.3)); if (w <= 0) return;
+    // a lighter touch shades him a step to that side of it
+    const meet = ml > 0.2 ? v2.add(rp.p, v2.scale(move, 1.1 * Math.min(1, ml))) : rp.p;
+    const to = v2.sub(meet, me.pos); const tl = v2.len(to);
+    const cruise = me.maxSpeed * 0.7; const need = tl / Math.max(0.15, rp.t - 0.3); // (there a beat early)
+    let want: V2 = { x: 0, z: 0 }; let sprint = input.sprint.down;
+    if (tl > 0.3) { want = v2.scale(v2.norm(to), Math.max(0.2, Math.min(1, need / cruise))); sprint ||= need > cruise * 1.02; }
+    me.intent.move = w >= 1 ? want : v2.add(v2.scale(want, w), v2.scale(move, 1 - w));
+    me.intent.sprint = w > 0.5 ? sprint : input.sprint.down;
+    if (tl < 3) { const tb = v2.sub({ x: b.x, z: b.z }, me.pos); if (v2.len(tb) > 0.3) me.intent.face = v2.norm(tb); }
+    this.airMagnetActive = true;
+  }
+
+  /** Where a man gets under a ball in the air: the first place on its flight, as it comes down (or after it has
+   *  bounced), low enough to head, chest or foot (2 m) that he can get to by the time it does. */
+  airReception(me: Agent): { p: V2; t: number } | null {
+    const sp = me.maxSpeed * 0.92; let prevY = Infinity, down = false;
+    for (const q of this.predicted()) {
+      if (q.y < prevY - 1e-4) down = true; prevY = q.y;
+      if (q.t < 0.1 || !down || q.y > 2.0) continue;
+      const p = { x: q.x, z: q.z }; if (v2.dist(me.pos, p) <= sp * q.t + 0.4) return { p, t: q.t };
+    }
+    return null;
+  }
+
   /** Where he can be standing to strike a ball that's on its way first time, towards `dir`: the first place on its path
    *  he gets to (behind it, the way he'll hit it) by the time it does - or null, when it's going by out of his reach. */
   private meetPoint(a: Agent, dir: V2): V2 | null {
@@ -1634,7 +1698,7 @@ export class Match {
 
   /* ------------------------------ kicking ------------------------------ */
   /** Request a kick. The player takes it as soon as the ball is in reach (approaching it if needed). */
-  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2; kickoff?: boolean; flair?: boolean; face0?: V2; run0?: V2; accurate?: boolean; dropKick?: boolean; boot?: boolean }) {
+  startKick(a: Agent, kind: KickKind, power: number, dir: V2, opts: { targetAgent?: Agent; finesse?: boolean; low?: boolean; botSkill?: number; target?: { x: number; z: number; y?: number }; clear?: boolean; fk?: { z: number; y: number; curl: number; speed: number; top?: number; knuckle?: number }; chip?: boolean; driven?: boolean; lofted?: boolean; bounce?: boolean; keeperThrow?: 'roll' | 'overarm'; punt?: boolean; neutral?: boolean; pen?: boolean; deliver?: V2; kickoff?: boolean; flair?: boolean; face0?: V2; run0?: V2; accurate?: boolean; dropKick?: boolean; boot?: boolean }) {
     if (a.busy()) return;
     // (the skill modifier held as you press: a pass or shot with flair - not at a set piece, not from the hands)
     if ((kind === 'shoot' || kind === 'pass') && a === this.controlled && !this.autopilot && this.flairHeld && !opts.pen && !opts.fk && !opts.kickoff && !this.setPiece && !this.ball.held) opts = { face0: { ...a.heading }, run0: this.pressRun && this.time - this.pressRun.at < 0.8 ? this.pressRun.dir : undefined, ...opts, flair: true } as typeof opts;
@@ -1759,7 +1823,9 @@ export class Match {
     for (const a of this.agents) {
       const pk = a.pendingKick; if (!pk) continue;
       const mine = b.owner === a;
-      if (a.legsBusy() || (b.owner && !mine) || this.time - pk.t0 > 1.4) { a.pendingKick = null; continue; }
+      // (your direct free kick: a measured run-up, struck FK_RUNUP after the power is set)
+      const fkr = this.freeKick; const fkAt = fkr?.taker === a && fkr.stage === 'runup' && fkr.releasedAt !== undefined ? fkr.releasedAt + FK_RUNUP : -1;
+      if (a.legsBusy() || (b.owner && !mine) || this.time - pk.t0 > (fkAt > 0 ? FK_RUNUP + 1 : 1.4)) { a.pendingKick = null; continue; }
       if (a.action?.type === 'kick') continue;
       if (pk.opts.flair && !b.held) {
         const sp = this.planSpecial(a, pk);
@@ -1783,6 +1849,7 @@ export class Match {
       }
       // (a skill strike still to come on a ball not yet on him: he keeps meeting it rather than strike it plainly)
       if (inReach && pk.opts.flair && !mine && !held && this.time - pk.t0 < 0.6 && d > 0.7) inReach = false;
+      if (fkAt > 0 && this.time + strike < fkAt - STEP / 2) inReach = false; // (not yet: still running up)
       if (inReach) {
         const side: Side = lat >= 0 ? 'R' : 'L'; // strike with the foot on the ball's side
         const relV = Math.hypot(b.vx - a.vel.x, b.vz - a.vel.z);
@@ -1804,7 +1871,9 @@ export class Match {
           }
         }
         const to = v2.sub(meet, a.pos);
-        a.intent.steer = v2.len(to) > 0.1 ? v2.scale(v2.norm(to), Math.min(1, v2.len(to) + 0.3)) : { x: 0, z: 0 };
+        // (a timed run-up gets there as it's due to strike it, at the pace that takes)
+        const pace = fkAt > 0 ? Math.min(1, v2.len(to) / (Math.max(0.08, fkAt - full - this.time) * a.maxSpeed * 0.7) + 0.08) : Math.min(1, v2.len(to) + 0.3);
+        a.intent.steer = v2.len(to) > 0.1 ? v2.scale(v2.norm(to), pace) : { x: 0, z: 0 };
         a.intent.face = pk.dir;
       }
     }
@@ -2017,7 +2086,7 @@ export class Match {
     const from: V3 = throwIn ? { x: b.x, y: Math.max(1.6, b.y), z: b.z } : d.keeperThrow === 'overarm' ? { x: a.pos.x + a.heading.x * 0.3, y: 2.1, z: a.pos.z + a.heading.z * 0.3 }
       : d.keeperThrow === 'roll' ? { x: a.pos.x + a.heading.x * 0.5, y: 0.25, z: a.pos.z + a.heading.z * 0.5 } : d.held ? { x: a.pos.x + a.heading.x * 0.35, y: d.dropKick ? 0.18 : d.punt ? 0.55 : 1.0, z: a.pos.z + a.heading.z * 0.35 } : { x: b.x, y: b.y, z: b.z };
     const sprinting = a.speed() > a.maxSpeed * 0.75;
-    let v: V3; let w: V3; let yawErr = 0, pitchErr = 0;
+    let v: V3; let w: V3; let yawErr = 0, pitchErr = 0; let knuckle = 0;
     if (kind === 'shoot' && d.pen && this.penalty) {
       // a penalty: struck at the cursor; the timing of the second press decides how true it goes
       const pen = this.penalty; const gx = team.attackDir * (this.pitch.length / 2 + 0.2); const { goalHeight: gh2 } = this.pitch;
@@ -2033,19 +2102,20 @@ export class Match {
     } else if (kind === 'shoot' && d.fk) {
       // A free kick: struck at the aim point with the chosen pace and curl (the solver finds the launch; the error grows
       // with power and curl, and an overhit one rises over the bar).
-      const f = { ...(d.fk as { z: number; y: number; curl: number; speed: number }) };
+      const f = { ...(d.fk as { z: number; y: number; curl: number; speed: number; top?: number; knuckle?: number }) };
       const gx = team.attackDir * (this.pitch.length / 2 + 0.2);
-      // yours: struck where the target and the curl are as he hits it, and the second press decides how true it goes
+      // yours: struck where the target is as he hits it, with the spin you've drawn, and the second press decides how true it goes
       const live = this.freeKick?.taker === a && this.freeKick.stage === 'runup' ? this.freeKick : null; let tk = 1;
       if (live && human) {
-        f.z = live.aim.z; f.y = live.aim.y; f.curl = this.freeKickSpin(live);
+        f.z = live.aim.z; f.y = live.aim.y; const sp = this.freeKickSpin(live); f.curl = sp.curl; f.top = sp.top; f.knuckle = sp.knuckle;
+        f.speed = this.freeKickSpeed(d.power, Math.hypot(gx - from.x, f.z - from.z));
         const pa = live.pressAt ?? -1; const diff = pa < 0 ? 9 : pa - (this.time - 0.06);
         const result = Math.abs(diff) < 0.07 ? 'green' : Math.abs(diff) < 0.17 ? 'good' : 'poor';
         tk = result === 'green' ? 0.3 : result === 'good' ? 1 : 2.2;
         this.emit({ type: 'penaltyTiming', result, fk: true });
       }
-      const sol = solveKick(from, { x: gx, y: Math.max(0.15, f.y), z: f.z }, f.speed, f.curl * 55, 8, this.surface);
-      v = sol.v; w = sol.w;
+      const sol = solveKick(from, { x: gx, y: Math.max(0.15, f.y), z: f.z }, f.speed, f.curl * 55, f.top ?? FK_TOP, this.surface);
+      v = sol.v; w = sol.w; knuckle = f.knuckle ?? 0;
       const over = Math.max(0, d.power - 0.82) / 0.18;
       const sigma = human ? (0.012 + d.power * 0.02 + Math.abs(f.curl) * 0.01) * (1.3 - a.skill.shoot * 0.6) * tk : 0.045 - skill * 0.03;
       yawErr = gauss() * sigma; pitchErr = gauss() * sigma * 0.6 + (human ? over * 0.03 : 0);
@@ -2305,6 +2375,7 @@ export class Match {
     const nv = { x: Math.cos(yaw) * Math.cos(pitch) * sp, y: Math.sin(pitch) * sp, z: Math.sin(yaw) * Math.cos(pitch) * sp };
     if (d.held || throwIn) { b.x = from.x; b.y = from.y; b.z = from.z; b.held = false; }
     b.strike(nv, w, a, this.time);
+    if (knuckle > 0) { b.knuckle = knuckle; b.knuckleSeed = Math.random(); b.knuckleT = 0; } // (a knuckleball: next to no spin, and it wobbles)
     // the human takes over the intended receiver straight away (FIFA-style pass switching)
     if (human && kind !== 'shoot' && d.passTarget && this.humanTeam === a.team) {
       this.setControlled(d.passTarget);
