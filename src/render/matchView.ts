@@ -236,7 +236,7 @@ export class MatchView {
     this.rig.heightMul = state.settings.cameraHeight;
     this.rig.setFixed(new THREE.Vector3(0, 12, -(match.pitch.width / 2 + 9)), new THREE.Vector3(0, 0.4, -3));
     match.on((e) => {
-      if (e.type === 'goal') this.stadium.cheer(1); if (e.type === 'post' || e.type === 'save') this.stadium.cheer(0.5);
+      if (e.type === 'goal') this.stadium.cheer(1, e.team === 0 ? 0 : 1); if (e.type === 'post' || e.type === 'save') this.stadium.cheer(0.6);
       if (e.type === 'foul' && e.card) this.showCard(e.by, e.card);
       // a corner: the players are placed in the box straight away, so cut to it (as a broadcast does)
       // (with nobody playing - the highlights tape - the match camera frames the box; a human gets the corner camera)
@@ -374,6 +374,9 @@ export class MatchView {
     // controls follow the camera so left/right/up/down always match the screen
     m.controlBasis = groundBasis(this.stage.camera);
     this.sun.position.set(target.x - 40, 70, target.z - 50); this.sun.target.position.set(target.x, 0, target.z); this.sun.target.updateMatrixWorld();
+    { // (the crowd gets to its feet as an attack nears goal)
+      const b = m.ball; const d = m.pitch.length / 2 - Math.abs(b.x); const box = m.phase === 'play' && d < 22 && Math.abs(b.z) < m.pitch.width / 2 - 4;
+      this.stadium.tension(box ? Math.min(1, (22 - d) / 14) : 0); }
     this.stadium.update(dt, time, this.stage.camera, m);
     this.weather.update(dt, this.stage.camera.position, time);
   }

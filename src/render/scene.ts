@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { state, isTouchDevice } from '../app/state';
+import { setCrowdRenderer } from './crowd';
 
 export type QualityLevel = 'low' | 'high';
 
@@ -35,6 +36,7 @@ export class Stage {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    setCrowdRenderer(this.renderer, this.quality === 'high');
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 600);
     window.addEventListener('resize', () => this.resize());
     this.resize();

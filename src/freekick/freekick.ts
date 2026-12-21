@@ -397,7 +397,7 @@ export class FreeKickGame {
     if (who === 'player') { this.results[this.round] = { player: goal, bot: false }; }
     else { this.results[this.round].bot = goal; }
     this.emit(goal ? { type: 'goal', who } : { type: 'miss', who, how });
-    if (goal) this.stadium.cheer(who === 'player' ? 1 : 0.5);
+    if (goal) this.stadium.cheer(1, who === 'player' ? 0 : 1); else this.stadium.cheer(0.5);
     this.resolveTimer = 1.4;
   }
 

@@ -6,6 +6,7 @@ import { inspect, type Stats } from './inspect';
 import { makeLighting } from '../render/scene';
 import { clearHumanoidMaterials } from '../render/humanoid';
 import { loadPlayerModels } from '../render/models';
+import { setCrowdRenderer } from '../render/crowd';
 import { clearKitTextures } from '../render/kits';
 
 // ---------------------------------------------------------------- source text (for line numbers and excerpts)
@@ -85,7 +86,7 @@ class Thumbs {
   private renderer: THREE.WebGLRenderer | null = null; private camera = new THREE.PerspectiveCamera(32, 4 / 3, 0.1, 2000);
   readonly ok: boolean;
   constructor() {
-    try { const c = document.createElement('canvas'); c.width = 800; c.height = 600; this.renderer = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true }); this.renderer.setPixelRatio(1); this.renderer.setSize(800, 600, false); configure(this.renderer); }
+    try { const c = document.createElement('canvas'); c.width = 800; c.height = 600; this.renderer = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true }); this.renderer.setPixelRatio(1); this.renderer.setSize(800, 600, false); configure(this.renderer); setCrowdRenderer(this.renderer, true); }
     catch { this.renderer = null; }
     this.ok = !!this.renderer;
   }
@@ -108,7 +109,7 @@ class Viewer {
   private wire = new THREE.MeshBasicMaterial({ color: 0x19f5a4, wireframe: true }); private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   paused = false; spin = false; private acc = 0; private bgIndex = 0; private baseBg: THREE.Color | THREE.Texture | null = null;
   constructor(private canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); configure(this.renderer);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); configure(this.renderer); setCrowdRenderer(this.renderer, true);
     this.controls = new OrbitControls(this.camera, canvas); this.controls.enableDamping = true; this.controls.dampingFactor = 0.08; this.controls.autoRotateSpeed = 1.6;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
   }

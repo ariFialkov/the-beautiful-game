@@ -1,18 +1,37 @@
 import * as THREE from 'three';
-import type { Team } from '@shared/teams';
+import { rosterOf, type Team } from '@shared/teams';
 import { pitchTexture, textTexture } from './kits';
 
 import { CAGE_BOARD, CAGE_GAP, CAGE_HEIGHT, type PitchSpec } from '../game/pitch';
 import type { Match } from '../game/match';
 import { Turf } from './turf';
 import { rollerzBoard } from './ads';
+import { crowdAtlas, crowdRenderer } from './crowd';
+import { CrowdMesh, type CrowdSeat } from './crowdMesh';
+import { playerModels } from './models';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/** Fans' own clothes (shirts, jackets) and trousers. */
+const CASUAL = ['#1d2a44', '#1b1b1d', '#3a3d44', '#8a8f99', '#e6e6e6', '#a8262d', '#5b6140', '#3c5a85', '#b9a37e', '#5a1f2b', '#24452f', '#7ea7d8', '#c56a2a'];
+const LEGS = ['#2e4466', '#1f2c44', '#18181a', '#18181a', '#55585e', '#a3916d', '#3b3f47'];
+
+/** A row of stadium seats (backs), tiled along each row: the stand's seat colour with shadowed gaps between. */
+function seatTexture(color: string): THREE.Texture {
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64; const cx = cv.getContext('2d');
+  if (cx && typeof cx.fillRect === 'function') {
+    const c = new THREE.Color(color); const hex = (k: number) => `#${c.clone().multiplyScalar(k).getHexString()}`;
+    cx.clearRect(0, 0, 64, 64);
+    cx.fillStyle = hex(0.55); cx.fillRect(6, 10, 52, 54);
+    const g = cx.createLinearGradient(0, 6, 0, 60); g.addColorStop(0, hex(1.15)); g.addColorStop(1, hex(0.8));
+    cx.fillStyle = g; cx.beginPath(); cx.moveTo(10, 60); cx.lineTo(8, 14); cx.quadraticCurveTo(8, 4, 20, 4); cx.lineTo(44, 4); cx.quadraticCurveTo(56, 4, 56, 14); cx.lineTo(54, 60); cx.closePath(); cx.fill();
+  }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
 
 export class Stadium {
   group = new THREE.Group();
-  private crowd: THREE.InstancedMesh | null = null;
-  private crowdBase: Float32Array | null = null;
-  private crowdPhase: Float32Array | null = null;
-  private excitement = 0;
+  /** The crowd (the impostors; null if it's the fallback blocks). */
+  crowdMesh: CrowdMesh | null = null;
   readonly lights: THREE.Group = Object.assign(new THREE.Group(), { name: 'floodlights' });
   pitchMaterial!: THREE.MeshLambertMaterial;
   /** Natural grass (11-a-side; futsal is played on a court). */
@@ -42,7 +61,7 @@ export class Stadium {
 
     for (const s of [-1, 1]) this.group.add(this.buildGoal(s));
     if (spec.futsal) this.group.add(this.buildCage(home));
-    this.buildStands(home, lowDetail);
+    this.buildStands(home, away, lowDetail);
     this.buildAdBoards(home, away);
     this.buildFloodlights();
     this.group.add(this.lights);
@@ -109,36 +128,52 @@ export class Stadium {
     return g;
   }
 
-  private buildStands(home: Team, lowDetail: boolean) {
-    const { length: L, width: W } = this.spec;
-    const seatColor = new THREE.Color(home.stadium.seats);
+  private buildStands(home: Team, away: Team, lowDetail: boolean) {
+    const { length: L, width: W, futsal } = this.spec;
     const concrete = new THREE.MeshLambertMaterial({ color: this.night ? 0x4a5566 : 0x6b7684 });
-    const tiers = this.spec.futsal ? 3 : 6; const tierH = 1.3, tierD = 1.6;
-    const gap = this.spec.futsal ? 6 : 10;
+    // raked rows: each a step of concrete with a row of seats along its back (rows of 0.75 m, rising 0.5 m)
+    const rows = futsal ? 7 : 14, rise = 0.5, tread = 0.75, base = 0.9; // (base: the front wall above the apron)
+    const gap = futsal ? 6 : 10;
     const standGroup = new THREE.Group(); standGroup.name = 'stands';
-    const seatPositions: number[] = [];
+    const seats: CrowdSeat[] = [];
+    const seatTex = seatTexture(home.stadium.seats);
+    const seatMat = new THREE.MeshLambertMaterial({ map: seatTex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+    const profile = new THREE.Shape(); profile.moveTo(0, 0); profile.lineTo(0, base);
+    for (let r = 0; r < rows; r++) { profile.lineTo(r * tread, base + r * rise); profile.lineTo((r + 1) * tread, base + r * rise); }
+    const top = base + (rows - 1) * rise; profile.lineTo(rows * tread, top + 1.1); profile.lineTo(rows * tread + 0.3, top + 1.1); profile.lineTo(rows * tread + 0.3, 0); profile.lineTo(0, 0);
+    let standNo = 0;
     const addStand = (len: number, cx: number, cz: number, rotY: number) => {
-      const g = new THREE.Group(); g.name = 'stand';
-      for (let t = 0; t < tiers; t++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(len, tierH, tierD), concrete);
-        step.name = 'tier'; step.position.set(0, tierH / 2 + t * tierH, t * tierD + tierD / 2);
-        g.add(step);
-        // seats
-        const perRow = Math.floor(len / 0.6);
-        const rows = 2;
-        for (let r = 0; r < rows; r++) for (let i = 0; i < perRow; i += lowDetail ? 2 : 1) {
-          const lx = -len / 2 + 0.3 + i * 0.6, ly = tierH + t * tierH + 0.35, lz = t * tierD + 0.4 + r * 0.6;
-          // world transform of this stand
-          const wx = cx + lx * Math.cos(rotY) + lz * Math.sin(rotY);
-          const wz = cz - lx * Math.sin(rotY) + lz * Math.cos(rotY);
-          seatPositions.push(wx, ly, wz, rotY);
+      const g = new THREE.Group(); g.name = 'stand'; const no = standNo++;
+      const body = new THREE.ExtrudeGeometry(profile, { depth: len, bevelEnabled: false, steps: 1 });
+      body.rotateY(-Math.PI / 2); body.translate(len / 2, 0, 0); // (the profile runs back from the pitch; extruded along the stand)
+      const step = new THREE.Mesh(body, concrete); step.name = 'tier'; step.receiveShadow = true; g.add(step);
+      // aisles: a stairway every ~14 m; the seats are blocks between them
+      const blocks = Math.max(1, Math.round(len / 14)); const aisle = 1.2; const blockLen = (len - aisle * (blocks - 1)) / blocks;
+      const backs: THREE.BufferGeometry[] = [];
+      for (let b = 0; b < blocks; b++) {
+        const x0 = -len / 2 + b * (blockLen + aisle);
+        for (let r = 0; r < rows; r++) {
+          const fy = base + r * rise, zb = (r + 1) * tread - 0.1;
+          const back = new THREE.PlaneGeometry(blockLen, 0.5); back.translate(x0 + blockLen / 2, fy + 0.62, zb);
+          const uv = back.getAttribute('uv') as THREE.BufferAttribute; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * blockLen / 0.5);
+          backs.push(back);
+          const perRow = Math.floor(blockLen / 0.5);
+          for (let i = 0; i < perRow; i++) { // (every seat, on low quality too: there it's the atlas that's smaller)
+            if (Math.random() < 0.07) continue; // (an empty seat)
+            const lx = x0 + 0.25 + i * 0.5 + (Math.random() - 0.5) * 0.06, lz = zb - 0.24;
+            const wx = cx + lx * Math.cos(rotY) + lz * Math.sin(rotY), wz = cz - lx * Math.sin(rotY) + lz * Math.cos(rotY);
+            // the away fans: a section of the left-hand end
+            const side: 0 | 1 = no === 3 && lx < -len * 0.1 ? 1 : 0;
+            seats.push({ x: wx, y: fy, z: wz, yaw: rotY + Math.PI, side, depth: r / Math.max(1, rows - 1) });
+          }
         }
       }
+      const seatRows = new THREE.Mesh(mergeGeometries(backs), seatMat); seatRows.name = 'seat-rows'; g.add(seatRows);
       // roof
       if (home.stadium.roof) {
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.4, tiers * tierD + 3), new THREE.MeshLambertMaterial({ color: 0x2a3340 }));
-        roof.name = 'roof'; roof.position.set(0, tiers * tierH + 6, tiers * tierD / 2 + 0.5); g.add(roof);
-        for (const sx of [-1, 1]) { const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, tiers * tierH + 6, 0.6), concrete); pillar.name = 'roof-pillar'; pillar.position.set(sx * (len / 2 + 0.5), (tiers * tierH + 6) / 2, tiers * tierD + 1); g.add(pillar); }
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.4, rows * tread + 3), new THREE.MeshLambertMaterial({ color: 0x2a3340 }));
+        roof.name = 'roof'; roof.position.set(0, top + 6, rows * tread / 2 + 0.5); g.add(roof);
+        for (const sx of [-1, 1]) { const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, top + 6, 0.6), concrete); pillar.name = 'roof-pillar'; pillar.position.set(sx * (len / 2 + 0.5), (top + 6) / 2, rows * tread + 0.6); g.add(pillar); }
       }
       g.position.set(cx, 0, cz); g.rotation.y = rotY;
       standGroup.add(g);
@@ -148,26 +183,39 @@ export class Stadium {
     addStand(W + 10, L / 2 + gap, 0, Math.PI / 2); // right end
     addStand(W + 10, -L / 2 - gap, 0, -Math.PI / 2); // left end
     this.group.add(standGroup);
+    this.buildCrowd(seats, home, away, lowDetail);
+  }
 
-    // Crowd: instanced low-poly spectators
-    const n = seatPositions.length / 4;
-    const geo = new THREE.BoxGeometry(0.4, 0.75, 0.3);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const crowd = new THREE.InstancedMesh(geo, mat, n);
-    const m = new THREE.Matrix4(); const color = new THREE.Color();
-    const base = new Float32Array(n * 3); const phase = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const x = seatPositions[i * 4], y = seatPositions[i * 4 + 1], z = seatPositions[i * 4 + 2], ry = seatPositions[i * 4 + 3];
-      // empty seat sometimes shows seat colour; else fan in team colours or random clothing
-      const fan = Math.random() < 0.88;
-      if (!fan) color.copy(seatColor); else if (Math.random() < 0.55) color.copy(seatColor).offsetHSL(0, 0, (Math.random() - 0.5) * 0.25); else color.setHSL(Math.random(), 0.5, 0.3 + Math.random() * 0.4);
-      base[i * 3] = x; base[i * 3 + 1] = fan ? y : y - 0.3; base[i * 3 + 2] = z; phase[i] = Math.random() * Math.PI * 2;
-      m.makeRotationY(ry + Math.PI); m.setPosition(x, base[i * 3 + 1], z);
-      crowd.setMatrixAt(i, m); crowd.setColorAt(i, color);
+  /** The crowd: impostors of the player models (crowd.ts), in their team's colours or their own clothes. Without a
+   *  renderer to draw them with (or the models), plain blocks in the seats. */
+  private buildCrowd(seats: CrowdSeat[], home: Team, away: Team, lowDetail: boolean) {
+    const r = crowdRenderer();
+    if (r && playerModels()) {
+      const atlas = crowdAtlas(r.renderer, lowDetail);
+      const team = [home.home, away.home];
+      // (each side's fans look like its own squad: the heads drawn in the proportions of its players' skin tones)
+      const tones = [home, away].map((t) => { const w = [1, 1, 1, 1, 1, 1].map((x) => x * 0.15); for (const c of rosterOf(t.id)) w[Math.max(0, Math.min(5, c.look.skin))] += 1; return w; });
+      const head = (side: number) => { const w = tones[side]; let u = Math.random() * w.reduce((a, b) => a + b, 0); for (let i = 0; i < w.length; i++) { u -= w[i]; if (u <= 0) return i; } return 0; };
+      const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+      const col = (h: string) => new THREE.Color(h);
+      const crowd = new CrowdMesh(atlas, seats, (s) => {
+        const kit = team[s.side === 1 ? 1 : 0]; const u = Math.random();
+        const replica = u < (s.side === 1 ? 0.75 : 0.62);
+        const shirt = replica ? col(u < 0.47 ? kit.primary : kit.secondary) : col(pick(CASUAL));
+        return { shirt, legs: col(pick(LEGS)), jacket: replica ? Math.random() < 0.12 : Math.random() < 0.55, variant: head(s.side === 1 ? 1 : 0),
+          height: 0.93 + Math.random() * 0.13, width: 0.92 + Math.random() * 0.16 };
+      }, { light: new THREE.Color(this.night ? 0xd4dcf0 : 0xfff6ea).multiplyScalar(this.night ? 0.95 : 1.05), msaa: r.msaa, roofShade: home.stadium.roof ? 0.38 : 0.12 });
+      this.crowdMesh = crowd; this.group.add(crowd.mesh);
+      return;
     }
+    const n = seats.length;
+    const geo = new THREE.BoxGeometry(0.4, 0.75, 0.3);
+    const crowd = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
+    const m = new THREE.Matrix4(); const color = new THREE.Color(); const kits = [home.home, away.home];
+    seats.forEach((s, i) => { color.set(Math.random() < 0.6 ? kits[s.side === 1 ? 1 : 0].primary : pick(CASUAL)); m.makeRotationY(s.yaw); m.setPosition(s.x, s.y + 0.8, s.z); crowd.setMatrixAt(i, m); crowd.setColorAt(i, color); });
     crowd.instanceMatrix.needsUpdate = true; if (crowd.instanceColor) crowd.instanceColor.needsUpdate = true;
-    crowd.name = 'crowd'; this.crowd = crowd; this.crowdBase = base; this.crowdPhase = phase;
-    this.group.add(crowd);
+    crowd.name = 'crowd'; this.group.add(crowd);
+    function pick<T>(a: T[]) { return a[Math.floor(Math.random() * a.length)]; }
   }
 
   private buildAdBoards(home: Team, away: Team) {
@@ -213,22 +261,15 @@ export class Stadium {
     }
   }
 
-  /** Crowd bounce: excitement 0..1 ramps up after goals. The turf's wind, blades and trails too. */
+  /** The crowd's mood follows the match (see `cheer`, `tension`). The turf's wind, blades and trails too. */
   update(dt: number, time: number, camera?: THREE.Camera, match?: Match) {
     if (this.turf && camera) this.turf.update(dt, time, camera, match);
     this.updateLeds(time);
-    if (!this.crowd || !this.crowdBase || !this.crowdPhase) return;
-    this.excitement = Math.max(0, this.excitement - dt * 0.35);
-    if (this.excitement < 0.02) return;
-    const m = new THREE.Matrix4(); const n = this.crowd.count;
-    const step = n > 4000 ? 2 : 1;
-    for (let i = 0; i < n; i += step) {
-      this.crowd.getMatrixAt(i, m);
-      const y = this.crowdBase[i * 3 + 1] + Math.max(0, Math.sin(time * 7 + this.crowdPhase[i])) * 0.35 * this.excitement;
-      m.elements[13] = y;
-      this.crowd.setMatrixAt(i, m);
-    }
-    this.crowd.instanceMatrix.needsUpdate = true;
+    this.crowdMesh?.update(dt, time);
   }
-  cheer(level = 1) { this.excitement = Math.max(this.excitement, level); }
+  /** A goal for `side` (0 home, 1 away: their fans up, the others' hands on heads), or with no side, applause. */
+  cheer(level = 1, side?: 0 | 1) { if (side !== undefined && level >= 1) this.crowdMesh?.goal(side); else this.crowdMesh?.applaud(level); }
+  /** How tense it is (an attack near goal, 0..1): fans get to their feet. */
+  tension(level: number) { this.crowdMesh?.tension(level); }
+
 }
