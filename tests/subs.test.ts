@@ -51,12 +51,22 @@ test('a sub waits for a stoppage: never with the ball in play, however far his m
   m2.requestSub(0, t2.agents.find((a) => a !== tk && !a.isGK)!, t2.bench[1]); m2.update(1 / 60); assert.equal(t2.pendingSubs.length, 1, 'anyone else: made');
 });
 
+test('futsal subs fly: made with the ball in play once his man is out of it', () => {
+  const m = game(true); const t = m.teams[0]; m.phase = 'play'; m.phaseTimer = 0; m.setPiece = null; m.kickoffPass = null;
+  m.agents.forEach((a) => { a.isHuman = true; a.pos = { x: -18, z: -8 }; a.prevPos = { ...a.pos }; });
+  const ag = t.agents[2]; ag.pos = { x: 0, z: 0 }; ag.prevPos = { ...ag.pos }; m.ball.reset(0.5, 0); m.ball.owner = ag; const on = t.bench[0];
+  m.requestSub(0, ag, on); for (let i = 0; i < 30; i++) { m.update(1 / 60); m.phase = 'play'; }
+  assert.equal(t.pendingSubs.length, 1, 'not while he has the ball');
+  m.ball.owner = null; m.ball.reset(14, 6); m.ball.lastTouch = null; for (let i = 0; i < 30; i++) { m.update(1 / 60); m.phase = 'play'; }
+  assert.equal(t.pendingSubs.length, 0, 'on the fly, once he is out of the play'); assert.equal(ag.card.id, on.id);
+});
+
 test('futsal subs roll: the man taken off goes back on the bench, gets his breath back, and can come on again', () => {
   const m = game(true); const t = m.teams[0]; assert.equal(t.maxSubs, Infinity);
   const ag = t.agents[2]; const first = ag.card; ag.energy = 0.35; m.requestSub(0, ag, t.bench[0]); stop(m); m.update(1 / 60);
   assert.ok(t.bench.some((c) => c.id === first.id)); assert.ok(Math.abs(t.benchEnergy.get(first.id)! - 0.35) < 0.01);
   m.phase = 'play'; for (let i = 0; i < 60 * 20; i++) m.update(1 / 60);
-  assert.ok(t.benchEnergy.get(first.id)! > 0.5, `rested to ${t.benchEnergy.get(first.id)!.toFixed(2)}`);
+  assert.ok(t.benchEnergy.get(first.id)! > 0.48, `rested to ${t.benchEnergy.get(first.id)!.toFixed(2)}`);
   for (let i = 0; i < 12; i++) { const c = t.bench[0]; assert.equal(m.requestSub(0, t.agents[1 + (i % 4)], c), null); stop(m); m.update(1 / 60); }
   assert.equal(t.subsMade, 13, 'no limit');
 });

@@ -354,7 +354,7 @@ export class MatchScreen implements Screen {
     const err = m.requestSub(m.humanTeam!, g.agent, g.card); const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement;
     if (err) { this.showToast(err); this.hideSuggestion(); return; }
     g.made = 1.4; el2.classList.add('made'); el2.classList.remove('open'); audio.ui();
-    (el2.querySelector('.ss-hint') as HTMLElement).textContent = 'At the next stoppage';
+    (el2.querySelector('.ss-hint') as HTMLElement).textContent = m.pitch.futsal ? 'On his way' : 'At the next stoppage';
   }
   private paintSuggestion() {
     const g = this.sugg!; const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement; const m = this.match; const kit = this.kits[m.humanTeam!];
@@ -387,7 +387,7 @@ export class MatchScreen implements Screen {
         const row = el('div', 'sp-pend', `<span class="on">▲ ${p.card.shortName}</span><span class="off">▼ ${p.agent.card.shortName}</span>`);
         row.appendChild(button('Cancel', 'small ghost', () => { m.cancelSub(ti, p.agent); paint(); editor.render(); })); pend.appendChild(row);
       }
-      if (t.pendingSubs.length) pend.insertAdjacentHTML('afterbegin', '<div class="small muted">Made at the next stoppage.</div>');
+      if (t.pendingSubs.length) pend.insertAdjacentHTML('afterbegin', (futsal ? '<div class="small muted">Flying subs: on as soon as he is out of the play.</div>' : '<div class="small muted">Made at the next stoppage.</div>'));
       if (!futsal && t.off.length) pend.insertAdjacentHTML('beforeend', `<div class="small muted">Taken off: ${t.off.map((c) => c.shortName).join(', ')}</div>`);
     };
     const energyBar = (e: number) => `<i class="ss-energy lu-e"><em style="width:${Math.round(e * 100)}%" class="${e < 0.4 ? 'low' : e < 0.6 ? 'mid' : ''}"></em></i>`;

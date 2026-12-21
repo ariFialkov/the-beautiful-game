@@ -2623,9 +2623,9 @@ export class Match {
   }
 
   /* ------------------------------ substitutions ------------------------------ */
-  /** Ask for a substitution: `card` (from the bench) on for `agent`. It's made at the next stoppage, as the laws have
-   *  it: the ball out of play, a foul or offside given, the kick-off after a goal, half time. Returns why not, if it
-   *  can't be made. */
+  /** Ask for a substitution: `card` (from the bench) on for `agent`. In 11-a-side it's made at the next stoppage, as the
+   *  laws have it: the ball out of play, a foul or offside given, the kick-off after a goal, half time. Futsal subs fly:
+   *  with the ball in play too, as soon as the man going off is out of the play. Returns why not, if it can't be made. */
   requestSub(teamIdx: number, agent: Agent, card: PlayerCard): string | null {
     const t = this.teams[teamIdx];
     if (this.shootout || this.ended) return 'No substitutions now.';
@@ -2649,16 +2649,19 @@ export class Match {
   private subNow(a: Agent): boolean {
     if (this.phase === 'dead' || this.phase === 'halftime') return true;
     if (this.phase === 'restart' || this.phase === 'kickoff') return a !== this.setPiece?.taker && a !== this.kickoffPass?.to && a !== this.penalty?.taker && !this.freeKick?.wall.includes(a) && a !== this.corner?.short;
-    return false; // (the ball in play: it waits)
+    if (this.phase !== 'play' || !this.pitch.futsal) return false; // (11-a-side, the ball in play: it waits)
+    // futsal subs fly, as the laws of futsal have them: on with the ball in play, once the man going off is out of it
+    // (not on the ball or near it, not in a tackle or a kick, not about to be passed to)
+    const b = this.ball;
+    return b.owner !== a && !a.action && !a.pendingKick && Math.hypot(a.pos.x - b.x, a.pos.z - b.z) > 9 && this.passAssist?.receiver !== a && !(b.lastTouch === a && this.time - b.lastTouchTime < 1.5);
   }
   private subTimer = 0;
   private updateSubs(h: number) {
-    if (this.shootout || this.phase === 'goal' || this.phase === 'fulltime') return;
     const futsal = this.pitch.futsal; const sc = 330 / Math.max(60, this.opts.durationSec);
-    for (const t of this.teams) {
-      if (futsal) for (const [id, e] of t.benchEnergy) if (e < 1) t.benchEnergy.set(id, Math.min(1, e + 0.004 * h * sc)); // (off the court, they get their breath back)
-      for (const p of t.pendingSubs.slice()) if (this.subNow(p.agent)) this.makeSub(t, p);
-    }
+    // (off the court, they get their breath back: whatever's happening on it)
+    if (futsal && !this.ended) for (const t of this.teams) for (const [id, e] of t.benchEnergy) if (e < 1) t.benchEnergy.set(id, Math.min(1, e + 0.004 * h * sc));
+    if (this.shootout || this.phase === 'goal' || this.phase === 'fulltime') return;
+    for (const t of this.teams) for (const p of t.pendingSubs.slice()) if (this.subNow(p.agent)) this.makeSub(t, p);
     // the bots make theirs as their legs go (from early in the second half; futsal: whenever someone's spent)
     if ((this.subTimer -= h) > 0) return; this.subTimer = 1;
     const perMin = 1 / this.opts.clockMinutes;
