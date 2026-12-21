@@ -16,9 +16,30 @@ import { B, Pose } from '../game/skeleton';
  *  painted on in the shader. The pose changes with the match: seated and still, applauding, on their feet, arms up
  *  for a goal (only the scoring side's fans), hands on heads for the others. */
 
-/** The poses (columns of the atlas). */
-export const CROWD_FRAMES = ['sit', 'lean', 'sitClapOpen', 'sitClapShut', 'stand', 'cheer', 'pump', 'despair', 'clapOpen', 'clapShut'] as const;
+/** The key poses. */
+const KEY_FRAMES = ['sit', 'lean', 'sitClapOpen', 'sitClapShut', 'stand', 'cheer', 'pump', 'despair', 'clapOpen', 'clapShut'] as const;
+type KeyFrame = typeof KEY_FRAMES[number];
+/** The in-betweens: a skeleton pose part of the way from one key pose to another (every bone's rotation eased
+ *  between the two), drawn like the rest. A fan moving from one pose to another passes through them. */
+const BETWEEN = {
+  rise1: ['sit', 'stand', 1 / 3], rise2: ['sit', 'stand', 2 / 3], leanHalf: ['sit', 'lean', 0.5],
+  sitClapUp: ['sit', 'sitClapOpen', 0.5], sitClapMid: ['sitClapOpen', 'sitClapShut', 0.5],
+  armsHalf: ['stand', 'cheer', 0.5], pumpHalf: ['stand', 'pump', 0.5], despairHalf: ['stand', 'despair', 0.5],
+  clapUp: ['stand', 'clapOpen', 0.5], clapMid: ['clapOpen', 'clapShut', 0.5],
+} as const satisfies Record<string, readonly [KeyFrame, KeyFrame, number]>;
+/** The poses (columns of the atlas): the key poses, then the in-betweens. */
+export const CROWD_FRAMES = [...KEY_FRAMES, ...(Object.keys(BETWEEN) as Array<keyof typeof BETWEEN>)] as const;
 export type CrowdFrame = typeof CROWD_FRAMES[number];
+/** How the poses join up, and how long a fan takes over each step (seconds, before his own pace): getting up from his
+ *  seat in three steps, arms going up in two, hands coming together for each clap, and so on. */
+export const CROWD_EDGES: Array<[CrowdFrame, CrowdFrame, number]> = [
+  ['sit', 'rise1', 0.24], ['rise1', 'rise2', 0.24], ['rise2', 'stand', 0.24],
+  ['sit', 'leanHalf', 0.38], ['leanHalf', 'lean', 0.38],
+  ['sit', 'sitClapUp', 0.17], ['sitClapUp', 'sitClapOpen', 0.17], ['sitClapOpen', 'sitClapMid', 0.09], ['sitClapMid', 'sitClapShut', 0.09],
+  ['stand', 'armsHalf', 0.17], ['armsHalf', 'cheer', 0.17], ['stand', 'pumpHalf', 0.15], ['pumpHalf', 'pump', 0.15],
+  ['stand', 'despairHalf', 0.24], ['despairHalf', 'despair', 0.24],
+  ['stand', 'clapUp', 0.15], ['clapUp', 'clapOpen', 0.15], ['clapOpen', 'clapMid', 0.09], ['clapMid', 'clapShut', 0.09],
+];
 /** The angles the figures are drawn from: the camera this far round to the fan's left (+), front, right, and from
  *  behind (radians). */
 export const CROWD_VIEWS = [-0.62, 0, 0.62, Math.PI];
@@ -39,8 +60,19 @@ export interface CrowdAtlas {
 
 const e = (x: number, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
 
-/** A spectator's pose. `h` is the figure's height scale (the body's proportions). */
+/** A spectator's pose: a key pose, or an in-between (rising from a seat, he leans forward over his feet). */
 function crowdPose(f: CrowdFrame, body: Humanoid['body']): Pose {
+  if (f in BETWEEN) {
+    const [a, b, t] = BETWEEN[f as keyof typeof BETWEEN];
+    const p = new Pose().lerp(keyPose(a, body), keyPose(b, body), t);
+    if (a === 'sit' && b === 'stand') {
+      const k = Math.sin(Math.PI * t); p.q[B.spine1].multiply(e(0.38 * k)); p.q[B.neck].multiply(e(-0.2 * k)); p.pelvis.z += 0.1 * k * body.h;
+    }
+    return p;
+  }
+  return keyPose(f as KeyFrame, body);
+}
+function keyPose(f: KeyFrame, body: Humanoid['body']): Pose {
   const p = new Pose(); p.pelvis.copy(body.offsets[B.pelvis]);
   const sym = (l: number, r: number, q: (s: number) => THREE.Quaternion) => { p.q[l].copy(q(1)); p.q[r].copy(q(-1)); };
   const seated = f === 'sit' || f === 'lean' || f === 'sitClapOpen' || f === 'sitClapShut';
@@ -165,12 +197,18 @@ export function crowdAtlas(renderer: THREE.WebGLRenderer, small = false): CrowdA
   for (const { m, own } of meshes) m.material = own;
   renderer.setRenderTarget(prev.target); renderer.autoClear = prev.auto; renderer.setClearColor(prev.clear, prev.alpha); renderer.toneMapping = prev.tone; renderer.shadowMap.enabled = prev.shadow;
   rt.dispose(); rtM.dispose(); rtL.dispose(); mask.dispose(); black.dispose(); shade.dispose();
-  const tex = (data: Uint8Array) => {
+  const tex = (data: Uint8Array, w: number, h: number) => {
     // (premultiplied colour is kept as stored - the shader divides it back out before decoding sRGB itself)
-    const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat); t.colorSpace = THREE.NoColorSpace;
+    const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat); t.colorSpace = THREE.NoColorSpace;
     t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
   };
-  const atlas: CrowdAtlas = { color: tex(col), mask: tex(msk), cols, rows, cellPx: [cw, ch] };
+  // (the masks change slowly across a figure: half the resolution is plenty)
+  const half = new Uint8Array((W / 2) * (H / 2) * 4);
+  for (let y = 0; y < H / 2; y++) for (let x = 0; x < W / 2; x++) for (let k = 0; k < 4; k++) {
+    const j = (yy: number, xx: number) => msk[(yy * W + xx) * 4 + k];
+    half[(y * (W / 2) + x) * 4 + k] = (j(2 * y, 2 * x) + j(2 * y, 2 * x + 1) + j(2 * y + 1, 2 * x) + j(2 * y + 1, 2 * x + 1)) / 4;
+  }
+  const atlas: CrowdAtlas = { color: tex(col, W, H), mask: tex(half, W / 2, H / 2), cols, rows, cellPx: [cw, ch] };
   cached = { key, atlas };
   return atlas;
 }
