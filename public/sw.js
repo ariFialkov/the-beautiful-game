@@ -1,7 +1,7 @@
 /* The Beautiful Game service worker: app-shell caching for offline PWA launch.
    Only this origin's own files are ever cached: the platform's SDK, the session and every round are on the
    platform's origin, which this worker never touches (so a result or a balance can never come from a cache). */
-const VERSION = 'tbg-v8';
+const VERSION = 'tbg-v9';
 const BASE = new URL(self.registration.scope).pathname; // '/' or '/<repo>/' on GitHub Pages
 const SHELL = ['', 'index.html', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
 
@@ -20,6 +20,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (req.headers.has('range')) return; // (video is fetched in parts, which a cache can't store: straight to the network)
   if (url.pathname.startsWith(BASE + 'asset-catalog')) return; // the asset catalog is a separate, online-only page (and must not replace the cached app shell)
 
   if (req.mode === 'navigate') {

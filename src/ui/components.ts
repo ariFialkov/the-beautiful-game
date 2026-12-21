@@ -6,6 +6,7 @@ import { crestSvg } from './crest';
 import { state, fmt } from '../app/state';
 import { input } from '../input/input';
 import { formationById, formationsFor, TACTIC_OPTIONS, TACTIC_HINTS, type Tactics } from '../game/tactics';
+import { portraitInto } from '../render/portraits';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e;
@@ -22,26 +23,46 @@ export function walletBadge(): HTMLElement {
   return w;
 }
 
-export function topbar(title: string, onBack?: () => void): HTMLElement {
+/** The bar across the top of a menu: back, the screen's name (and what you're doing there), the balance. */
+export function topbar(title: string, onBack?: () => void, sub = ''): HTMLElement {
   const bar = el('div', 'topbar');
-  if (onBack) bar.appendChild(button('‹ Back', 'small ghost', onBack));
-  bar.appendChild(el('div', 'brand', `${title}`));
+  if (onBack) bar.appendChild(button('Back', 'small back', onBack));
+  bar.appendChild(el('div', 'brand', `${title}${sub ? `<small>${sub}</small>` : ''}`));
   bar.appendChild(el('div', 'spacer'));
   bar.appendChild(walletBadge());
   return bar;
 }
 
+/** Readable ink (black or white) on a colour. */
+export function inkOn(hex: string): string { const c = parseInt(hex.slice(1), 16); const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.58 ? '#0a1024' : '#ffffff'; }
+/** A team's two colours for the UI: its shirt, and a second colour that shows against it. */
+export function teamColors(team: Team): { c1: string; c2: string; ink: string } {
+  const c1 = team.home.primary; let c2 = team.home.secondary;
+  const lum = (h: string) => { const c = parseInt(h.slice(1), 16); return (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255; };
+  if (Math.abs(lum(c1) - lum(c2)) < 0.12) c2 = lum(c1) > 0.5 ? '#0a1024' : '#ffffff';
+  return { c1, c2, ink: inkOn(c1) };
+}
+export const teamVars = (team: Team) => { const c = teamColors(team); return `--t1:${c.c1};--t2:${c.c2};--tink:${c.ink}`; };
+
+/** A side on the scoreboard: a block of its shirt colour, its crest oversized and faded behind its name. */
+export function teamBlock(team: Team, kit: { primary: string; secondary: string }, short: string, side: 'home' | 'away'): string {
+  const c2 = Math.abs(lum(kit.primary) - lum(kit.secondary)) < 0.12 ? (lum(kit.primary) > 0.5 ? '#0a1024' : '#ffffff') : kit.secondary;
+  const name = `<span class="sb-name">${short}</span>`; const reds = '<em class="reds"></em>';
+  return `<div class="sb-team ${side}" style="--t1:${kit.primary};--t2:${c2};--tink:${inkOn(kit.primary)}"><span class="sb-crest">${crestSvg(team, 160)}</span>${side === 'home' ? name + reds : reds + name}</div>`;
+}
+const lum = (hex: string) => { const c = parseInt(hex.slice(1), 16); return (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255; };
+/** A team as a tile in its own colours: the crest, the name, the rating. */
 export function teamCard(team: Team, selected: boolean, onClick: () => void): HTMLElement {
-  const c = el('button', `team-card${selected ? ' selected' : ''}`);
-  c.setAttribute('data-focus', '');
-  c.innerHTML = `${crestSvg(team, 56)}<div class="name">${team.name}</div><div class="meta">${team.league}</div><span class="rating ${team.rating >= 84 ? 'hi' : ''}">${team.rating}</span>`;
+  const c = el('button', `team-tile${selected ? ' selected' : ''}`);
+  c.setAttribute('data-focus', selected ? 'default' : ''); c.setAttribute('style', teamVars(team));
+  c.innerHTML = `<span class="tt-crest">${crestSvg(team, 84)}</span><span class="tt-mark">${crestSvg(team, 40)}</span><span class="tt-name">${team.name}</span><span class="tt-ovr">${team.rating}</span>`;
   c.addEventListener('click', onClick);
   return c;
 }
 
-/** Team picker with league tabs. */
+/** Team picker: the leagues along the top, the teams of the one chosen as tiles. */
 export function teamPicker(selectedId: string, onPick: (id: string) => void, exclude?: string): HTMLElement {
-  const wrap = el('div', 'col');
+  const wrap = el('div', 'team-picker');
   let league = TEAM_BY_ID[selectedId]?.league ?? LEAGUES[0];
   const tabs = el('div', 'league-tabs'); const grid = el('div', 'grid-teams');
   const render = () => {
@@ -50,7 +71,7 @@ export function teamPicker(selectedId: string, onPick: (id: string) => void, exc
     grid.innerHTML = '';
     for (const t of TEAMS.filter((t) => league === 'All' || t.league === league)) {
       if (t.id === exclude) continue;
-      grid.appendChild(teamCard(t, t.id === selectedId, () => { selectedId = t.id; onPick(t.id); render(); }));
+      grid.appendChild(teamCard(t, t.id === selectedId, () => { selectedId = t.id; onPick(t.id); }));
     }
   };
   render();
@@ -61,16 +82,18 @@ export function teamPicker(selectedId: string, onPick: (id: string) => void, exc
 /** `1.90×` */
 export const oddsText = (odds: number) => `${odds.toFixed(2)}×`;
 
-/** The amount to play, what it pays and the start button. The price depends on the matchup (`standing`), so call
- *  `refresh()` when the teams change. */
-export function betPanel(o: { standing: () => Standing; startLabel?: string; onStart: (stake: number, standing: Standing) => void }): { el: HTMLElement; setError: (m: string) => void; setBusy: (b: boolean) => void; refresh: () => void } {
+/** The bar along the bottom of a setup screen: the amount to play, what it pays, and the start button. The price
+ *  depends on the matchup (`standing`), so call `refresh()` when the teams change. `extra` buttons (match settings and
+ *  the like) sit in front of the amounts. */
+export function betPanel(o: { standing: () => Standing; startLabel?: string; extra?: HTMLElement[]; blocked?: () => string; onStart: (stake: number, standing: Standing) => void }): { el: HTMLElement; setError: (m: string) => void; setBusy: (b: boolean) => void; refresh: () => void } {
   const startLabel = o.startLabel ?? 'Kick Off';
-  const p = el('div', 'panel col');
-  p.appendChild(el('div', 'label', 'Your stake'));
-  const stakesEl = el('div', 'stakes'); p.appendChild(stakesEl);
-  const pays = el('div', 'pays-line'); p.appendChild(pays);
-  const err = el('div', 'error'); p.appendChild(err);
-  const start = button(startLabel, 'primary big'); start.setAttribute('data-focus', 'default');
+  const p = el('div', 'stakebar');
+  if (o.extra?.length) { const x = el('div', 'sb-block sb-extra'); x.append(...o.extra); p.appendChild(x); }
+  const amt = el('div', 'sb-block'); amt.appendChild(el('div', 'label', 'Your stake'));
+  const stakesEl = el('div', 'stakes'); amt.appendChild(stakesEl); p.appendChild(amt);
+  const paysBlock = el('div', 'sb-block pays'); const pays = el('div', 'pays-line'); const err = el('div', 'error'); paysBlock.append(pays, err); p.appendChild(paysBlock);
+  const goBlock = el('div', 'sb-block go');
+  const start = button(startLabel, 'primary big'); start.setAttribute('data-focus', 'default'); goBlock.appendChild(start); p.appendChild(goBlock);
   let busy = false;
   const render = () => {
     const amounts = rounds.amounts();
@@ -78,28 +101,37 @@ export function betPanel(o: { standing: () => Standing; startLabel?: string; onS
     stakesEl.innerHTML = '';
     for (const a of amounts) { const b = el('button', `stake${a === state.stake ? ' active' : ''}`, money(a)); b.setAttribute('data-focus', ''); b.addEventListener('click', () => { state.stake = a; state.saveTeams(); render(); }); stakesEl.appendChild(b); }
     const standing = o.standing(); const price = rounds.price(standing);
-    const short = rounds.ready && state.stake > rounds.balance;
+    const short = rounds.ready && state.stake > rounds.balance; const why = o.blocked?.() ?? '';
     pays.innerHTML = !price ? `<span class="muted small">Connecting to the platform…</span>`
       : `<div class="pays-main"><span class="standing ${standing}">${STANDING_LABEL[standing]}</span><span>Win pays <b>${oddsText(price.odds)}</b></span><span class="to-win">${money(winAmount(state.stake, price.odds))}</span></div>
-         <div class="muted small">You are backing your side to win: about a ${Math.round(price.p * 100)}% chance at this price. A defeat pays nothing.${rounds.rtp ? ` Return to player ${(rounds.rtp * 100).toFixed(0)}%.` : ''}</div>${short ? `<div class="error">Your balance is too low for this amount.</div>` : ''}`;
-    start.disabled = busy || !rounds.ready || !price || short || !amounts.length;
+         <div class="muted small">You are backing your side to win: about a ${Math.round(price.p * 100)}% chance at this price. A defeat pays nothing.${rounds.rtp ? ` Return to player ${(rounds.rtp * 100).toFixed(0)}%.` : ''}</div>${short ? `<div class="error">Your balance is too low for this amount.</div>` : ''}${why ? `<div class="error">${why}</div>` : ''}`;
+    start.disabled = busy || !rounds.ready || !price || short || !amounts.length || !!why;
     start.textContent = busy ? 'Placing your stake…' : startLabel;
   };
-  start.addEventListener('click', () => { if (!start.disabled) onStartGuard(); });
-  const onStartGuard = () => o.onStart(state.stake, o.standing());
-  p.appendChild(start);
+  start.addEventListener('click', () => { if (!start.disabled) o.onStart(state.stake, o.standing()); });
   render();
   return { el: p, setError: (m) => { err.textContent = m; }, setBusy: (b) => { busy = b; render(); }, refresh: render };
 }
 
-const SKIN = ['#f6d3b8', '#e8b48f', '#c98b5e', '#a66a3f', '#7a4a2b', '#4b2e1b'];
-export function cardMini(card: PlayerCard | null, opts: { chem?: number; slot?: string; onClick?: () => void; focus?: boolean } = {}): HTMLElement {
-  const c = el('div', `card-mini ${card ? card.rarity : 'empty'}`);
-  if (opts.onClick) { c.addEventListener('click', opts.onClick); c.setAttribute('data-focus', ''); c.setAttribute('role', 'button'); }
-  if (!card) { c.innerHTML = `<div class="p" style="position:static">${opts.slot ?? ''}</div><div class="n">Empty</div>`; return c; }
-  const team = TEAM_BY_ID[card.teamId];
-  const chem = opts.chem;
-  c.innerHTML = `<div class="r">${card.rating}</div><div class="p">${card.position}</div>${chem !== undefined ? `<div class="chem ${chem >= 3 ? 'full' : chem >= 1 ? 'ok' : ''}" title="chemistry"></div>` : ''}<div class="face" style="background:${SKIN[card.look.skin % 6]}"></div><div class="n">${card.shortName}</div><div class="n" style="font-size:8px;opacity:.8">${team?.short ?? ''} · ${card.nationality.slice(0, 3).toUpperCase()}</div>`;
+const STAT_KEYS: Array<[string, keyof PlayerCard['attrs']]> = [['PAC', 'pace'], ['SHO', 'shooting'], ['PAS', 'passing'], ['DRI', 'dribbling'], ['DEF', 'defending'], ['PHY', 'physical']];
+const GK_KEYS: Array<[string, keyof PlayerCard['attrs']]> = [['DIV', 'diving'], ['REF', 'reflexes'], ['PAS', 'passing'], ['PAC', 'pace'], ['DEF', 'defending'], ['PHY', 'physical']];
+/** A player card: rating and position, his portrait, his club's crest, his name; the six numbers on the larger sizes.
+ *  `chem` (0..3) lights the chemistry pips. With no card it is an empty slot showing the position it wants. */
+export function futCard(card: PlayerCard | null, o: { size?: 'xs' | 'sm' | 'md' | 'lg'; chem?: number; slot?: string; onClick?: () => void; stats?: boolean } = {}): HTMLElement {
+  const size = o.size ?? 'sm';
+  const c = el('div', `fcard ${size} ${card ? card.rarity : 'empty'}`);
+  if (o.onClick) { c.addEventListener('click', o.onClick); c.setAttribute('data-focus', ''); c.setAttribute('role', 'button'); }
+  if (!card) { c.innerHTML = `<div class="fc-body"><div class="fc-slot">${o.slot ?? ''}</div><div class="fc-plus">+</div></div>`; return c; }
+  const team = TEAM_BY_ID[card.teamId]; const stats = o.stats ?? (size === 'md' || size === 'lg');
+  const keys = card.position === 'GK' ? GK_KEYS : STAT_KEYS;
+  const chem = o.chem === undefined ? '' : `<div class="fc-chem">${[0, 1, 2].map((i) => `<i class="${o.chem! >= i + 0.75 ? 'on' : ''}"></i>`).join('')}</div>`;
+  c.dataset.card = card.id;
+  c.innerHTML = `<div class="fc-body${stats ? ' with-stats' : ''}"><div class="fc-rays"></div><img class="fc-img" alt="" draggable="false"/>
+    <div class="fc-top"><b>${card.rating}</b><span>${card.position}</span>${team ? `<i>${crestSvg(team, 40)}</i>` : ''}</div>
+    <div class="fc-name">${card.shortName}</div>
+    ${stats ? `<div class="fc-stats">${keys.map(([k, a]) => `<span><b>${Math.round(card.attrs[a] ?? 0)}</b>${k}</span>`).join('')}</div>` : `<div class="fc-meta">${team?.short ?? ''} · ${card.nationality.slice(0, 3).toUpperCase()}</div>`}
+    <div class="fc-sheen"></div></div>${chem}`;
+  portraitInto(c.querySelector('.fc-img') as HTMLImageElement, card);
   return c;
 }
 

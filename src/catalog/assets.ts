@@ -542,12 +542,12 @@ export function buildCatalog(): AssetDef[] {
   });
   list.push({
     id: 'menu-stage', name: 'Menu stage', category: 'Weather & lighting', kinds: ['lights', 'mesh', 'animated'], modes: ['menus'],
-    summary: 'The backdrop behind the menus: players idling and juggling on a green disc under studio lights with an accent-coloured rim.',
-    description: ['A separate small scene from the match: a 14 m grass-green disc, a thin ring in the accent colour, a white key light with shadows and a coloured rim light from behind. The camera drifts slowly from side to side.', 'The middle player juggles a ball with the same motion system as a match; the others stand idle.'],
-    facts: [['Background and fog', '#07101f, fog 12–40 m'], ['Floor', 'Circle r 14 m, #1f6b35, roughness 0.9'], ['Accent ring', 'r 2.2–2.3 m at 70%; default accent #19f5a4'], ['Key light', 'white × 2.6 from (4, 8, 6), 1024² shadows'], ['Rim light', 'accent colour × 1.8 from (−6, 5, −6)'], ['Players', 'spaced 1.6 m apart, turned slightly inward']],
+    summary: 'The backdrop behind the selection screens: players idling and juggling on a dark studio floor, lit from behind in a team colour.',
+    description: ['A separate small scene from the match: a 14 m dark navy disc, a ring in the accent colour (the colour of the team on screen) with a faint white one outside it, a white key light with shadows and a coloured rim light from behind. The camera drifts slowly from side to side.', 'Team select stands each side\'s best player there; Free Kick shows the taker you picked. The middle player juggles a ball with the same motion system as a match; the others stand idle.'],
+    facts: [['Background and fog', '#050919, fog 10–34 m'], ['Floor', 'Circle r 14 m, #0b1436, roughness 0.62, metalness 0.15'], ['Accent ring', 'r 2.6–2.74 m at 90% (default #1557ff, set per team); a white ring r 3.3 m at 25%'], ['Key light', 'white × 2.6 from (4, 8, 6), 1024² shadows'], ['Rim light', 'accent colour × 2.6 from (−6, 5, −6)'], ['Players', 'spaced 1.6 m apart, turned slightly inward']],
     reskin: [NO_FILES, 'This is the first thing a player sees, and the cheapest scene to dress: a modelled plinth, tunnel or dressing room would replace the disc and ring without touching gameplay.'],
     source: [SRC.showcase], tags: ['menu', 'backdrop', 'home screen', 'showcase', 'studio', 'juggling'],
-    swatches: [{ label: 'Background', color: '#07101f' }, { label: 'Floor', color: '#1f6b35' }, { label: 'Accent', color: '#19f5a4' }],
+    swatches: [{ label: 'Background', color: '#050919' }, { label: 'Floor', color: '#0b1436' }, { label: 'Accent', color: '#1557ff' }],
     options: [teamOptions()],
     build: (o) => {
       const t = TEAM_BY_ID[o.team] ?? royals; const cam = new THREE.PerspectiveCamera(); const sc = new Showcase({ quality: 'high', camera: cam } as never);
@@ -555,7 +555,38 @@ export function buildCatalog(): AssetDef[] {
       sc.setPlayers([{ card: cardOf(t.id, false, {}, 7), kit: t.home, kitKey: `catalog:${serial++}` }, { card: cardOf(t.id), kit: t.home, kitKey: `catalog:${serial++}` }, { card: cardOf(t.id, true), kit: keeperKit(t.home, t.away), kitKey: `catalog:${serial++}`, keeper: true }]);
       sc.scene.children.slice(own).forEach((x) => { x.userData.helper = true; }); // (the players and their ball are catalogued on their own)
       sc.scene.fog = null; sc.scene.background = null; for (let i = 0; i < 40; i++) sc.frame(1 / 60, i / 60);
-      return { object: sc.scene, env: 'own', floor: false, background: 0x07101f, update: (dt, t) => sc.frame(dt, t + 0.67), bounds: box(-2.6, 0, -1.2, 2.6, 2, 1.2), view: [0.3, 0.2, 1] };
+      return { object: sc.scene, env: 'own', floor: false, background: 0x050919, update: (dt, t) => sc.frame(dt, t + 0.67), bounds: box(-2.6, 0, -1.2, 2.6, 2, 1.2), view: [0.3, 0.2, 1] };
+    },
+  });
+  list.push({
+    id: 'interface', name: 'Menus and HUD (interface)', category: 'Markers & HUD', kinds: ['texture', 'animated'], modes: ['11-a-side', 'futsal', 'free kicks', 'menus'],
+    summary: 'The look of everything that isn\'t the pitch: the mode tiles and their clips, team and player select, Ultimate Team cards and packs, the scoreboard and the broadcast graphics.',
+    description: [
+      'One visual language throughout: deep navy, electric blue and hot red, white block capitals, hard-edged panels with one cut corner, and a team\'s own colours wherever that team is on screen (its side of team select, its block on the scoreboard, the band behind a goal call).',
+      'The main menu is five tiles sized by how often they\'re used, over a live highlights match under a colour wash. Each mode tile has a still and a four-to-six-second looped clip recorded from the game itself; the clip plays while the tile is under the cursor.',
+      'Player cards carry a portrait: the player\'s own 3D model (head, hair, build, club shirt) rendered once off-screen, head and shoulders, and kept as an image. Nothing is drawn by hand, so any change to a model or a kit changes the cards with it.',
+      'The scoreboard gives each side a block of its shirt colour with its crest oversized behind the name (cropped by the block, faded into the colour, a hatch and dots over the top), the score between them in white block numerals with a glow, and the clock on a tab underneath.',
+    ],
+    facts: [['Typefaces', 'Big Shoulders Display 700–900 (headings, numerals, the scoreboard) and Barlow Semi Condensed 500–700 (text); both open-licence (OFL), served with the game'],
+      ['Colours', 'navy #04060e–#121b3d, blue #1557ff, red #ff2147, gold #ffd23f for money and ratings'],
+      ['Menu clips', 'public/menu: ko, fut, futsal, fk as H.264 MP4 (no audio) with a JPEG still each'],
+      ['Portraits', '208 × 260 px WebP, rendered at twice that and scaled down; one per frame as cards appear'],
+      ['Card tiers', 'bronze, silver, gold, elite (the card\'s rarity), each with its own face, trim and sheen'],
+      ['Packs', 'four foil wrappers in the tier colours; opening one is a CSS and Web Animations sequence (charge, burst, deal, turn, and a build-up for an 84+ card)']],
+    reskin: ['Colours, typefaces and the cut-corner shape are variables at the top of src/styles/base.css.', 'Menu clips: replace the files in public/menu (same names). Any MP4 the browser can play works; keep them short and silent.',
+      'Cards and packs: src/styles/fut.css (the tier gradients are the --face and --pk variables). A drawn or photographed portrait can replace the rendered one by returning its address from portrait() in src/render/portraits.ts.',
+      'Scoreboard and broadcast graphics: src/styles/hud.css; what each shows is in src/screens/match.ts.'],
+    source: [{ file: 'src/styles/base.css', find: ':root {', label: 'Colours, type and shapes', lines: 30 }, { file: 'src/screens/home.ts', find: 'const TILES', label: 'The mode tiles', lines: 8 },
+      { file: 'src/render/portraits.ts', find: 'function render(', label: 'Rendering a portrait', lines: 24 }, { file: 'src/styles/hud.css', find: '.hud .scoreboard {', label: 'The scoreboard', lines: 20 }],
+    tags: ['ui', 'interface', 'menu', 'hud', 'scoreboard', 'cards', 'packs', 'fonts', 'clips', 'video', 'portrait'],
+    swatches: [{ label: 'Navy', color: '#0a1024' }, { label: 'Blue', color: '#1557ff' }, { label: 'Red', color: '#ff2147' }, { label: 'Gold', color: '#ffd23f' }],
+    html: `<div class="block"><h3>Menu clips</h3>${['ko', 'fut', 'futsal', 'fk'].map((c) => `<p>${{ ko: 'Kick Off', fut: 'Ultimate Team', futsal: 'Futsal', fk: 'Free Kick' }[c]}</p><video controls muted loop playsinline preload="none" poster="../menu/${c}.jpg" src="../menu/${c}.mp4" style="width:100%;max-width:420px"></video>`).join('')}</div>`,
+    build: () => {
+      // (a scoreboard-shaped plate in the two colours, to stand for it in the viewer)
+      const g = new THREE.Group(); const plate = (w: number, x: number, c: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.03), new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 })); m.position.set(x, 0.2, 0); return m; };
+      g.add(plate(0.46, -0.37, 0x1557ff), plate(0.26, 0, 0x0a1024), plate(0.46, 0.37, 0xff2147));
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.03), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })); tab.position.set(0, 0.08, 0); g.add(tab);
+      return { object: g, env: 'studio', bounds: box(-0.6, 0, -0.05, 0.6, 0.3, 0.05) };
     },
   });
   list.push({

@@ -6,10 +6,11 @@ import { state, isTouchDevice } from '../app/state';
 import { rounds, money } from '../app/platform';
 import { showResults } from '../ui/results';
 import { audio } from '../app/audio';
-import { el, button, controllerHint, freeKickHint, cornerHint, throwHint, keeperHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
+import { el, button, inkOn, teamBlock, controllerHint, freeKickHint, cornerHint, throwHint, keeperHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
 import { teamTactics } from '../game/tactics';
 import { CAM_STYLES } from '../render/camera';
 import { crestSvg } from '../ui/crest';
+import { portraitInto } from '../render/portraits';
 import { Match } from '../game/match';
 import { PITCH_11, PITCH_FUTSAL } from '../game/pitch';
 import { MatchView } from '../render/matchView';
@@ -59,7 +60,7 @@ export class MatchScreen implements Screen {
         { team: away, players: futsal ? futsalFive(axi) : axi, kit: ak as Kit, kitKey: `${away.id}:${ak === away.home ? 'h' : 'a'}`, name: p.mode === 'fut' ? 'Rival UT' : away.name, short: p.mode === 'fut' ? 'RIV' : away.short, tactics: teamTactics(away.id, away.rating, futsal) },
       ],
     });
-    this.match = match;
+    this.match = match; this.kits = [hk as Kit, ak as Kit];
     match.controls = { ...state.settings.controls };
     // FUT chemistry: a sharper, quicker squad (cosmetic feel only; the result is fixed by the script)
     if (p.chemistry !== undefined) match.teamSpeedBonus[0] = 0.94 + (p.chemistry / 100) * 0.1;
@@ -71,13 +72,15 @@ export class MatchScreen implements Screen {
 
     const hud = el('div', 'hud'); this.hud = hud;
     hud.innerHTML = `
-      <div class="stake-tag">STAKE <b>${money(p.round.stake)}</b> · WIN PAYS <b>${money(p.round.toWin)}</b> · ${script.mode.toUpperCase()}</div>
-      <div class="scoreboard"><div class="team home" style="background:${hk.primary};color:${contrast(hk.primary)}">${crestSvg(home, 22)} <span>${match.teams[0].setup.short}</span><em class="reds"></em></div><div class="score"><span class="h">0</span><span>–</span><span class="a">0</span></div><div class="team away" style="background:${ak.primary};color:${contrast(ak.primary)}"><em class="reds"></em><span>${match.teams[1].setup.short}</span> ${crestSvg(away, 22)}</div><div class="clock">00:00</div><div class="added"></div></div><div class="shootout-tally"><div class="row h"><span>${match.teams[0].setup.short}</span><i></i></div><div class="row a"><span>${match.teams[1].setup.short}</span><i></i></div></div>
+      <div class="stake-tag"><span>Stake<b>${money(p.round.stake)}</b></span><span>Win pays<b>${money(p.round.toWin)}</b></span></div>
+      <div class="scoreboard">${teamBlock(home, hk, match.teams[0].setup.short, 'home')}<div class="sb-score"><span class="h">0</span><i></i><span class="a">0</span></div>${teamBlock(away, ak, match.teams[1].setup.short, 'away')}<div class="sb-clock"><span class="clock">00:00</span><span class="added"></span></div></div>
+      <div class="shootout-tally"><div class="row h"><span>${match.teams[0].setup.short}</span><i></i></div><div class="row a"><span>${match.teams[1].setup.short}</span><i></i></div></div>
+      <div class="plate"></div>
       <div class="banner"></div><div class="card-pop"><i></i><div><b></b><small></small></div></div><div class="toast"></div><div class="power"><i></i></div>
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
       <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="controls-hint"></div>
-      <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div>
+      <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div><div class="wipe"></div>
       <div class="letterbox top"></div><div class="letterbox bottom"><span class="skip"></span></div>
       <div class="pausebtn"></div>`;
     hud.querySelector('.pausebtn')!.appendChild(button('II', 'small', () => this.togglePause()));
@@ -106,7 +109,10 @@ export class MatchScreen implements Screen {
 
     match.on((e) => {
       switch (e.type) {
-        case 'goal': { this.replayDue = true; const t = match.teams[e.team]; this.showBanner(`GOAL!<small>${t.setup.name}${e.scorer ? ' · ' + e.scorer.card.name : e.ownGoal ? ' · own goal, ' + e.ownGoal.card.name : ''}</small>`, 3.2); audio.goal(); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([60, 40, 120]); break; }
+        case 'goal': { this.replayDue = true; const t = match.teams[e.team]; const kit = e.team === 0 ? hk : ak;
+          this.showBanner(`GOAL!<small>${e.scorer ? '<img alt=""/>' : ''}${t.setup.name}${e.scorer ? ' · ' + e.scorer.card.name : e.ownGoal ? ' · own goal, ' + e.ownGoal.card.name : ''}</small>`, 3.2, kit);
+          if (e.scorer) { const img = this.banner.querySelector('img'); if (img) portraitInto(img, e.scorer.card, kit, e.team === 0 ? 'hud:h' : 'hud:a'); }
+          this.bump(e.team); audio.goal(); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([60, 40, 120]); break; }
         case 'post': this.showToast(e.bar ? 'Off the crossbar!' : 'Off the post!'); audio.post(); break;
         case 'board': audio.kick(Math.min(0.55, 0.15 + e.speed / 40)); break; // (off the futsal boards)
         case 'save': this.showToast(e.caught ? `Held by ${e.keeper.card.shortName}` : `Parried by ${e.keeper.card.shortName}!`); audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0.15), 1500); break;
@@ -127,13 +133,13 @@ export class MatchScreen implements Screen {
         case 'penaltyTiming': if (e.fk || match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'kickoff':
           // after a goal: the instant replay (skippable), then the restart
-          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.commentary?.replay(); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
+          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.wipe(); this.commentary?.replay(); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
           else audio.whistle();
           this.replayDue = false;
           break;
-        case 'halftime': this.showBanner('HALF TIME', 2.5); audio.whistle(true); break;
+        case 'halftime': this.showPlate(match.extraTime ? 'End of 90 minutes' : 'Half time', 2.8); audio.whistle(true); break;
         case 'overtime': this.showBanner(e.size === 3 ? 'SUDDEN DEATH · 3 v 3' : e.size === 2 ? 'SUDDEN DEATH · 2 v 2' : 'SUDDEN DEATH · 1 v 1', 2.2); audio.whistle(e.size === 3); break;
-        case 'fulltime': this.showBanner('FULL TIME', 2.5); audio.whistle(true); this.onFullTime(); break;
+        case 'fulltime': this.showPlate('Full time', 2.8); audio.whistle(true); this.onFullTime(); break;
         case 'kick': if (e.agent.isHuman || Math.random() < 0.5) audio.kick(e.kind === 'shoot' ? 0.9 : 0.4); break;
         case 'tackle': if (e.success) audio.kick(0.3); break;
         case 'out': this.showToast(e.kind === 'throw' ? (futsal ? 'Kick-in' : 'Throw-in') : e.kind === 'corner' ? 'Corner' : 'Goal kick'); break;
@@ -146,11 +152,13 @@ export class MatchScreen implements Screen {
       this.voices = v; v.enabled = state.settings.commentary; this.commentary = new CommentaryDirector(match, v, v);
       if (match.half === 1 && match.clock < 4) this.commentary.intro(p.mode === 'fut' ? null : home.id, p.mode === 'fut' ? null : away.id, futsal);
     });
-    this.showBanner(`${home.short} <small>vs</small> ${match.teams[1].setup.short}<small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4);
+    this.showBanner(`<span>${match.teams[0].setup.short}<i>v</i>${match.teams[1].setup.short}</span><small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4, { primary: hk.primary, secondary: ak.primary });
   }
 
   private replayDue = false;
-  private replayDone() { this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.match.setPaused(this.paused); audio.whistle(); }
+  /** The two colours sweep across the screen (into a replay, and out of it). */
+  private wipe() { const w = this.hud.querySelector('.wipe') as HTMLElement; w.classList.remove('go'); void w.offsetWidth; w.classList.add('go'); }
+  private replayDone() { this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.wipe(); this.match.setPaused(this.paused); audio.whistle(); }
   private updateSkipHint() {
     const l = input.buttonLabels(); (this.hud.querySelector('.replay-tag .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Tap to skip' : 'Space / Esc to skip';
     (this.hud.querySelector('.letterbox .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Skip ›' : 'Space to skip';
@@ -227,6 +235,7 @@ export class MatchScreen implements Screen {
     this.touch?.setDefending(!(m.controlled?.hasBall) && !fk && !sp);
     const hint = this.hud.querySelector('.controls-hint')!; const txt = m.autopilot ? 'AUTO-PILOT · touch the controls to take over' : fk ? freeKickHint(fk.direct) : sp === 'corner' ? cornerHint() : sp === 'throw' ? throwHint() : sp === 'keeper' ? keeperHint() : controllerHint(); if (hint.textContent !== txt) hint.textContent = txt;
     if (this.bannerTimer > 0) { this.bannerTimer -= dt; if (this.bannerTimer <= 0) this.banner.classList.remove('show'); }
+    if (this.plateTimer > 0) { this.plateTimer -= dt; if (this.plateTimer <= 0) this.hud.querySelector('.plate')!.classList.remove('show'); }
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) this.toast.classList.remove('show'); }
   }
   /** The radar steps back (to 10%) while the play is under it: the ball, or a player near it, on screen behind it. */
@@ -248,7 +257,22 @@ export class MatchScreen implements Screen {
     const want = hidden ? 0.1 : 1; this.mapOpacity += (want - this.mapOpacity) * (1 - Math.exp(-dt / (hidden ? 0.12 : 0.35)));
     const o = this.mapOpacity.toFixed(2); if (el2.style.opacity !== o) el2.style.opacity = o;
   }
-  private showBanner(html: string, secs: number) { this.banner.innerHTML = html; this.banner.classList.add('show'); this.bannerTimer = secs; }
+  /** The call across the screen. With a kit, the band behind it is in that side's colours. */
+  private showBanner(html: string, secs: number, kit?: { primary: string; secondary: string }) {
+    const b = this.banner; b.innerHTML = html; b.classList.toggle('team', !!kit);
+    if (kit) { b.style.setProperty('--b1', kit.primary); b.style.setProperty('--b2', kit.secondary); b.style.color = inkOn(kit.primary); } else { b.style.removeProperty('--b1'); b.style.removeProperty('--b2'); b.style.color = ''; }
+    b.classList.add('show'); this.bannerTimer = secs;
+  }
+  /** Half time and full time: the score between the two crests. */
+  private plateTimer = 0;
+  private showPlate(title: string, secs: number) {
+    const m = this.match; const pl = this.hud.querySelector('.plate') as HTMLElement; const [h, a] = m.teams; const tally = m.shootout?.done ? m.shootoutTally() : null;
+    pl.innerHTML = `<div class="pl-title">${title}</div><div class="pl-row">${teamBlock(h.setup.team, this.kits[0], h.setup.short, 'home')}<div class="sb-score"><span>${h.score}</span><i></i><span>${a.score}</span></div>${teamBlock(a.setup.team, this.kits[1], a.setup.short, 'away')}</div><div class="pl-note">${tally ? `${tally[0].scored} – ${tally[1].scored} on penalties` : ''}</div>`;
+    pl.classList.add('show'); this.plateTimer = secs; this.banner.classList.remove('show'); this.bannerTimer = 0;
+  }
+  /** A goal: the scorer's number on the board lands with a thump. */
+  private bump(team: number) { const e = this.hud.querySelector(`.scoreboard .${team === 0 ? 'h' : 'a'}`) as HTMLElement; e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); }
+  private kits!: [Kit, Kit];
   private cardTimer = 0;
   /** A card shown to a player: the card itself, with who and why. */
   private showCard(kind: 'yellow' | 'red', name: string, second?: boolean) {
@@ -315,5 +339,3 @@ export class MatchScreen implements Screen {
 
   unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
 }
-
-function contrast(hex: string): string { const c = parseInt(hex.slice(1), 16); const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.55 ? '#111' : '#fff'; }

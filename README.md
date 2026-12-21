@@ -74,7 +74,7 @@ Production refuses a page opened with no launch from the platform, and never off
 
 **Test outcomes.** Open the game with `?debug` on the testing environment to get the SDK's and Ragency's console logging and the platform's test-outcome panel (force a win or a loss for the next round). The game only ever sends a test outcome in a debug run and only one the server itself listed (`getCheats()`), which production never does.
 
-**Ultimate Team packs** are bought with *club coins*: a currency of the game's own, kept with your club on the device (10,000 to start, 250 for every finished match). They are not the platform balance, can't be bought or cashed out, and cards never change what a round pays.
+**Ultimate Team packs** are the club's own, kept with it on the device. A new club starts with four unopened packs (a bronze, two silvers and a gold) and 2,500 *club coins*. Every finished match, in any mode and whatever its result or stake, adds 250 coins and one more unopened pack (bronze 50%, silver 32%, gold 15%, elite 3%; none while twelve are already waiting), and the store sells packs for coins. Coins and packs are not the platform balance, can't be bought or cashed out, and cards never change what a round pays: the price of an Ultimate Team match comes from how your squad's rating compares with the rival drawn for it, and the rival is drawn within about eight points of yours, either way, so a stronger squad doesn't win more often or pay more.
 
 Docs used: [API reference](https://test.rollerz.dev/sdk/api-reference.html), [game building guide](https://test.rollerz.dev/sdk/game-building-guide.html), [engines: Pick One](https://test.rollerz.dev/sdk/engines.html#pick-one), [types](https://test.rollerz.dev/sdk/types.html), [logging](https://test.rollerz.dev/sdk/logging.html), [framework](https://test.rollerz.dev/sdk/framework.html), [environments](https://test.rollerz.dev/sdk/environments-reference.html), [submitting a game](https://test.rollerz.dev/sdk/game-deployment.html). (The docs need a sign-in; the installed skill in `.claude/skills/rollerz-sdk` reads them with a token kept outside the repository.)
 
@@ -197,7 +197,7 @@ Settling reports the result shown and collects the round from the platform; leav
     - **Building up:** the striker pins the back line or drops to link, and the wingers stay high and wide.
     - Runs in behind are held on the offside line until the pass is played.
     - **Carrying it:** a bot on the ball runs at the front of the goal rather than at the goal line: from out wide that's a diagonal in across the box, and once he's level with the box he cuts inside. He doesn't run the ball out of play.
-- **Formations and tactics:** pick your shape and team instructions on the Tactics tab of the team setup, or from the pause menu mid-match (they apply at once, and are remembered).
+- **Formations and tactics:** pick your shape and team instructions from the Tactics button on team select, or from the pause menu mid-match (they apply at once, and are remembered).
   - **Formations:** 4-3-3, 4-4-2, 4-2-3-1, 4-1-2-1-2 (narrow diamond), 3-5-2, 3-4-3 and 5-3-2 for 11-a-side; 1-2-1 diamond, 2-2 square and 3-1 for futsal. Each player is fitted to the slot nearest his own that suits his position (a winger to a wide slot on his flank, a centre-back to the back line), with a small diagram of the shape.
   - **Mentality** (ultra defensive to ultra attacking): how high the whole block sits, how far forward the full-backs and wing-backs push with the ball, and how readily players shoot from range.
   - **Pressing:** *drop off* holds a deeper line and doesn't engage a carrier in his own half (the nearest man shows him the way, a few yards off); *high press* squeezes the line up behind the ball, sprints to the carrier, covers tighter and picks men up further from its shape.
@@ -307,6 +307,21 @@ Settling reports the result shown and collects the round from the platform; leav
 - **Landing marker:** when the ball goes up, a thin crosshair on the pitch marks where it will first come down, from a full simulation of its flight (spin and drag included). It glides with the prediction and grows as the ball drops.
 - **Clubs and names:** 40 clubs across 15 leagues. Squads are generated together from large pools of everyday names for 36 nationalities, so names rarely repeat. Shared surnames are brothers in the same league, sometimes in the same squad, and brothers in one squad have initials on their shirts.
 
+## Interface
+
+One look throughout: deep navy, electric blue and hot red, white block capitals (Big Shoulders Display, with Barlow Semi Condensed for text; both open-licence and served with the game), hard-edged panels with one cut corner, and a team's own colours wherever that team is on screen.
+
+- **Main menu:** five tiles over a live highlights match (an AI v AI game with broadcast cuts) under a blue-to-red wash. They are sized by how often they're used: Kick Off the largest, top left; Ultimate Team beside it; Futsal and Free Kick along the bottom; Settings a small square, bottom right. Each mode tile has a still and a short looped clip recorded from the game. The tile under the cursor (mouse, pad, keys) comes forward, loses its colour wash and plays its clip; the rest step back and go translucent. On an upright phone the same tiles stack in two columns.
+- **Team select (Kick Off, Futsal):** your side on the left and the opponent on the right, each a panel in its own colours with its crest, rating, attack / midfield / defence, and its players as cards. Arrows step through the clubs; the crest (or Change team) opens all 40 by league. The two best players stand between the panels in their kits. Futsal shows each side's five. Tactics and weather are behind one button; the stake, the price and the start run along the bottom.
+- **Free Kick:** you pick a player, not a team. The list opens on the 24 best takers in the game (rated on shooting and passing), with a chip per club to see its squad. The one you pick takes your kicks, in his club's kit, with his club's keeper and wall; the rival club is stepped through with arrows. The price still follows the two clubs' ratings.
+- **Ultimate Team:** your XI on the pitch, each card in its position (4-3-3), with chemistry lines between linked players (green the same club, gold the same league or nation, dotted red nothing shared), your subs down the side, and your unopened packs in a row along the bottom.
+  - **Opening a pack:** it charges, bursts and deals its cards face down, then turns them lowest first. A best card rated 84 or more is built up to first (position, nation, club crest). The glow is the colour of the best card in the pack.
+  - **Auto-placement:** each card you send from the opened pack goes to its best spot by itself: its own position if it improves on whoever is there (or the slot is empty), failing that a related position it would improve, otherwise the subs. Whoever it replaces is tried elsewhere the same way before being benched. A label under each card says where it will go before you send it. A card you already own becomes 100 coins.
+  - **Moving players:** tap a card and then another to swap them (pitch or subs), or drag with a mouse. Slots that suit the picked card pulse; a player out of position has his position marked red.
+- **Cards:** every card shows the player's portrait, which is his own 3D model (head, hair, build, club shirt) rendered once off-screen and kept as an image.
+- **Scoreboard:** each side is a block of its shirt colour with its crest oversized behind the name (cropped by the block and faded into the colour, with a hatch over it), the score between them in white block numerals, and the clock on a tab underneath (gold in stoppage time, the added minutes in red beside it). A goal lands on the board with a thump.
+- **Broadcast graphics:** calls (goal, penalty, offside) are white capitals on a slanted band, in the scoring side's colours for a goal, with the scorer's portrait and name on a strip under it. Half time and full time show the score between the two crests. A replay starts and ends with a wipe of the two colours.
+
 ## Controls
 
 | Action | Keyboard | PS5 / Xbox | Touch |
@@ -351,10 +366,12 @@ src/game       simulation: pitch, ball physics, agents, bot AI, keeper AI, direc
 src/render     Three.js: player models (skinned to the game's skeleton, procedural fallback), kits, crests, stadium + crowd, cameras, match view
 src/freekick   turn-based free-kick duel
 src/fut        Ultimate Team chemistry
-src/screens    home (highlight tape), kick off / futsal setup, live match, FUT hub, free kick, settings
+src/screens    home (mode tiles over the highlight tape), team select, live match, Ultimate Team, free kick, settings
+src/ui         shared interface pieces: cards, the stake bar, team tiles, crests, the radar, menu focus
+src/styles     the look: base (colours, type, buttons), menu, fut (cards, packs), hud (scoreboard, broadcast graphics)
 src/catalog    the asset catalog page (/asset-catalog/): asset registry, live inspector, viewer, search and filters
 tests/         unit tests + headless simulation tests
-public/        PWA manifest, service worker, icons, commentary audio (generated)
+public/        PWA manifest, service worker, icons, commentary audio (generated), menu clips (recorded from the game)
 tools/commentary  the commentary line bank and the script that synthesises it
 ```
 

@@ -5,8 +5,10 @@ export class FocusManager {
   private root: HTMLElement | null = null;
   private current: HTMLElement | null = null;
   onBack: (() => void) | null = null;
+  /** Told whenever the cursor lands on something (the mouse, the pad or the keys moved it). */
+  onChange: ((el: HTMLElement | null) => void) | null = null;
 
-  setRoot(root: HTMLElement | null) { this.root = root; this.current = null; this.ensure(); }
+  setRoot(root: HTMLElement | null) { if (this.current) this.current.classList.remove('focused'); this.root = root; this.current = null; this.onChange = null; this.ensure(); }
   private items(): HTMLElement[] {
     if (!this.root) return [];
     return Array.from(this.root.querySelectorAll<HTMLElement>('[data-focus]')).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
@@ -21,6 +23,7 @@ export class FocusManager {
     if (this.current) this.current.classList.remove('focused');
     this.current = el;
     if (el) { el.classList.add('focused'); if (scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    this.onChange?.(el);
   }
   move(dir: NavDir) {
     const items = this.items();

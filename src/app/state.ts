@@ -23,6 +23,8 @@ class AppState {
   settings: Settings = { sound: true, quality: 'auto', cameraHeight: 1, showTouch: 'auto', vibration: true, commentary: true, camera: 'tele', cameraFutsal: 'end', controls: { pass: 'assisted', shot: 'assisted', switching: 'auto' } };
   homeTeamId = 'lon-royals';
   awayTeamId = 'mad-blancos';
+  /** Free Kick: the player who takes yours (his club is your side). Empty: your team's best striker of the ball. */
+  fkPlayerId = '';
   /** The amount to play, in the platform's minor units (0: not chosen yet, so the session's default is used). */
   stake = 0;
   /** Match conditions preference: 'random' or a surface id. */
@@ -35,7 +37,7 @@ class AppState {
   constructor() {
     try { const s = localStorage.getItem('tbg.settings'); if (s) { const o = JSON.parse(s); this.settings = { ...this.settings, ...o, controls: { ...this.settings.controls, ...(o.controls ?? {}) } }; } } catch { /* ignore */ }
     try { const t = localStorage.getItem('tbg.tactics'); if (t) { const o = JSON.parse(t); this.tactics = normalizeTactics(o.full, false); this.tacticsFutsal = normalizeTactics(o.futsal, true); } } catch { /* ignore */ }
-    try { const t = localStorage.getItem('tbg.teams'); if (t) { const o = JSON.parse(t); this.homeTeamId = o.home ?? this.homeTeamId; this.awayTeamId = o.away ?? this.awayTeamId; this.stake = Number.isFinite(o.amount) ? o.amount : this.stake; this.conditions = o.conditions ?? this.conditions; } } catch { /* ignore */ }
+    try { const t = localStorage.getItem('tbg.teams'); if (t) { const o = JSON.parse(t); this.homeTeamId = o.home ?? this.homeTeamId; this.awayTeamId = o.away ?? this.awayTeamId; this.stake = Number.isFinite(o.amount) ? o.amount : this.stake; this.conditions = o.conditions ?? this.conditions; this.fkPlayerId = typeof o.fk === 'string' ? o.fk : ''; } } catch { /* ignore */ }
   }
   subscribe(fn: Listener) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit() { for (const l of this.listeners) l(); }
@@ -45,7 +47,7 @@ class AppState {
     if (futsal) this.tacticsFutsal = normalizeTactics({ ...this.tacticsFutsal, ...t }, true); else this.tactics = normalizeTactics({ ...this.tactics, ...t }, false);
     try { localStorage.setItem('tbg.tactics', JSON.stringify({ full: this.tactics, futsal: this.tacticsFutsal })); } catch { /* (storage blocked) */ }
   }
-  saveTeams() { try { localStorage.setItem('tbg.teams', JSON.stringify({ home: this.homeTeamId, away: this.awayTeamId, amount: this.stake, conditions: this.conditions })); } catch { /* (storage blocked) */ } }
+  saveTeams() { try { localStorage.setItem('tbg.teams', JSON.stringify({ home: this.homeTeamId, away: this.awayTeamId, amount: this.stake, conditions: this.conditions, fk: this.fkPlayerId })); } catch { /* (storage blocked) */ } }
 }
 
 export const state = new AppState();

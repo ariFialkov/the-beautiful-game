@@ -1,7 +1,12 @@
-import './styles.css';
+import './styles/fonts.css';
+import './styles/base.css';
+import './styles/menu.css';
+import './styles/fut.css';
+import './styles/hud.css';
 import { Router } from './app/router';
 import { Stage } from './render/scene';
 import { loadPlayerModels } from './render/models';
+import { initPortraits } from './render/portraits';
 import { state } from './app/state';
 import { rounds, money, debug, openDevPanel } from './app/platform';
 import type { RoundError } from './app/rounds';
@@ -25,12 +30,13 @@ export const app = new App();
 
 async function boot() {
   const rootEl = document.getElementById('app')!;
-  const loading = el('div', 'loading', `<div><div>The Beautiful Game</div><div class="bar"><i></i></div></div>`);
+  const loading = el('div', 'loading', `<div><div>The <b>Beautiful</b><br/>Game</div><div class="bar"><i></i></div></div>`);
   rootEl.appendChild(loading);
   // the player models, before anything with a player in it is built (without them, players keep the procedural look)
   const bar = loading.querySelector<HTMLElement>('.bar i');
   await loadPlayerModels('models/', (f) => { if (bar) { bar.style.animation = 'none'; bar.style.width = `${Math.round(f * 100)}%`; } });
   app.stage = new Stage(rootEl);
+  initPortraits(app.stage);
   app.ui = el('div'); app.ui.id = 'ui'; rootEl.appendChild(app.ui);
   app.router = new Router(app.ui);
   app.router.register('home', () => new HomeScreen());

@@ -39,3 +39,42 @@ export function chemistry(squad: Record<string, string | null>, cards: Map<strin
   }
   return { slots, team: Math.round((total / 33) * 100), rating: n ? Math.round(ratingSum / n) : 0 };
 }
+
+/** How strongly two team-mates are linked: 2 the same club, 1 the same league or the same nation, 0 nothing shared. */
+export function linkStrength(a: PlayerCard, b: PlayerCard): 0 | 1 | 2 {
+  if (a.teamId === b.teamId) return 2;
+  return TEAM_BY_ID[a.teamId]?.league === TEAM_BY_ID[b.teamId]?.league || a.nationality === b.nationality ? 1 : 0;
+}
+/** The pairs of slots joined by a chemistry line (each once). */
+export const LINKS: Array<[string, string]> = (() => { const seen = new Set<string>(); const out: Array<[string, string]> = []; for (const s of SLOTS_433) for (const l of s.links) { const k = [s.id, l].sort().join('|'); if (!seen.has(k)) { seen.add(k); out.push([s.id, l]); } } return out; })();
+
+/** What a player is worth in a slot: his rating, less for playing out of position (a little in a related position,
+ *  a lot in an unrelated one, and an outfield player in goal or a keeper out of it hardly at all). */
+export function slotValue(slot: Slot, c: PlayerCard): number {
+  if ((slot.pos === 'GK') !== (c.position === 'GK')) return c.rating - 40;
+  const fit = positionFit(slot.pos, c.position);
+  return c.rating - (fit >= 1.5 ? 0 : fit > 0 ? 3 : 9);
+}
+/** Where a new card belongs. His own position first: the slot for it where he improves on whoever is there (or it's
+ *  empty). Failing that a related position he'd improve, then any empty slot. Null if there's nowhere he makes the XI
+ *  better (he's a sub). */
+export function bestSpot(squad: Record<string, string | null>, cards: Map<string, PlayerCard>, c: PlayerCard): string | null {
+  if (Object.values(squad).includes(c.id)) return null; // (already in the XI)
+  const gainAt = (s: Slot) => { const id = squad[s.id]; const cur = id ? cards.get(id) : undefined; return slotValue(s, c) - (cur ? slotValue(s, cur) : -100); };
+  const pick = (ok: (s: Slot) => boolean) => { let best: string | null = null; let gain = 1e-9; for (const s of SLOTS_433) { if (!ok(s)) continue; const g = gainAt(s); if (g > gain) { gain = g; best = s.id; } } return best; };
+  const keeper = (s: Slot) => (s.pos === 'GK') === (c.position === 'GK');
+  return pick((s) => positionFit(s.pos, c.position) >= 1.5) ?? pick((s) => keeper(s) && positionFit(s.pos, c.position) > 0) ?? pick((s) => keeper(s) && !squad[s.id]);
+}
+/** Put a new card where he belongs. Whoever he replaces is tried elsewhere in turn (a striker pushed out by a better
+ *  one may still be the best winger), and whoever ends up without a slot is a sub. Returns the moves made, in order. */
+export function autoPlace(squad: Record<string, string | null>, cards: Map<string, PlayerCard>, c: PlayerCard): Array<{ card: string; to: string | null }> {
+  const moves: Array<{ card: string; to: string | null }> = []; let cur: PlayerCard | undefined = c;
+  for (let i = 0; i < 6 && cur; i++) {
+    const slot = bestSpot(squad, cards, cur);
+    moves.push({ card: cur.id, to: slot });
+    if (!slot) break;
+    const out: string | null = squad[slot]; squad[slot] = cur.id;
+    cur = out ? cards.get(out) : undefined;
+  }
+  return moves;
+}

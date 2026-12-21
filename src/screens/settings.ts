@@ -14,7 +14,7 @@ import { input } from '../input/input';
 export class SettingsScreen implements Screen {
   private off: (() => void) | null = null;
   mount(root: HTMLElement) {
-    const sc = new Showcase(app.stage, '#06b6d4');
+    const sc = new Showcase(app.stage, '#1557ff');
     const t = TEAM_BY_ID[state.homeTeamId]; const xi = startingXI(rosterOf(t.id));
     sc.setPlayers([{ card: xi[0], kit: { ...t.away, pattern: 'solid' }, kitKey: `${t.id}:gk`, keeper: true }, { card: xi[9], kit: t.home, kitKey: `${t.id}:h` }]);
     app.stage.setScene(sc.scene, (dt, tm) => sc.frame(dt, tm, 0.8));
@@ -22,7 +22,7 @@ export class SettingsScreen implements Screen {
     screen.appendChild(topbar('Settings', () => app.router.back()));
     const grid = el('div', 'settings-grid');
 
-    const prefs = el('div', 'panel col'); prefs.appendChild(el('div', 'label', 'Preferences'));
+    const prefs = el('div', 'panel col'); prefs.appendChild(el('div', 'label bar', 'Preferences'));
     const toggle = (label: string, get: () => string, cycle: () => void) => { const b = el('button', 'toggle'); b.setAttribute('data-focus', ''); const render = () => { b.innerHTML = `<span>${label}</span><span class="state">${get()}</span>`; b.classList.toggle('off', /off/i.test(get())); }; render(); b.addEventListener('click', () => { cycle(); render(); audio.ui(); }); return b; };
     prefs.appendChild(toggle('Sound', () => state.settings.sound ? 'On' : 'Off', () => { state.saveSettings({ sound: !state.settings.sound }); audio.setEnabled(state.settings.sound); }));
     prefs.appendChild(toggle('Graphics', () => state.settings.quality.toUpperCase(), () => { const q = state.settings.quality; state.saveSettings({ quality: q === 'auto' ? 'high' : q === 'high' ? 'low' : 'auto' }); app.stage.applyQuality(); }));
@@ -33,7 +33,7 @@ export class SettingsScreen implements Screen {
     grid.appendChild(prefs);
 
     // Camera and controller settings (also in the pause menu during a match)
-    const cam = el('div', 'panel col'); cam.appendChild(el('div', 'label', 'Camera & controller'));
+    const cam = el('div', 'panel col'); cam.appendChild(el('div', 'label bar', 'Camera & controller'));
     const save = (patch: Partial<typeof state.settings.controls>) => state.saveSettings({ controls: { ...state.settings.controls, ...patch } });
     cam.appendChild(cycleToggle('Camera (11-a-side)', CAM_STYLES, () => state.settings.camera, (v) => state.saveSettings({ camera: v })));
     cam.appendChild(cycleToggle('Camera (futsal)', CAM_STYLES, () => state.settings.cameraFutsal, (v) => state.saveSettings({ cameraFutsal: v })));
@@ -43,7 +43,7 @@ export class SettingsScreen implements Screen {
     cam.appendChild(el('p', 'small muted', 'Tele is a tight broadcast view; High Broadcast shows more of the pitch; Ball Cam is low and close; End-to-End sits behind your team. Semi assistance gives you more control (and less help) over pass pace and shot placement.'));
     grid.appendChild(cam);
 
-    const ctl = el('div', 'panel col'); ctl.appendChild(el('div', 'label', `Controls · ${input.gamepadConnected ? (input.gamepadKind === 'playstation' ? 'PS5 controller connected' : 'Xbox controller connected') : 'no controller detected'}`));
+    const ctl = el('div', 'panel col wide'); ctl.appendChild(el('div', 'label', `Controls · ${input.gamepadConnected ? (input.gamepadKind === 'playstation' ? 'PS5 controller connected' : 'Xbox controller connected') : 'no controller detected'}`));
     const ps = input.gamepadKind === 'playstation';
     ctl.appendChild(el('p', 'small muted', 'Keyboard: your left hand moves, your right hand plays. The right-hand keys sit in the same diamond as a controller\'s buttons (I top, J left, L right, K bottom), with U and O as the bumpers above them.'));
     ctl.appendChild(keyboardDiagram());
@@ -69,7 +69,7 @@ export class SettingsScreen implements Screen {
     ctl.appendChild(table); grid.appendChild(ctl);
 
     // Where results come from, and what each price is: read from the platform session, nothing of the game's own.
-    const fair = el('div', 'panel col'); fair.appendChild(el('div', 'label', 'Fair play'));
+    const fair = el('div', 'panel col red'); fair.appendChild(el('div', 'label bar', 'Fair play'));
     fair.appendChild(el('p', 'small muted', 'Every round is played on the platform\'s game server: it takes the amount you play, decides the result and pays the win. The match you then play shows that result; nothing you do on the pitch, and nothing on this device, can change what a round pays. Your team\'s standing against its rival sets the price:'));
     const prices = el('div', 'col');
     const paint = () => {

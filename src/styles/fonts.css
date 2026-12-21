@@ -1,0 +1,13 @@
+/* The two typefaces, served with the game (no font host): Big Shoulders Display for anything that shouts, Barlow Semi
+   Condensed for anything that's read. */
+@import '@fontsource/big-shoulders-display/latin-700';
+@import '@fontsource/big-shoulders-display/latin-800';
+@import '@fontsource/big-shoulders-display/latin-900';
+@import '@fontsource/big-shoulders-display/latin-ext-800';
+@import '@fontsource/big-shoulders-display/latin-ext-900';
+@import '@fontsource/barlow-semi-condensed/latin-500';
+@import '@fontsource/barlow-semi-condensed/latin-600';
+@import '@fontsource/barlow-semi-condensed/latin-700';
+@import '@fontsource/barlow-semi-condensed/latin-ext-500';
+@import '@fontsource/barlow-semi-condensed/latin-ext-600';
+@import '@fontsource/barlow-semi-condensed/latin-ext-700';

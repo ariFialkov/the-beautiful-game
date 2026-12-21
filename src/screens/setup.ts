@@ -5,13 +5,14 @@ import { app } from '../main';
 import { state } from '../app/state';
 import { rounds, testOutcome } from '../app/platform';
 import type { OpenRound } from '../app/rounds';
-import { botStrengthFor, scriptFor, standingFor, type Standing } from '@shared/pickone';
-import type { RoundScript } from '@shared/types';
-import { el, button, topbar, teamPicker, betPanel, tacticsPanel } from '../ui/components';
+import { botStrengthFor, scriptFor, standingFor, STANDING_LABEL, type Standing } from '@shared/pickone';
+import type { RoundScript, PlayerCard } from '@shared/types';
+import { el, button, topbar, teamPicker, betPanel, tacticsPanel, futCard, teamVars } from '../ui/components';
+import { audio } from '../app/audio';
 import { teamTactics, TACTIC_OPTIONS, formationById } from '../game/tactics';
 import { crestSvg } from '../ui/crest';
 import { Showcase } from '../render/showcase';
-import { TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
+import { TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
 import { focus } from '../ui/focus';
 import { SURFACES, randomSurface, type SurfaceId } from '../game/surface';
 
@@ -23,8 +24,8 @@ export function resolveSurface(futsal: boolean): SurfaceId {
 
 /** Pitch-conditions chips (outdoor modes). */
 export function conditionsPanel(): HTMLElement {
-  const p = el('div', 'panel col');
-  p.appendChild(el('div', 'label', 'Conditions'));
+  const p = el('div', 'col conditions');
+  p.appendChild(el('div', 'label bar', 'Weather'));
   const row = el('div', 'league-tabs');
   const opts: Array<[string, string]> = [['random', 'Random'], ['dry', 'Dry'], ['firm', 'Firm'], ['wet', 'Rain'], ['snow', 'Snow']];
   const hint = el('div', 'small muted');
@@ -44,7 +45,31 @@ export function kitClash(a: Kit, b: Kit): boolean {
 /** Home wears home; away switches to its change kit on a clash. */
 export function pickKits(home: Team, away: Team): [Kit, Kit] { return [home.home, kitClash(home.home, away.home) ? away.away : away.home]; }
 
-/** Team selection + stake for Kick Off and Futsal. */
+/** A colour of the team's that shows on a dark screen (its shirt, unless that's black or near it). */
+export function accentOf(t: Team): string {
+  const lum = (h: string) => { const c = new THREE.Color(h); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; };
+  return lum(t.home.primary) > 0.08 ? t.home.primary : lum(t.home.secondary) > 0.08 ? t.home.secondary : '#4a93ff';
+}
+/** Attack, midfield and defence of a line-up: the average rating of each line. */
+export function lineRatings(xi: PlayerCard[]): { att: number; mid: number; def: number } {
+  const avg = (ps: string[]) => { const l = xi.filter((c) => ps.includes(c.position)); return l.length ? Math.round(l.reduce((s, c) => s + c.rating, 0) / l.length) : 0; };
+  return { att: avg(['ST', 'LW', 'RW', 'CAM']) || avg(['ST', 'LW', 'RW', 'CAM', 'CM']), mid: avg(['CM', 'CDM', 'CAM', 'LM', 'RM']) || avg(['CM', 'CDM', 'CAM', 'LM', 'RM', 'ST', 'LW', 'RW']), def: avg(['CB', 'LB', 'RB', 'GK']) };
+}
+const futsalOf = (xi: PlayerCard[]) => [xi[0], xi[2], xi[8], xi[10], xi[9]];
+
+/** A modal sheet over a menu: a titled panel with whatever is put in it. Returns the way to close it. */
+export function sheet(root: HTMLElement, title: string, body: HTMLElement, onClose: () => void, wide = false): () => void {
+  const modal = el('div', 'modal sheet'); const card = el('div', `panel card col${wide ? ' wide' : ''}`);
+  const head = el('div', 'row'); head.appendChild(el('h2', 'grow', title));
+  const close = () => { modal.remove(); onClose(); };
+  head.appendChild(button('Done', 'small', close)); card.append(head, body); modal.appendChild(card); root.appendChild(modal);
+  modal.addEventListener('pointerdown', (e) => { if (e.target === modal) close(); });
+  focus.setRoot(card); focus.onBack = close;
+  return close;
+}
+
+/** Team select for Kick Off and Futsal: your side on the left, theirs on the right, in their colours, with the two
+ *  best players standing between them; the stake and the start along the bottom. Futsal shows each side's five. */
 export class SetupScreen implements Screen {
   private showcase: Showcase | null = null;
   private refreshBet: () => void = () => {};
@@ -52,40 +77,73 @@ export class SetupScreen implements Screen {
   constructor(private mode: 'kickoff' | 'futsal') {}
 
   mount(root: HTMLElement) {
-    const sc = new Showcase(app.stage); this.showcase = sc;
-    app.stage.setScene(sc.scene, (dt, t) => sc.frame(dt, t, 0.6));
-    const screen = el('div', 'screen screen-dim');
-    screen.appendChild(topbar(this.mode === 'futsal' ? 'Futsal' : 'Kick Off', () => app.router.go('home')));
-    const layout = el('div', 'setup-layout');
-    const teamsPane = el('div', 'teams-pane col');
-    const side = el('div', 'side-pane');
-    let picking: 'home' | 'away' | 'tactics' = 'home';
     const futsal = this.mode === 'futsal';
-    const tabs = el('div', 'tabs');
-    const renderTabs = () => {
-      tabs.innerHTML = '';
-      for (const [k, label] of [['home', 'Your team'], ['away', 'Opponent'], ['tactics', 'Tactics']] as const) { const b = el('button', `chip${picking === k ? ' active' : ''}`, label); b.setAttribute('data-focus', ''); b.addEventListener('click', () => { picking = k; renderTabs(); renderPicker(); }); tabs.appendChild(b); }
+    const sc = new Showcase(app.stage); this.showcase = sc;
+    app.stage.setScene(sc.scene, (dt, t) => sc.frame(dt, t, 0));
+    const screen = el('div', 'screen screen-dim select');
+    const back = () => app.router.go('home');
+    screen.appendChild(topbar(futsal ? 'Futsal' : 'Kick Off', back, futsal ? 'Five-a-side · Team select' : 'Team select'));
+    const matchup = el('div', 'matchup');
+    const sides = { home: el('div', 'side home'), away: el('div', 'side away') };
+    const mid = el('div', 'versus');
+    matchup.append(sides.home, mid, sides.away);
+    const ids = TEAMS.map((t) => t.id);
+    const setTeam = (which: 'home' | 'away', id: string) => {
+      const other = which === 'home' ? 'awayTeamId' : 'homeTeamId';
+      if (which === 'home') state.homeTeamId = id; else state.awayTeamId = id;
+      if (state[other] === id) state[other] = ids.find((k) => k !== id)!;
+      state.saveTeams(); render(); this.refreshBet(); this.updateShowcase();
     };
-    const pickerHolder = el('div');
-    const renderPicker = () => {
-      pickerHolder.innerHTML = '';
-      if (picking === 'tactics') { const pn = el('div', 'panel'); pn.appendChild(tacticsPanel(futsal, () => state.tacticsFor(futsal), (t) => state.saveTactics(futsal, t))); pickerHolder.appendChild(pn); return; }
-      const sel = picking === 'home' ? state.homeTeamId : state.awayTeamId;
-      pickerHolder.appendChild(teamPicker(sel, (id) => { if (picking === 'home') state.homeTeamId = id; else state.awayTeamId = id; if (state.homeTeamId === state.awayTeamId) state.awayTeamId = Object.keys(TEAM_BY_ID).find((k) => k !== id)!; state.saveTeams(); renderVersus(); this.refreshBet(); this.updateShowcase(); }, picking === 'home' ? state.awayTeamId : state.homeTeamId));
+    const cycle = (which: 'home' | 'away', d: number) => {
+      const cur = which === 'home' ? state.homeTeamId : state.awayTeamId; const other = which === 'home' ? state.awayTeamId : state.homeTeamId;
+      let i = ids.indexOf(cur); do { i = (i + d + ids.length) % ids.length; } while (ids[i] === other);
+      setTeam(which, ids[i]); audio.ui();
     };
-    renderTabs(); renderPicker();
-    teamsPane.append(tabs, pickerHolder);
-    const versus = el('div', 'panel versus');
-    const renderVersus = () => {
-      const h = TEAM_BY_ID[state.homeTeamId], a = TEAM_BY_ID[state.awayTeamId];
-      versus.innerHTML = `<div class="slot">${crestSvg(h, 64)}<div class="name">${h.name}</div><div class="muted small">${h.stadium.name}</div><span class="rating">${h.rating}</span></div><div class="vs">VS</div><div class="slot">${crestSvg(a, 64)}<div class="name">${a.name}</div><div class="muted small">${a.league}</div><div class="muted small opp-tactics">${oppTactics(a)}</div><span class="rating">${a.rating}</span></div>`;
+    const restore = () => { focus.setRoot(screen); focus.onBack = back; };
+    const pick = (which: 'home' | 'away') => {
+      let close = () => {};
+      const picker = teamPicker(which === 'home' ? state.homeTeamId : state.awayTeamId, (id) => { setTeam(which, id); close(); }, which === 'home' ? state.awayTeamId : state.homeTeamId);
+      close = sheet(root, which === 'home' ? 'Your team' : 'The opponent', picker, restore, true);
     };
-    const oppTactics = (a: Team) => { const t = teamTactics(a.id, a.rating, futsal); const lab = (k: keyof typeof TACTIC_OPTIONS, v: string) => TACTIC_OPTIONS[k].find((o) => o.id === v)?.label ?? v; return `${formationById(t.formation, futsal).label} · ${lab('pressing', t.pressing)} · ${lab('buildUp', t.buildUp)}`; };
-    renderVersus();
+    const renderSide = (which: 'home' | 'away') => {
+      const t = TEAM_BY_ID[which === 'home' ? state.homeTeamId : state.awayTeamId]; const box = sides[which];
+      const xi = startingXI(rosterOf(t.id)); const squad = futsal ? futsalOf(xi) : xi; const lr = lineRatings(squad);
+      box.setAttribute('style', teamVars(t)); box.innerHTML = '';
+      box.appendChild(el('div', 'side-bg', crestSvg(t, 400)));
+      box.appendChild(el('div', 'side-label', which === 'home' ? 'Your team' : 'Opponent'));
+      const main = el('div', 'side-main');
+      const prev = el('button', 'arrow prev'); prev.setAttribute('data-focus', ''); prev.setAttribute('aria-label', 'Previous team'); prev.addEventListener('click', () => cycle(which, -1));
+      const next = el('button', 'arrow next'); next.setAttribute('data-focus', ''); next.setAttribute('aria-label', 'Next team'); next.addEventListener('click', () => cycle(which, 1));
+      const crest = el('button', 'side-crest', crestSvg(t, 150)); crest.setAttribute('data-focus', ''); crest.setAttribute('aria-label', 'Choose a team'); crest.addEventListener('click', () => pick(which));
+      main.append(prev, crest, next); box.appendChild(main);
+      const name = el('div', 'side-name', t.name); name.dataset.ovr = String(t.rating); box.appendChild(name);
+      box.appendChild(el('div', 'side-sub', `${t.league} · ${which === 'home' ? t.stadium.name : t.city}`));
+      const stats = el('div', 'side-stats');
+      stats.innerHTML = `<div class="ovr"><b>${t.rating}</b><span>OVR</span></div>` + ([['ATT', lr.att], ['MID', lr.mid], ['DEF', lr.def]] as const).map(([k, v]) => `<div class="line"><span>${k}</span><i><em style="width:${Math.max(8, Math.min(100, (v - 50) * 2.2))}%"></em></i><b>${v}</b></div>`).join('');
+      box.appendChild(stats);
+      const roster = el('div', `side-roster${futsal ? ' five' : ''}`);
+      for (const c of futsal ? squad : squad.slice().sort((a, b) => b.rating - a.rating).slice(0, 5)) roster.appendChild(futCard(c, { size: 'xs' }));
+      box.appendChild(roster);
+      if (which === 'away') { const tt = teamTactics(t.id, t.rating, futsal); const lab = (k: keyof typeof TACTIC_OPTIONS, v: string) => TACTIC_OPTIONS[k].find((o) => o.id === v)?.label ?? v; box.appendChild(el('div', 'side-note', `${formationById(tt.formation, futsal).label} · ${lab('pressing', tt.pressing)} · ${lab('buildUp', tt.buildUp)}`)); }
+      else box.appendChild(el('div', 'side-note', futsal ? 'Keeper and four outfield players' : `${formationById(state.tacticsFor(false).formation, false).label} · your tactics`));
+      const change = button('Change team', 'small', () => pick(which)); box.appendChild(change);
+    };
+    const render = () => {
+      renderSide('home'); renderSide('away');
+      const st = standing();
+      mid.innerHTML = `<div class="vs">VS</div><div class="standing ${st}">${STANDING_LABEL[st]}</div>`;
+      focus.ensure();
+    };
     // The price follows the matchup: back the favourites and a win pays less, back the underdogs and it pays more.
     const standing = (): Standing => standingFor(TEAM_BY_ID[state.homeTeamId].rating, TEAM_BY_ID[state.awayTeamId].rating);
+    const settings = button(futsal ? 'Tactics' : 'Tactics · Weather', 'small blue', () => {
+      const body = el('div', 'col');
+      body.appendChild(tacticsPanel(futsal, () => state.tacticsFor(futsal), (t) => state.saveTactics(futsal, t)));
+      if (!futsal) body.appendChild(conditionsPanel());
+      sheet(root, 'Match settings', body, () => { restore(); render(); });
+    });
     const bet = betPanel({
-      standing, startLabel: this.mode === 'futsal' ? 'Play Futsal' : 'Kick Off',
+      standing, startLabel: futsal ? 'Play Futsal' : 'Kick Off', extra: [settings],
       onStart: async (stake, st) => {
         bet.setError(''); bet.setBusy(true);
         try {
@@ -97,22 +155,20 @@ export class SetupScreen implements Screen {
       },
     });
     this.refreshBet = bet.refresh;
-    side.append(versus);
-    if (this.mode !== 'futsal') side.append(conditionsPanel());
-    side.append(bet.el);
-    layout.append(teamsPane, side);
-    screen.appendChild(layout);
+    screen.append(matchup, bet.el);
     root.appendChild(screen);
-    focus.setRoot(screen); focus.onBack = () => app.router.go('home');
+    render(); restore();
     // (the session opening, or the balance changing, changes what can be played)
     let was = rounds.status; this.off = state.subscribe(() => { if (rounds.status !== was) { was = rounds.status; this.refreshBet(); } });
     this.updateShowcase();
   }
+  /** Between the two sides: each one's best outfield player, in his kit. */
   private updateShowcase() {
     if (!this.showcase) return;
-    const t = TEAM_BY_ID[state.homeTeamId];
-    const xi = startingXI(rosterOf(t.id)).slice(1).sort((a, b) => b.rating - a.rating).slice(0, 3);
-    this.showcase.setPlayers(xi.map((card) => ({ card, kit: t.home, kitKey: `${t.id}:h` })));
+    const h = TEAM_BY_ID[state.homeTeamId], a = TEAM_BY_ID[state.awayTeamId]; const [hk, ak] = pickKits(h, a);
+    const star = (t: Team) => startingXI(rosterOf(t.id)).slice(1).sort((x, y) => y.rating - x.rating)[0];
+    this.showcase.setAccent(accentOf(h));
+    this.showcase.setPlayers([{ card: star(h), kit: hk, kitKey: `${h.id}:h` }, { card: star(a), kit: ak, kitKey: `${a.id}:${ak === a.home ? 'h' : 'a'}` }]);
   }
   unmount() { this.off?.(); this.off = null; app.stage.setScene(null, null); this.showcase = null; }
 }

@@ -18,6 +18,8 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@fontsource/barlow-semi-condensed": "^5.3.1",
+    "@fontsource/big-shoulders-display": "^5.3.1",
     "@rollerz/ragency": "^0.1.0",
     "@rollerz/sdk": "^0.2.1",
     "@rollerz/types": "^0.2.1",
