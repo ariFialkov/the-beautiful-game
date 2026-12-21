@@ -17,6 +17,14 @@
 .fc-top span { font-weight: 800; font-size: 1.25em; letter-spacing: 0.04em; }
 .fc-top i { display: block; width: 1.9em; height: 1.9em; margin-top: 0.25em; }
 .fc-top i svg { width: 100%; height: 100%; display: block; }
+.fc-top u { display: block; margin-top: 0.3em; text-decoration: none; line-height: 0; }
+.fc-top u svg { width: 1.9em; height: 1.27em; display: block; }
+.fcard.xs .fc-top u { display: none; }
+/* (with the six numbers below, the name sits higher: the column above it is drawn a little smaller to fit) */
+.fc-body.with-stats .fc-top { top: 0.8em; gap: 0.1em; }
+.fc-body.with-stats .fc-top b { font-size: 2.5em; } .fc-body.with-stats .fc-top span { font-size: 1.1em; }
+.fc-body.with-stats .fc-top i { width: 1.55em; height: 1.55em; margin-top: 0.15em; }
+.fc-body.with-stats .fc-top u { margin-top: 0.2em; } .fc-body.with-stats .fc-top u svg { width: 1.5em; height: 1em; }
 .fc-name { position: absolute; left: 0; right: 0; top: 66%; padding: 0.18em 0.5em 0.12em; text-align: center; font-family: var(--font-display); font-weight: 900; font-size: 1.5em; line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink-c) 16%, transparent) 20% 80%, transparent); }
 .fc-meta { position: absolute; left: 0; right: 0; top: 80%; text-align: center; font-weight: 700; font-size: 0.95em; letter-spacing: 0.08em; opacity: 0.8; }
 .fc-body.with-stats .fc-img { top: 5%; width: 66%; }

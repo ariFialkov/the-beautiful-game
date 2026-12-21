@@ -150,7 +150,8 @@ export class MatchScreen implements Screen {
     CommentaryVoices.load(match.agents.map((a) => a.card.teamId)).then((v) => {
       if (!v || this.gone) return;
       this.voices = v; v.enabled = state.settings.commentary; this.commentary = new CommentaryDirector(match, v, v);
-      if (match.half === 1 && match.clock < 4) this.commentary.intro(p.mode === 'fut' ? null : home.id, p.mode === 'fut' ? null : away.id, futsal);
+      const named = p.mode !== 'fut' && !home.national && !away.national; // (the booth has the clubs' names recorded, not the national sides')
+      if (match.half === 1 && match.clock < 4) this.commentary.intro(named ? home.id : null, named ? away.id : null, futsal);
     });
     this.showBanner(`<span>${match.teams[0].setup.short}<i>v</i>${match.teams[1].setup.short}</span><small>${futsal ? 'Indoor court' : home.stadium.name + ' · ' + match.surface.label}</small>`, 2.4, { primary: hk.primary, secondary: ak.primary });
   }

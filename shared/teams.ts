@@ -22,6 +22,8 @@ export interface Team {
   stadium: { name: string; capacity: number; seats: string; roof: boolean };
   /** Average name nationality mix for roster generation. */
   foreignShare: number;
+  /** A national side: its squad is the players of that nationality, drawn from the clubs. */
+  national?: boolean;
 }
 
 const T = (t: Team): Team => t;
@@ -269,7 +271,7 @@ export function generateRoster(team: Team): PlayerCard[] { return rosterOf(team.
 
 export function rosterOf(teamId: string): PlayerCard[] {
   worldCache ??= generateWorld();
-  return worldCache.get(teamId)!;
+  return worldCache.get(teamId) ?? nationalRoster(teamId);
 }
 export function allPlayers(): PlayerCard[] { return TEAMS.flatMap((t) => rosterOf(t.id)); }
 export function playerById(id: string): PlayerCard | undefined { const teamId = id.split(':')[0]; return rosterOf(teamId)?.find((p) => p.id === id); }
@@ -290,3 +292,62 @@ export function startingXI(roster: PlayerCard[], positions: Position[] = STARTIN
     taken.add(any.id); return any;
   });
 }
+
+/* ------------------------------ national teams ------------------------------ */
+/** The league the national sides are listed under. */
+export const INTERNATIONAL = 'International';
+/** Shirt numbers for a national XI, by slot of the 4-3-3 (keeper, right back, the centre-backs, left back, the holder,
+ *  the two midfielders, right wing, striker, left wing). */
+const NATIONAL_NUMBERS = [1, 2, 5, 4, 3, 6, 8, 10, 7, 9, 11];
+const nationalCache = new Map<string, PlayerCard[]>();
+/** A national squad: the players of that nationality from all the clubs. The best XI, then the next best up to 23 (a
+ *  second keeper among them). They are the same players (same id, name, look and attributes); only the shirt number
+ *  is the national side's own, so no two share one. */
+function nationalRoster(teamId: string): PlayerCard[] {
+  const have = nationalCache.get(teamId); if (have) return have;
+  const team = TEAM_BY_ID[teamId]; if (!team?.national) return undefined as unknown as PlayerCard[];
+  const pool = allPlayers().filter((c) => c.nationality === team.country);
+  const xi = startingXI(pool); const inXI = new Set(xi.map((c) => c.id));
+  const rest = pool.filter((c) => !inXI.has(c.id)).sort((a, b) => b.rating - a.rating);
+  const keeper = rest.find((c) => c.position === 'GK');
+  const bench = [...(keeper ? [keeper] : []), ...rest.filter((c) => c.position !== 'GK')].slice(0, 12);
+  let n = 12;
+  const squad = [...xi.map((c, i) => ({ ...c, number: NATIONAL_NUMBERS[i] })), ...bench.map((c) => ({ ...c, number: n++ }))];
+  nationalCache.set(teamId, squad); return squad;
+}
+const K = (primary: string, secondary: string, shorts: string, socks: string, pattern: KitPattern = 'solid'): Kit => ({ primary, secondary, shorts, socks, pattern });
+type Nation = [id: string, name: string, short: string, city: string, style: PlayStyle, home: Kit, away: Kit, crest: Team['crest'], stadium: string, capacity: number];
+const NATIONS: Nation[] = [
+  ['nat-eng', 'England', 'ENG', 'London', 'possession', K('#ffffff', '#14245e', '#14245e', '#ffffff'), K('#d2202b', '#ffffff', '#d2202b', '#d2202b'), { shape: 'shield', icon: 'lion', colors: ['#ffffff', '#14245e', '#d2202b'] }, 'The Empire Ground', 90000],
+  ['nat-esp', 'Spain', 'ESP', 'Madrid', 'possession', K('#c8102e', '#ffc400', '#14245e', '#14245e'), K('#f2f4f7', '#c8102e', '#f2f4f7', '#f2f4f7', 'pinstripe'), { shape: 'shield', icon: 'crown', colors: ['#c8102e', '#ffc400', '#14245e'] }, 'Estadio Nacional', 81000],
+  ['nat-ita', 'Italy', 'ITA', 'Rome', 'counter', K('#0b63c5', '#ffffff', '#ffffff', '#0b63c5'), K('#ffffff', '#0b63c5', '#0b63c5', '#ffffff'), { shape: 'shield', icon: 'star', colors: ['#0b63c5', '#ffffff', '#c9a227'] }, 'Stadio Azzurro', 72000],
+  ['nat-ger', 'Germany', 'GER', 'Berlin', 'pressing', K('#ffffff', '#111111', '#111111', '#ffffff'), K('#111111', '#dd0000', '#111111', '#111111', 'chevron'), { shape: 'circle', icon: 'eagle', colors: ['#ffffff', '#111111', '#dd0000'] }, 'Nationalarena', 75000],
+  ['nat-fra', 'France', 'FRA', 'Paris', 'counter', K('#1c2f7a', '#ffffff', '#ffffff', '#d2202b'), K('#ffffff', '#1c2f7a', '#1c2f7a', '#ffffff'), { shape: 'hex', icon: 'star', colors: ['#1c2f7a', '#ffffff', '#d2202b'] }, 'Stade National', 80000],
+  ['nat-ned', 'Netherlands', 'NED', 'Amsterdam', 'possession', K('#f36c21', '#111111', '#111111', '#f36c21'), K('#14245e', '#f36c21', '#14245e', '#14245e'), { shape: 'shield', icon: 'lion', colors: ['#f36c21', '#111111', '#ffffff'] }, 'Oranje Arena', 56000],
+  ['nat-por', 'Portugal', 'POR', 'Lisbon', 'possession', K('#a6192e', '#046a38', '#046a38', '#a6192e'), K('#f2f4f7', '#a6192e', '#f2f4f7', '#f2f4f7', 'sash'), { shape: 'shield', icon: 'tower', colors: ['#a6192e', '#f7c948', '#046a38'] }, 'Estádio das Quinas', 65000],
+  ['nat-usa', 'United States', 'USA', 'Washington', 'direct', K('#ffffff', '#14245e', '#14245e', '#ffffff', 'hoops'), K('#14245e', '#d2202b', '#14245e', '#14245e'), { shape: 'shield', icon: 'star', colors: ['#14245e', '#ffffff', '#d2202b'] }, 'Liberty Field', 82000],
+  ['nat-bra', 'Brazil', 'BRA', 'Rio de Janeiro', 'possession', K('#ffdf00', '#009739', '#002776', '#ffffff'), K('#1d4ba0', '#ffdf00', '#ffffff', '#1d4ba0'), { shape: 'shield', icon: 'star', colors: ['#ffdf00', '#009739', '#002776'] }, 'Estádio do Povo', 78000],
+  ['nat-arg', 'Argentina', 'ARG', 'Buenos Aires', 'counter', K('#6cace4', '#ffffff', '#111111', '#ffffff', 'stripes'), K('#14245e', '#6cace4', '#14245e', '#14245e'), { shape: 'circle', icon: 'sun', colors: ['#6cace4', '#f7c948', '#ffffff'] }, 'El Gigante', 84000],
+  ['nat-jpn', 'Japan', 'JPN', 'Tokyo', 'pressing', K('#1b3fa0', '#ffffff', '#1b3fa0', '#1b3fa0'), K('#ffffff', '#1b3fa0', '#ffffff', '#ffffff'), { shape: 'hex', icon: 'sun', colors: ['#1b3fa0', '#ffffff', '#d2202b'] }, 'Nippon Dome', 72000],
+  ['nat-bel', 'Belgium', 'BEL', 'Brussels', 'counter', K('#e30613', '#111111', '#111111', '#e30613'), K('#f7d417', '#111111', '#111111', '#f7d417'), { shape: 'shield', icon: 'lion', colors: ['#e30613', '#f7d417', '#111111'] }, 'Stade du Roi', 50000],
+  ['nat-sco', 'Scotland', 'SCO', 'Glasgow', 'direct', K('#0a2a66', '#ffffff', '#ffffff', '#a6192e'), K('#f2f4f7', '#0a2a66', '#0a2a66', '#f2f4f7', 'sash'), { shape: 'shield', icon: 'lion', colors: ['#0a2a66', '#f7c948', '#ffffff'] }, 'Hampden Fields', 52000],
+  ['nat-tur', 'Turkey', 'TUR', 'Istanbul', 'direct', K('#e30a17', '#ffffff', '#ffffff', '#e30a17'), K('#ffffff', '#e30a17', '#ffffff', '#ffffff', 'chevron'), { shape: 'circle', icon: 'star', colors: ['#e30a17', '#ffffff', '#ffffff'] }, 'Boğaz Arena', 76000],
+  ['nat-mex', 'Mexico', 'MEX', 'Mexico City', 'pressing', K('#006847', '#ffffff', '#ffffff', '#ce1126'), K('#111111', '#006847', '#111111', '#111111'), { shape: 'circle', icon: 'eagle', colors: ['#006847', '#ffffff', '#ce1126'] }, 'Estadio del Águila', 87000],
+  ['nat-kor', 'South Korea', 'KOR', 'Seoul', 'pressing', K('#cd2e3a', '#0047a0', '#111111', '#cd2e3a'), K('#ffffff', '#0047a0', '#ffffff', '#ffffff', 'hoops'), { shape: 'shield', icon: 'wave', colors: ['#cd2e3a', '#ffffff', '#0047a0'] }, 'Han River Stadium', 66000],
+];
+/** The country a national side's players come from (its name, except where the side goes by another). */
+const NATION_OF: Record<string, string> = { 'nat-usa': 'USA' };
+/** The national sides: each one's rating is its XI's (a point under the average, as a club's rating sits to its XI). */
+export const NATIONAL_TEAMS: Team[] = NATIONS.map(([id, name, short, city, style, home, away, crest, stadium, capacity]) => ({
+  id, name, short, city, country: NATION_OF[id] ?? name, league: INTERNATIONAL, rating: 0, style, home, away, crest,
+  stadium: { name: stadium, capacity, seats: home.primary === '#ffffff' ? home.secondary : home.primary, roof: true }, foreignShare: 0, national: true,
+}));
+for (const t of NATIONAL_TEAMS) TEAM_BY_ID[t.id] = t;
+for (const t of NATIONAL_TEAMS) { const xi = startingXI(rosterOf(t.id)); t.rating = Math.round(xi.reduce((sum, c) => sum + c.rating, 0) / xi.length - 1); }
+/** Every side you can play as: the clubs, then the national teams. */
+export const ALL_TEAMS: Team[] = [...TEAMS, ...NATIONAL_TEAMS];
+/** The groups the team selector steps through: each country's league, then the national sides. */
+export const COMPETITIONS: Array<{ league: string; country: string; teams: Team[] }> = [
+  ...LEAGUES.map((league) => { const teams = TEAMS.filter((t) => t.league === league); return { league, country: teams[0].country, teams }; }),
+  { league: INTERNATIONAL, country: 'World', teams: NATIONAL_TEAMS.slice().sort((a, b) => b.rating - a.rating) },
+];

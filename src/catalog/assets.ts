@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Kit, type KitPattern, type Team } from '@shared/teams';
+import { TEAMS, ALL_TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Kit, type KitPattern, type Team } from '@shared/teams';
 import type { PlayerCard } from '@shared/types';
 import { Humanoid, juggleBallHeight, setHumanoidQuality, BONE_NAMES, SKIN } from '../render/humanoid';
 import { makeBallMesh, reticleTexture, cardTexture, nameTagTexture, aimTexture, nameTagText, targetTexture, pointerTexture } from '../render/matchView';
@@ -267,14 +267,14 @@ function teamAsset(t: Team): AssetDef {
   const gk = keeperKit(t.home, t.away);
   return {
     id: `team-${t.id}`, name: t.name, category: 'Teams', kinds: ['mesh', 'texture'], modes: ['11-a-side', 'futsal', 'free kicks', 'menus'],
-    summary: `${t.league} · ${t.country}. Home ${t.home.pattern}, away ${t.away.pattern}.`,
+    summary: `${t.national ? 'National side: its squad is the players of that nationality from the clubs' : `${t.league} · ${t.country}`}. Home ${t.home.pattern}, away ${t.away.pattern}.`,
     description: [`Home kit, away kit and goalkeeper as they appear in a match. A team is a data record: four colours and a pattern per kit, a crest, and a stadium seat colour${t.stadium.roof ? ' with roofed stands' : ' with open stands'}.`, 'The away kit is worn only when the two home kits clash. The keeper colour shown is the one picked against this team’s own two kits; in a match it is picked against the opponent’s too.'],
     facts: [['Team id', t.id], ['Short name', t.short], ['League', `${t.league} (${t.country})`], ['Home kit', `${t.home.pattern} · shirt ${t.home.primary} · trim ${t.home.secondary} · shorts ${t.home.shorts} · socks ${t.home.socks}`], ['Away kit', `${t.away.pattern} · shirt ${t.away.primary} · trim ${t.away.secondary} · shorts ${t.away.shorts} · socks ${t.away.socks}`], ['Keeper', `solid ${gk.primary}, black shorts`], ['Crest', `${t.crest.shape} with ${t.crest.icon} · ${t.crest.colors.join(' ')} (2D, menus and scoreboard only)`], ['Stadium', `${t.stadium.name} · ${t.stadium.capacity.toLocaleString()} · seats ${t.stadium.seats} · ${t.stadium.roof ? 'roofed' : 'open'}`]],
     reskin: ['Edit the record in shared/teams.ts: the kits, crest and stadium colours all follow from it. Nothing else in the game names this team’s colours.', 'The shirt carries a generic two-circle patch in the kit colours, not the club crest. To put the real crest on the shirt, draw it in shirtWrapTexture at u ≈ 0.1.'],
-    source: [{ file: 'shared/teams.ts', find: `id: '${t.id}'`, label: 'This team’s record', lines: 3 }, SRC.kitPattern, SRC.shirtWrap],
-    tags: [t.league, t.country, t.city, t.short, t.home.pattern, t.away.pattern, t.crest.icon, t.crest.shape, t.stadium.name, 'kit', 'club'],
+    source: [{ file: 'shared/teams.ts', find: `'${t.id}'`, label: 'This team’s record', lines: 3 }, SRC.kitPattern, SRC.shirtWrap],
+    tags: [t.league, t.country, t.city, t.short, t.home.pattern, t.away.pattern, t.crest.icon, t.crest.shape, t.stadium.name, 'kit', t.national ? 'national team' : 'club'],
     swatches: [...kitSwatches(t.home, 'Home'), ...kitSwatches(t.away, 'Away'), { label: 'Keeper', color: gk.primary }, { label: 'Seats', color: t.stadium.seats }],
-    html: `<div class="crest-row">${crestSvg(t, 72)}<span>Club crest (SVG, generated from the record)</span></div>`,
+    html: `<div class="crest-row">${crestSvg(t, 72)}<span>${t.national ? 'Crest' : 'Club crest'} (SVG, generated from the record)</span></div>`,
     build: () => lineup([figure(cardOf(t.id), t.home), figure(cardOf(t.id, false, {}, 10), t.away), figure(cardOf(t.id, true), gk, true)]),
   };
 }
@@ -334,7 +334,7 @@ export function buildCatalog(): AssetDef[] {
   });
 
   // ---- teams
-  for (const t of TEAMS) list.push(teamAsset(t));
+  for (const t of ALL_TEAMS) list.push(teamAsset(t));
 
   // ---- ball
   list.push({
@@ -572,10 +572,11 @@ export function buildCatalog(): AssetDef[] {
       ['Menu clips', 'public/menu: ko, fut, futsal, fk as H.264 MP4 (no audio) with a JPEG still each'],
       ['Portraits', '208 × 260 px WebP, rendered at twice that and scaled down; one per frame as cards appear'],
       ['Card tiers', 'bronze, silver, gold, elite (the card\'s rarity), each with its own face, trim and sheen'],
+      ['Flags', '36 nationalities and a world flag, drawn as SVG from bands, crosses, discs and stars (arms and lettering left off)'],
       ['Packs', 'four foil wrappers in the tier colours; opening one is a CSS and Web Animations sequence (charge, burst, deal, turn, and a build-up for an 84+ card)']],
     reskin: ['Colours, typefaces and the cut-corner shape are variables at the top of src/styles/base.css.', 'Menu clips: replace the files in public/menu (same names). Any MP4 the browser can play works; keep them short and silent.',
       'Cards and packs: src/styles/fut.css (the tier gradients are the --face and --pk variables). A drawn or photographed portrait can replace the rendered one by returning its address from portrait() in src/render/portraits.ts.',
-      'Scoreboard and broadcast graphics: src/styles/hud.css; what each shows is in src/screens/match.ts.'],
+      'Scoreboard and broadcast graphics: src/styles/hud.css; what each shows is in src/screens/match.ts.', 'Flags: the descriptions in src/ui/flags.ts; an image per country could replace flagSvg().'],
     source: [{ file: 'src/styles/base.css', find: ':root {', label: 'Colours, type and shapes', lines: 30 }, { file: 'src/screens/home.ts', find: 'const TILES', label: 'The mode tiles', lines: 8 },
       { file: 'src/render/portraits.ts', find: 'function render(', label: 'Rendering a portrait', lines: 24 }, { file: 'src/styles/hud.css', find: '.hud .scoreboard {', label: 'The scoreboard', lines: 20 }],
     tags: ['ui', 'interface', 'menu', 'hud', 'scoreboard', 'cards', 'packs', 'fonts', 'clips', 'video', 'portrait'],

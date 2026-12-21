@@ -9,7 +9,7 @@ import { audio } from '../app/audio';
 import { el, button, topbar, betPanel, futCard, teamVars, teamBlock } from '../ui/components';
 import { Showcase } from '../render/showcase';
 import { FreeKickGame, type FKSide } from '../freekick/freekick';
-import { TEAM_BY_ID, rosterOf, startingXI, TEAMS, allPlayers, playerById } from '@shared/teams';
+import { TEAM_BY_ID, rosterOf, startingXI, TEAMS, ALL_TEAMS, allPlayers, playerById } from '@shared/teams';
 import { pickKits, resolveSurface, accentOf } from './setup';
 import { input } from '../input/input';
 import { focus } from '../ui/focus';
@@ -84,7 +84,7 @@ export class FreeKickScreen implements Screen {
         <div class="fk-rival"><span class="label">Rival</span></div>
         <p class="small fk-how">You shoot first, their taker answers. Score when they miss and the duel is yours; both score or both miss and it goes again.</p>`;
       const rv = hero.querySelector('.fk-rival')!;
-      const step = (d: number) => { const ids = TEAMS.map((x) => x.id).filter((id) => id !== c.teamId); const i = ids.indexOf(this.rival()); state.awayTeamId = ids[(i + d + ids.length) % ids.length]; state.saveTeams(); audio.ui(); renderHero(); this.refreshBet(); };
+      const step = (d: number) => { const ids = ALL_TEAMS.map((x) => x.id).filter((id) => id !== c.teamId); const i = ids.indexOf(this.rival()); state.awayTeamId = ids[(i + d + ids.length) % ids.length]; state.saveTeams(); audio.ui(); renderHero(); this.refreshBet(); };
       const prev = el('button', 'arrow prev'); prev.setAttribute('data-focus', ''); prev.addEventListener('click', () => step(-1));
       const next = el('button', 'arrow next'); next.setAttribute('data-focus', ''); next.addEventListener('click', () => step(1));
       const tag = el('div', 'fk-rival-team', `${crestSvg(r, 30)}<span>${r.name}</span><b>${r.rating}</b>`); tag.setAttribute('style', teamVars(r));

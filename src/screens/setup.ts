@@ -12,7 +12,8 @@ import { audio } from '../app/audio';
 import { teamTactics, TACTIC_OPTIONS, formationById } from '../game/tactics';
 import { crestSvg } from '../ui/crest';
 import { Showcase } from '../render/showcase';
-import { TEAMS, TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
+import { ALL_TEAMS, COMPETITIONS, TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
+import { flagSvg } from '../ui/flags';
 import { focus } from '../ui/focus';
 import { SURFACES, randomSurface, type SurfaceId } from '../game/surface';
 
@@ -87,17 +88,35 @@ export class SetupScreen implements Screen {
     const sides = { home: el('div', 'side home'), away: el('div', 'side away') };
     const mid = el('div', 'versus');
     matchup.append(sides.home, mid, sides.away);
-    const ids = TEAMS.map((t) => t.id);
+    const ids = ALL_TEAMS.map((t) => t.id);
+    const compOf = (id: string) => COMPETITIONS.find((c) => c.teams.some((t) => t.id === id)) ?? COMPETITIONS[0];
+    const lastIn = new Map<string, string>(); // (the team you were on in each league, for when you step back to it)
     const setTeam = (which: 'home' | 'away', id: string) => {
       const other = which === 'home' ? 'awayTeamId' : 'homeTeamId';
       if (which === 'home') state.homeTeamId = id; else state.awayTeamId = id;
       if (state[other] === id) state[other] = ids.find((k) => k !== id)!;
+      lastIn.set(`${which}:${compOf(id).league}`, id);
       state.saveTeams(); render(); this.refreshBet(); this.updateShowcase();
     };
+    /** The next team in the same league (the other side's team is skipped). */
     const cycle = (which: 'home' | 'away', d: number) => {
       const cur = which === 'home' ? state.homeTeamId : state.awayTeamId; const other = which === 'home' ? state.awayTeamId : state.homeTeamId;
-      let i = ids.indexOf(cur); do { i = (i + d + ids.length) % ids.length; } while (ids[i] === other);
-      setTeam(which, ids[i]); audio.ui();
+      const list = compOf(cur).teams.map((t) => t.id).filter((id) => id !== other); if (list.length < 2) return;
+      setTeam(which, list[(list.indexOf(cur) + d + list.length) % list.length]); audio.ui();
+      focus.set(sides[which].querySelector<HTMLElement>(d < 0 ? '.side-main .arrow.prev' : '.side-main .arrow.next'), false); // (the cursor stays on the arrow)
+    };
+    /** The next country (its league), or the national sides: you land on the team you last had there, else its best. */
+    const cycleLeague = (which: 'home' | 'away', d: number) => {
+      const cur = which === 'home' ? state.homeTeamId : state.awayTeamId; const other = which === 'home' ? state.awayTeamId : state.homeTeamId;
+      let i = COMPETITIONS.indexOf(compOf(cur)); let pick: string | undefined;
+      for (let n = 0; n < COMPETITIONS.length && !pick; n++) {
+        i = (i + d + COMPETITIONS.length) % COMPETITIONS.length; const c = COMPETITIONS[i];
+        const was = lastIn.get(`${which}:${c.league}`);
+        pick = was && was !== other ? was : c.teams.filter((t) => t.id !== other).sort((a, b) => b.rating - a.rating)[0]?.id;
+      }
+      if (!pick) return;
+      setTeam(which, pick); audio.ui();
+      focus.set(sides[which].querySelector<HTMLElement>(d < 0 ? '.side-league .arrow.prev' : '.side-league .arrow.next'), false);
     };
     const restore = () => { focus.setRoot(screen); focus.onBack = back; };
     const pick = (which: 'home' | 'away') => {
@@ -110,23 +129,31 @@ export class SetupScreen implements Screen {
       const xi = startingXI(rosterOf(t.id)); const squad = futsal ? futsalOf(xi) : xi; const lr = lineRatings(squad);
       box.setAttribute('style', teamVars(t)); box.innerHTML = '';
       box.appendChild(el('div', 'side-bg', crestSvg(t, 400)));
-      box.appendChild(el('div', 'side-label', which === 'home' ? 'Your team' : 'Opponent'));
+      // the top row: whose side this is, and the country (its league) or the national sides: a smaller selector over the team's
+      const top = el('div', 'side-top'); top.appendChild(el('div', 'side-label', which === 'home' ? 'Your team' : 'Opponent')); box.appendChild(top);
+      const comp = compOf(t.id); const lg = el('div', 'side-league');
+      const lprev = el('button', 'arrow prev'); lprev.setAttribute('data-focus', ''); lprev.setAttribute('aria-label', 'Previous country'); lprev.addEventListener('click', () => cycleLeague(which, -1));
+      const lnext = el('button', 'arrow next'); lnext.setAttribute('data-focus', ''); lnext.setAttribute('aria-label', 'Next country'); lnext.addEventListener('click', () => cycleLeague(which, 1));
+      const plate = el('button', 'league-name', `${flagSvg(t.national ? t.country : comp.country, 22)}<span><b>${t.national ? 'International' : comp.country}</b><small>${t.national ? 'National teams' : comp.league}</small></span>`);
+      plate.setAttribute('data-focus', ''); plate.setAttribute('aria-label', 'All countries and teams'); plate.addEventListener('click', () => pick(which));
+      lg.append(lprev, plate, lnext);
+      top.appendChild(lg);
       const main = el('div', 'side-main');
       const prev = el('button', 'arrow prev'); prev.setAttribute('data-focus', ''); prev.setAttribute('aria-label', 'Previous team'); prev.addEventListener('click', () => cycle(which, -1));
       const next = el('button', 'arrow next'); next.setAttribute('data-focus', ''); next.setAttribute('aria-label', 'Next team'); next.addEventListener('click', () => cycle(which, 1));
       const crest = el('button', 'side-crest', crestSvg(t, 150)); crest.setAttribute('data-focus', ''); crest.setAttribute('aria-label', 'Choose a team'); crest.addEventListener('click', () => pick(which));
       main.append(prev, crest, next); box.appendChild(main);
       const name = el('div', 'side-name', t.name); name.dataset.ovr = String(t.rating); box.appendChild(name);
-      box.appendChild(el('div', 'side-sub', `${t.league} · ${which === 'home' ? t.stadium.name : t.city}`));
+      box.appendChild(el('div', 'side-sub', which === 'home' ? `${t.stadium.name} · ${t.city}` : t.national ? `${t.city}` : `${t.city} · ${t.country}`));
+      if (comp.teams.length < 2 || comp.teams.every((x) => x === t || x.id === (which === 'home' ? state.awayTeamId : state.homeTeamId))) { prev.disabled = true; next.disabled = true; }
       const stats = el('div', 'side-stats');
       stats.innerHTML = `<div class="ovr"><b>${t.rating}</b><span>OVR</span></div>` + ([['ATT', lr.att], ['MID', lr.mid], ['DEF', lr.def]] as const).map(([k, v]) => `<div class="line"><span>${k}</span><i><em style="width:${Math.max(8, Math.min(100, (v - 50) * 2.2))}%"></em></i><b>${v}</b></div>`).join('');
       box.appendChild(stats);
       const roster = el('div', `side-roster${futsal ? ' five' : ''}`);
-      for (const c of futsal ? squad : squad.slice().sort((a, b) => b.rating - a.rating).slice(0, 5)) roster.appendChild(futCard(c, { size: 'xs' }));
+      for (const c of futsal ? squad : squad.slice().sort((a, b) => b.rating - a.rating).slice(0, 5)) roster.appendChild(futCard(c, t.national ? { size: 'xs', kit: t.home, kitKey: `${t.id}:h` } : { size: 'xs' }));
       box.appendChild(roster);
       if (which === 'away') { const tt = teamTactics(t.id, t.rating, futsal); const lab = (k: keyof typeof TACTIC_OPTIONS, v: string) => TACTIC_OPTIONS[k].find((o) => o.id === v)?.label ?? v; box.appendChild(el('div', 'side-note', `${formationById(tt.formation, futsal).label} · ${lab('pressing', tt.pressing)} · ${lab('buildUp', tt.buildUp)}`)); }
       else box.appendChild(el('div', 'side-note', futsal ? 'Keeper and four outfield players' : `${formationById(state.tacticsFor(false).formation, false).label} · your tactics`));
-      const change = button('Change team', 'small', () => pick(which)); box.appendChild(change);
     };
     const render = () => {
       renderSide('home'); renderSide('away');

@@ -1,7 +1,8 @@
 import type { PlayerCard } from '@shared/types';
 import { STANDING_LABEL, winAmount, type Standing } from '@shared/pickone';
 import { rounds, money } from '../app/platform';
-import { TEAMS, LEAGUES, TEAM_BY_ID, type Team } from '@shared/teams';
+import { ALL_TEAMS, COMPETITIONS, TEAM_BY_ID, type Team, type Kit } from '@shared/teams';
+import { flagSvg } from './flags';
 import { crestSvg } from './crest';
 import { state, fmt } from '../app/state';
 import { input } from '../input/input';
@@ -60,20 +61,23 @@ export function teamCard(team: Team, selected: boolean, onClick: () => void): HT
   return c;
 }
 
-/** Team picker: the leagues along the top, the teams of the one chosen as tiles. */
+/** Team picker: the countries (one league each) and the national sides along the top, the teams of the one chosen as tiles. */
 export function teamPicker(selectedId: string, onPick: (id: string) => void, exclude?: string): HTMLElement {
   const wrap = el('div', 'team-picker');
-  let league = TEAM_BY_ID[selectedId]?.league ?? LEAGUES[0];
+  let league = TEAM_BY_ID[selectedId]?.league ?? COMPETITIONS[0].league;
   const tabs = el('div', 'league-tabs'); const grid = el('div', 'grid-teams');
   const render = () => {
     tabs.innerHTML = '';
-    for (const l of ['All', ...LEAGUES]) { const c = el('button', `chip${l === league ? ' active' : ''}`, l); c.setAttribute('data-focus', ''); c.addEventListener('click', () => { league = l; render(); }); tabs.appendChild(c); }
+    const tab = (id: string, html: string) => { const c = el('button', `chip crest-chip${id === league ? ' active' : ''}`, html); c.setAttribute('data-focus', ''); c.addEventListener('click', () => { league = id; render(); }); tabs.appendChild(c); if (id === league) requestAnimationFrame(() => c.scrollIntoView({ block: 'nearest', inline: 'center' })); };
+    tab('All', '<span>All</span>');
+    for (const c of COMPETITIONS) tab(c.league, `${flagSvg(c.country, 14)}<span>${c.league}</span>`);
     grid.innerHTML = '';
-    for (const t of TEAMS.filter((t) => league === 'All' || t.league === league)) {
+    for (const t of ALL_TEAMS.filter((t) => league === 'All' || t.league === league)) {
       if (t.id === exclude) continue;
       grid.appendChild(teamCard(t, t.id === selectedId, () => { selectedId = t.id; onPick(t.id); }));
     }
   };
+  tabs.addEventListener('wheel', (e) => { tabs.scrollLeft += e.deltaY || e.deltaX; }, { passive: true });
   render();
   wrap.append(tabs, grid);
   return wrap;
@@ -117,7 +121,7 @@ const STAT_KEYS: Array<[string, keyof PlayerCard['attrs']]> = [['PAC', 'pace'], 
 const GK_KEYS: Array<[string, keyof PlayerCard['attrs']]> = [['DIV', 'diving'], ['REF', 'reflexes'], ['PAS', 'passing'], ['PAC', 'pace'], ['DEF', 'defending'], ['PHY', 'physical']];
 /** A player card: rating and position, his portrait, his club's crest, his name; the six numbers on the larger sizes.
  *  `chem` (0..3) lights the chemistry pips. With no card it is an empty slot showing the position it wants. */
-export function futCard(card: PlayerCard | null, o: { size?: 'xs' | 'sm' | 'md' | 'lg'; chem?: number; slot?: string; onClick?: () => void; stats?: boolean } = {}): HTMLElement {
+export function futCard(card: PlayerCard | null, o: { size?: 'xs' | 'sm' | 'md' | 'lg'; chem?: number; slot?: string; onClick?: () => void; stats?: boolean; kit?: Kit; kitKey?: string } = {}): HTMLElement {
   const size = o.size ?? 'sm';
   const c = el('div', `fcard ${size} ${card ? card.rarity : 'empty'}`);
   if (o.onClick) { c.addEventListener('click', o.onClick); c.setAttribute('data-focus', ''); c.setAttribute('role', 'button'); }
@@ -127,11 +131,11 @@ export function futCard(card: PlayerCard | null, o: { size?: 'xs' | 'sm' | 'md' 
   const chem = o.chem === undefined ? '' : `<div class="fc-chem">${[0, 1, 2].map((i) => `<i class="${o.chem! >= i + 0.75 ? 'on' : ''}"></i>`).join('')}</div>`;
   c.dataset.card = card.id;
   c.innerHTML = `<div class="fc-body${stats ? ' with-stats' : ''}"><div class="fc-rays"></div><img class="fc-img" alt="" draggable="false"/>
-    <div class="fc-top"><b>${card.rating}</b><span>${card.position}</span>${team ? `<i>${crestSvg(team, 40)}</i>` : ''}</div>
+    <div class="fc-top"><b>${card.rating}</b><span>${card.position}</span>${team ? `<i>${crestSvg(team, 40)}</i>` : ''}<u title="${card.nationality}">${flagSvg(card.nationality, 12)}</u></div>
     <div class="fc-name">${card.shortName}</div>
     ${stats ? `<div class="fc-stats">${keys.map(([k, a]) => `<span><b>${Math.round(card.attrs[a] ?? 0)}</b>${k}</span>`).join('')}</div>` : `<div class="fc-meta">${team?.short ?? ''} · ${card.nationality.slice(0, 3).toUpperCase()}</div>`}
     <div class="fc-sheen"></div></div>${chem}`;
-  portraitInto(c.querySelector('.fc-img') as HTMLImageElement, card);
+  portraitInto(c.querySelector('.fc-img') as HTMLImageElement, card, o.kit, o.kitKey);
   return c;
 }
 

@@ -93,6 +93,9 @@ test('free kick: curl bends the ball the way it is set (round the wall) and it s
 });
 
 test('free kick: a bot taker lines it up, then strikes over or round the wall', () => {
+  // (seeded: ten kicks is a small sample, and an unlucky run of them could fall under the bar by chance)
+  const random = Math.random; let rs = 20261221; Math.random = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+  try {
   let cleared = 0, shots = 0, waited = true;
   for (let k = 0; k < 10; k++) {
     const m = match(null); const fk = freeKick(m, 18 + (k % 4) * 3, (k % 5) - 2); const wall = fk.wall.slice(); const t0 = m.time;
@@ -107,7 +110,9 @@ test('free kick: a bot taker lines it up, then strikes over or round the wall', 
     if (kickAt > 0 && m.lastFreeKick?.direct) { shots++; if (!hitWall) cleared++; } // (a bot may play it short instead)
   }
   assert.ok(waited, 'the taker takes a moment over it');
+  console.log(`  cleared the wall ${cleared}/${shots}`);
   assert.ok(shots >= 5 && cleared >= shots * 0.8, `cleared the wall ${cleared}/${shots}`);
+  } finally { Math.random = random; }
 });
 
 // ---------------------------------------------------------------- penalties

@@ -83,14 +83,16 @@
 /* ---------- team tiles and the picker sheet ---------- */
 .modal.sheet .card.wide { width: min(980px, calc(100% - 32px)); }
 .team-picker { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.team-picker .league-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; touch-action: pan-x; }
+.team-picker .league-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; touch-action: pan-x; flex: 0 0 auto; }
+.team-picker .grid-teams { overflow-y: auto; min-height: 0; touch-action: pan-y; padding: 2px; }
+.chip.crest-chip .flag { width: 21px; height: 14px; flex: none; }
 .grid-teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
-.team-tile { position: relative; height: 84px; overflow: hidden; border: 0; padding: 0 12px 0 64px; display: flex; align-items: center; gap: 8px; text-align: left; color: var(--tink); background: linear-gradient(120deg, var(--t1) 0 72%, var(--t2) 72% 76%, var(--t1) 76%); clip-path: var(--clip); --cut: 12px; transition: transform 0.14s; }
+.team-tile { position: relative; height: 84px; overflow: hidden; border: 0; padding: 0 10px 0 60px; display: flex; align-items: center; gap: 8px; text-align: left; color: var(--tink); background: linear-gradient(120deg, var(--t1) 0 72%, var(--t2) 72% 76%, var(--t1) 76%); clip-path: var(--clip); --cut: 12px; transition: transform 0.14s; }
 .team-tile::before { content: ''; position: absolute; inset: 0; background: var(--hatch), linear-gradient(90deg, transparent 40%, rgba(0, 0, 0, 0.28)); pointer-events: none; }
 .team-tile .tt-crest { position: absolute; right: -14px; top: -8px; opacity: 0.22; filter: grayscale(1) contrast(1.4); mix-blend-mode: luminosity; }
 .team-tile .tt-crest svg { width: 110px; height: 110px; }
 .team-tile .tt-mark { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: flex; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5)); }
-.team-tile .tt-name { position: relative; flex: 1; font-family: var(--font-display); font-weight: 900; font-size: 22px; line-height: 0.92; letter-spacing: 0.02em; text-transform: uppercase; }
+.team-tile .tt-name { position: relative; flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-display); font-weight: 900; font-size: 20px; line-height: 0.92; letter-spacing: 0.02em; text-transform: uppercase; }
 .team-tile .tt-ovr { position: relative; font-family: var(--font-display); font-weight: 900; font-size: 30px; }
 .team-tile:hover, .team-tile.focused { transform: scale(1.04); z-index: 1; }
 .team-tile.selected { box-shadow: inset 0 0 0 4px #fff; }
@@ -107,8 +109,22 @@
 .side > * { position: relative; }
 .side-bg { position: absolute !important; left: 50%; top: 42%; transform: translate(-50%, -50%); opacity: 0.16; filter: grayscale(1) contrast(1.5); mix-blend-mode: luminosity; pointer-events: none; }
 .side-bg svg { width: 150%; height: auto; min-width: 460px; display: block; margin-left: -25%; }
-.side-label { align-self: flex-start; font-size: 12px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; padding: 3px 10px; background: var(--tink); color: var(--t1); }
+.side-label { align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; padding: 3px 8px; white-space: nowrap; background: var(--tink); color: var(--t1); }
 .side.away .side-label { align-self: flex-end; }
+/* the country and its league (or the national sides): a smaller selector over the team's */
+.side-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; flex: 0 0 auto; }
+.side.away .side-top { flex-direction: row-reverse; }
+.side-top .side-label { align-self: center; flex: none; }
+.side-league { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.side.away .side-league { justify-content: flex-start; }
+.side-league .arrow { width: 24px; height: 34px; }
+.league-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 10px; border: 0; text-align: left; background: rgba(0, 0, 0, 0.32); color: #fff; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); transition: background 0.12s; }
+.league-name:hover, .league-name.focused { background: rgba(0, 0, 0, 0.6); }
+.league-name .flag { flex: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.league-name span { display: flex; flex-direction: column; min-width: 0; line-height: 1; }
+.league-name b { font-family: var(--font-display); font-weight: 900; font-size: 18px; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.league-name small { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.arrow:disabled { opacity: 0.22; pointer-events: none; }
 .side-main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex: 1 1 auto; min-height: 0; }
 .side-crest { border: 0; background: none; padding: 0; display: flex; height: 100%; max-height: 170px; aspect-ratio: 1; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)); transition: transform 0.15s; }
 .side-crest svg { width: 100%; height: 100%; }
@@ -136,7 +152,10 @@
 @media (max-height: 520px) {
   .matchup { grid-template-columns: minmax(200px, 300px) 1fr minmax(200px, 300px); }
   .side { padding: 8px 12px 12px; gap: 4px; --cut: 16px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto 1fr; column-gap: 10px; align-items: center; justify-items: start; }
-  .side-label { grid-column: 1 / -1; font-size: 10px; }
+  .side-top { grid-column: 1 / -1; }
+  .side-label { font-size: 10px; }
+  .side-league { gap: 4px; }
+  .side-league .arrow { width: 18px; height: 26px; } .league-name { height: 28px; padding: 0 8px; gap: 6px; } .league-name b { font-size: 15px; } .league-name small { display: none; } .league-name .flag { width: 21px; height: 14px; }
   .side-main { grid-row: 2 / 4; width: auto; gap: 4px; }
   .side-crest { height: 62px; max-height: 62px; }
   .arrow { width: 26px; height: 40px; }
@@ -150,7 +169,6 @@
   .side:has(.side-roster.five) .side-name::after { content: attr(data-ovr); margin-left: 8px; padding: 0 6px; background: var(--tink); color: var(--t1); }
   .side-roster.five .fcard { --w: clamp(40px, 11.5vh, 54px); }
   .side-note { display: none; }
-  .side .btn.small { display: none; }
   .side-bg { top: 50%; }
   .grid-teams { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
   .team-tile { height: 58px; padding-left: 48px; } .team-tile .tt-name { font-size: 17px; } .team-tile .tt-ovr { font-size: 22px; } .team-tile .tt-mark svg { width: 30px; height: 30px; }

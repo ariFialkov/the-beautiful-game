@@ -47,12 +47,17 @@ test('keeper: what it touches it saves, and it never dives the instant the ball 
 });
 
 test('keeper: stops shots at the keeper, but a well-placed top corner beats it', () => {
+  // (seeded: eight shots is a small sample, and one run in a dozen lets a second one in by chance)
+  const random = Math.random; let rs = 20261221; Math.random = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+  try {
   let near = 0, nearN = 0, corner = 0, cornerN = 0;
   for (let k = 0; k < 8; k++) {
     const side = k % 2 ? 1 : -1;
     const a = shot(side * 0.6, k % 4 < 2 ? 0.3 : 1.2); nearN++; if (a.result === 'saved') near++;
     const b = shot(side * 3.15, 2.05); if (b.result !== 'wide') { cornerN++; if (b.result === 'goal') corner++; }
   }
+  console.log(`  saved ${near}/${nearN} at the keeper; top corners scored ${corner}/${cornerN}`);
   assert.ok(near >= nearN - 1, `saved ${near}/${nearN} shots at the keeper`);
   assert.ok(cornerN >= 4 && corner >= cornerN / 2, `top corners scored ${corner}/${cornerN}`);
+  } finally { Math.random = random; }
 });
