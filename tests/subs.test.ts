@@ -36,14 +36,19 @@ test('the limit is five (waiting ones included); a waiting sub can be changed or
   assert.match(m.requestSub(0, t.agents[3], rosterOf('mad-blancos')[0]) ?? '', /not on the bench/);
 });
 
-test('with the ball in play, a sub waits until his man is away from the action', () => {
+test('a sub waits for a stoppage: never with the ball in play, however far his man is from it', () => {
   const m = game(); const t = m.teams[0]; m.phase = 'play'; m.phaseTimer = 0; m.setPiece = null; m.kickoffPass = null;
   m.agents.forEach((a) => { a.isHuman = true; a.pos = { x: -40, z: -30 }; a.prevPos = { ...a.pos }; });
-  const ag = t.agents[9]; ag.pos = { x: 0, z: 0 }; ag.prevPos = { ...ag.pos }; m.ball.reset(1, 0); m.ball.owner = ag;
-  m.requestSub(0, ag, t.bench[0]); for (let i = 0; i < 30; i++) m.update(1 / 60);
-  assert.equal(t.pendingSubs.length, 1, 'not while he has the ball');
-  m.ball.owner = null; m.ball.reset(30, 20); m.ball.lastTouch = null; for (let i = 0; i < 30; i++) m.update(1 / 60);
-  assert.equal(t.pendingSubs.length, 0, 'made once he is well away from it'); assert.equal(ag.card.id, benchOf('lon-royals', startingXI(rosterOf('lon-royals')))[0].id);
+  const ag = t.agents[9]; const on = t.bench[0]; m.ball.reset(30, 20); m.ball.lastTouch = null;
+  m.requestSub(0, ag, on); for (let i = 0; i < 120; i++) { m.update(1 / 60); m.phase = 'play'; }
+  assert.equal(t.pendingSubs.length, 1, 'still waiting, 40 m from the ball'); assert.notEqual(ag.card.id, on.id);
+  stop(m); m.update(1 / 60);
+  assert.equal(t.pendingSubs.length, 0, 'made once the ball is dead'); assert.equal(ag.card.id, on.id);
+  // (a restart: made, unless he's the one taking it)
+  const m2 = game(); const t2 = m2.teams[0]; const taker = t2.agents[3];
+  (m2 as any).restart('throw', 0, { x: taker.pos.x, z: 34 }, taker); const tk = m2.setPiece!.taker;
+  m2.requestSub(0, tk, t2.bench[0]); m2.update(1 / 60); assert.equal(t2.pendingSubs.length, 1, 'not the man taking the throw');
+  m2.requestSub(0, t2.agents.find((a) => a !== tk && !a.isGK)!, t2.bench[1]); m2.update(1 / 60); assert.equal(t2.pendingSubs.length, 1, 'anyone else: made');
 });
 
 test('futsal subs roll: the man taken off goes back on the bench, gets his breath back, and can come on again', () => {

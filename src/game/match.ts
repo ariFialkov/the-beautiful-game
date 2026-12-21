@@ -2623,10 +2623,9 @@ export class Match {
   }
 
   /* ------------------------------ substitutions ------------------------------ */
-  /** Ask for a substitution: `card` (from the bench) on for `agent`. It's made at the next stoppage, or, if the ball
-   *  stays in play, as soon as he's well away from the action (not on the ball, not near it, not in the middle of a
-   *  tackle or a kick): the ball rarely goes dead for long in this game, so waiting for a stoppage alone could mean
-   *  waiting all half. Returns why not, if it can't be made. */
+  /** Ask for a substitution: `card` (from the bench) on for `agent`. It's made at the next stoppage, as the laws have
+   *  it: the ball out of play, a foul or offside given, the kick-off after a goal, half time. Returns why not, if it
+   *  can't be made. */
   requestSub(teamIdx: number, agent: Agent, card: PlayerCard): string | null {
     const t = this.teams[teamIdx];
     if (this.shootout || this.ended) return 'No substitutions now.';
@@ -2650,9 +2649,7 @@ export class Match {
   private subNow(a: Agent): boolean {
     if (this.phase === 'dead' || this.phase === 'halftime') return true;
     if (this.phase === 'restart' || this.phase === 'kickoff') return a !== this.setPiece?.taker && a !== this.kickoffPass?.to && a !== this.penalty?.taker && !this.freeKick?.wall.includes(a) && a !== this.corner?.short;
-    if (this.phase !== 'play') return false;
-    const b = this.ball; const far = this.pitch.futsal ? 9 : 18;
-    return b.owner !== a && !a.action && !a.pendingKick && Math.hypot(a.pos.x - b.x, a.pos.z - b.z) > far && this.passAssist?.receiver !== a && !(b.lastTouch === a && this.time - b.lastTouchTime < 1.5);
+    return false; // (the ball in play: it waits)
   }
   private subTimer = 0;
   private updateSubs(h: number) {
