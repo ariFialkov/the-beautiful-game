@@ -6,7 +6,7 @@ import { formationById } from '../game/tactics';
 import { focus } from './focus';
 import { audio } from '../app/audio';
 
-type Pick = { kind: 'slot'; i: number } | { kind: 'sub'; id: string };
+export type Pick = { kind: 'slot'; i: number } | { kind: 'sub'; id: string };
 /** The natural position a formation slot asks for (wing-backs are full-backs). */
 const natural = (role: string) => (role === 'RWB' ? 'RB' : role === 'LWB' ? 'LB' : role);
 
@@ -16,7 +16,15 @@ const natural = (role: string) => (role === 'RWB' ? 'RB' : role === 'LWB' ? 'LB'
  *  picked, the slots that suit him pulse.
  *
  *  `get` is the line-up (a card per slot, in slot order) and `set` keeps a new one; `bench` is everyone else. */
-export function lineupEditor(o: { futsal: boolean; formation: () => string; get: () => PlayerCard[]; set: (cards: PlayerCard[]) => void; bench: () => PlayerCard[]; kit: Kit; kitKey: string; onChange?: () => void }) {
+export function lineupEditor(o: {
+  futsal: boolean; formation: () => string; get: () => PlayerCard[]; set: (cards: PlayerCard[]) => void; bench: () => PlayerCard[]; kit: Kit; kitKey: string; onChange?: () => void;
+  /** Where each slot is (in a match: where each player is playing); the formation's slots if left out. */
+  slots?: () => Array<{ role: string; x: number; z: number }>;
+  /** Makes a swap itself (in a match: a change of places, or a substitution asked for) and says why not if it can't. */
+  onSwap?: (a: Pick, b: Pick) => string | null | void;
+  /** Adds to a card once it's drawn (in a match: his energy, a substitution waiting). */
+  decorate?: (card: HTMLElement, c: PlayerCard, at: Pick) => void;
+}) {
   const root = el('div', 'lineup');
   const pitch = el('div', 'fut-pitch lu-pitch'); const subsWrap = el('div', 'lu-subs-wrap'); const subsLabel = el('div', 'label bar'); const subs = el('div', 'lu-subs');
   const hint = el('div', 'fut-hint lu-hint');
@@ -25,7 +33,13 @@ export function lineupEditor(o: { futsal: boolean; formation: () => string; get:
   const flat = () => window.innerHeight < 560 && window.innerWidth > window.innerHeight;
 
   const cardOf = (p: Pick): PlayerCard | undefined => (p.kind === 'slot' ? o.get()[p.i] : o.bench().find((c) => c.id === p.id));
+  let flash = ''; let flashT = 0;
   const swap = (a: Pick, b: Pick) => {
+    if (o.onSwap) {
+      if (a.kind === 'sub' && b.kind === 'sub') { sel = b; render(); return; }
+      const err = o.onSwap(a, b); sel = null; if (err) { flash = err; flashT = performance.now(); } else audio.ui();
+      render(); o.onChange?.(); return;
+    }
     const xi = o.get().slice();
     if (a.kind === 'slot' && b.kind === 'slot') { const t = xi[a.i]; xi[a.i] = xi[b.i]; xi[b.i] = t; }
     else if (a.kind === 'slot' && b.kind === 'sub') xi[a.i] = cardOf(b)!;
@@ -62,7 +76,7 @@ export function lineupEditor(o: { futsal: boolean; formation: () => string; get:
   };
 
   const render = () => {
-    const xi = o.get(); const slots = formationById(o.formation(), o.futsal).slots; const bench = o.bench(); const f = flat();
+    const xi = o.get(); const slots = o.slots?.() ?? formationById(o.formation(), o.futsal).slots; const bench = o.bench(); const f = flat();
     const picked = sel ? cardOf(sel) : undefined;
     pitch.className = `fut-pitch lu-pitch${f ? ' flat' : ''}${o.futsal ? ' futsal' : ''}`; pitch.innerHTML = turfSvg(f);
     slots.forEach((s, i) => {
@@ -74,17 +88,19 @@ export function lineupEditor(o: { futsal: boolean; formation: () => string; get:
       else if (picked && picked.position === natural(s.role)) card.classList.add('fits');
       if (c && c.position !== natural(s.role)) card.classList.add('oop');
       if (c) draggable(card, { kind: 'slot', i });
+      if (c && o.decorate) o.decorate(card, c, { kind: 'slot', i });
       slot.append(card, el('span', 'slot-pos', s.role)); pitch.appendChild(slot);
     });
     subsLabel.textContent = `Subs · ${bench.length}`; subs.innerHTML = '';
     for (const c of bench) {
       const card = futCard(c, { size: 'sm', stats: false, kit: o.kit, kitKey: o.kitKey, onClick: () => tap({ kind: 'sub', id: c.id }) });
       card.dataset.lu = 'sub'; card.dataset.id = c.id; if (sel?.kind === 'sub' && sel.id === c.id) card.classList.add('sel');
-      draggable(card, { kind: 'sub', id: c.id }); subs.appendChild(card);
+      draggable(card, { kind: 'sub', id: c.id }); o.decorate?.(card, c, { kind: 'sub', id: c.id }); subs.appendChild(card);
     }
     subsWrap.classList.toggle('hidden', !bench.length);
-    hint.textContent = picked ? `${picked.name} · ${picked.position} ${picked.rating}: now pick who he swaps with` : bench.length ? 'Tap two players to swap them, or drag one onto another · a sub comes on for the starter he lands on' : 'Tap two players to swap their positions, or drag one onto another';
-    hint.classList.toggle('on', !!picked);
+    const flashing = flash && performance.now() - flashT < 3500;
+    hint.textContent = flashing ? flash : picked ? `${picked.name} · ${picked.position} ${picked.rating}: now pick who he swaps with` : bench.length ? 'Tap two players to swap them, or drag one onto another · a sub comes on for the starter he lands on' : 'Tap two players to swap their positions, or drag one onto another';
+    hint.classList.toggle('on', !!picked); hint.classList.toggle('warn', !!flashing);
     size(); focus.ensure();
   };
   /** Cards sized to the pitch (a short pitch, smaller cards). */

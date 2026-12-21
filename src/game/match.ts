@@ -4,6 +4,7 @@ import { Ball, BallBody, BALL_R, G, passForTime, passSpeedFor, passTimeFor, pred
 import { Agent } from './player';
 import { CAGE_BOARD, CAGE_GAP, FORMATION_433, FORMATION_FUTSAL, v2, type PitchSpec, type V2 } from './pitch';
 import { fitSlots, formationById, normalizeTactics, type Tactics } from './tactics';
+import { positionFits } from './lineup';
 import { Director, FREE_PLAY, OVERRUN_LIMIT, type Modifiers } from './director';
 import { updateTeamAI, interceptPoint, receivePoint, receiveInAir, keeperSavePlan } from './ai';
 import { SURFACES, type Surface, type SurfaceId } from './surface';
@@ -15,7 +16,7 @@ import type { InputManager } from '../input/input';
 /** `ordered`: the players are already in the order of the side's formation slots (a line-up set up in the menu), and
  *  each starts in his slot; otherwise they come in the 4-3-3 (or futsal) template's order and are fitted to the
  *  formation. */
-export interface TeamSetup { team: Team; players: PlayerCard[]; kit: Kit; kitKey: string; name: string; short: string; tactics?: Partial<Tactics>; ordered?: boolean; }
+export interface TeamSetup { team: Team; players: PlayerCard[]; kit: Kit; kitKey: string; name: string; short: string; tactics?: Partial<Tactics>; ordered?: boolean; /** The substitutes. */ bench?: PlayerCard[]; }
 export interface MatchOptions {
   pitch: PitchSpec;
   mode: 'kickoff' | 'futsal' | 'fut';
@@ -78,7 +79,11 @@ export type MatchEvent =
   | { type: 'tackle'; success: boolean; agent: Agent } | { type: 'switch'; agent: Agent } | { type: 'cornerCall'; agent: Agent; called: boolean } | { type: 'touch'; agent: Agent; heavy: boolean }
   | { type: 'foul'; by: Agent; on: Agent; penalty: boolean; card: 'yellow' | 'red' | null; secondYellow?: boolean; advantage?: boolean } | { type: 'advantage'; team: number; by: Agent; on: Agent; penalty: boolean } | { type: 'setpiece'; kind: SetPieceKind; team: number } | { type: 'header'; agent: Agent } | { type: 'skill'; agent: Agent; move: SkillMove } | { type: 'penaltyTiming'; result: 'green' | 'good' | 'poor'; fk?: boolean } | { type: 'board'; speed: number } | { type: 'offside'; agent: Agent }
   | { type: 'addedTime'; half: number; minutes: number } | { type: 'extratime' } | { type: 'shootout'; first: number }
+  | { type: 'sub'; team: number; agent: Agent; off: PlayerCard; on: PlayerCard }
   | { type: 'shootoutKick'; team: number; scored: boolean; taker: Agent } | { type: 'shootoutEnd'; winner: number; home: number; away: number };
+
+/** Substitutions a side may make in 11-a-side (futsal subs roll, without a limit). */
+export const MAX_SUBS = 5;
 
 export class TeamState {
   score = 0; agents: Agent[] = []; kickoffs = 0;
@@ -86,7 +91,18 @@ export class TeamState {
   reds = 0;
   /** Formation and team instructions (see tactics.ts). */
   tactics: Tactics;
-  constructor(public index: number, public attackDir: 1 | -1, public setup: TeamSetup, futsal = false) { this.tactics = normalizeTactics(setup.tactics, futsal); }
+  /** Substitutions: who's on the bench (and, in futsal, how rested each is), who has been taken off for good
+   *  (11-a-side: a man taken off can't come back; futsal subs roll, so he goes back on the bench), how many have been
+   *  made of the most allowed, and the ones asked for that are waiting for their moment. */
+  bench: PlayerCard[]; off: PlayerCard[] = []; benchEnergy = new Map<string, number>();
+  subsMade = 0; readonly maxSubs: number; pendingSubs: Array<{ agent: Agent; card: PlayerCard }> = []; lastSub = -1;
+  constructor(public index: number, public attackDir: 1 | -1, public setup: TeamSetup, futsal = false) {
+    this.tactics = normalizeTactics(setup.tactics, futsal);
+    this.bench = (setup.bench ?? []).filter((c) => !setup.players.some((p) => p.id === c.id));
+    this.maxSubs = futsal ? Infinity : MAX_SUBS;
+  }
+  /** Substitutions that can still be asked for (the ones waiting count). */
+  subsLeft() { return this.maxSubs - this.subsMade - this.pendingSubs.length; }
 }
 
 /** Fixed simulation step. Rendering interpolates between steps (see `alpha`). */
@@ -762,6 +778,7 @@ export class Match {
     const ballPos = { x: this.ball.x, y: this.ball.y, z: this.ball.z };
     for (const a of this.agents) a.motion!.update(h, ballPos);
     if (this.phase === 'play' || this.phase === 'restart') { const sc = 330 / Math.max(60, this.opts.durationSec); for (const a of this.agents) a.tire(h, sc); } // (stamina: a full match's worth whatever its real length)
+    this.updateSubs(h);
     for (const a of this.benched) { // sent off for sudden death: walk to the touchline and stand watching
       const d = v2.sub(a.ai.target, a.pos); const l = v2.len(d);
       a.intent.move = l > 0.4 ? v2.scale(v2.norm(d), Math.min(1, l / 2) * 0.8) : { x: 0, z: 0 }; a.intent.sprint = false; a.intent.steer = null;
@@ -2605,9 +2622,87 @@ export class Match {
     return true;
   }
 
+  /* ------------------------------ substitutions ------------------------------ */
+  /** Ask for a substitution: `card` (from the bench) on for `agent`. It's made at the next stoppage, or, if the ball
+   *  stays in play, as soon as he's well away from the action (not on the ball, not near it, not in the middle of a
+   *  tackle or a kick): the ball rarely goes dead for long in this game, so waiting for a stoppage alone could mean
+   *  waiting all half. Returns why not, if it can't be made. */
+  requestSub(teamIdx: number, agent: Agent, card: PlayerCard): string | null {
+    const t = this.teams[teamIdx];
+    if (this.shootout || this.ended) return 'No substitutions now.';
+    if (!t.agents.includes(agent)) return 'He is not on the pitch.';
+    if (!t.bench.some((c) => c.id === card.id)) return t.off.some((c) => c.id === card.id) ? 'He has already been taken off.' : 'He is not on the bench.';
+    if (t.pendingSubs.some((p) => p.card.id === card.id)) return 'He is already coming on.';
+    const was = t.pendingSubs.find((p) => p.agent === agent);
+    if (was) { was.card = card; return null; } // (a different man for the same place)
+    if (t.subsLeft() <= 0) return t.maxSubs === MAX_SUBS ? `All ${MAX_SUBS} substitutions are used.` : 'No substitutions left.';
+    t.pendingSubs.push({ agent, card }); return null;
+  }
+  /** Call off a substitution that hasn't been made yet. */
+  cancelSub(teamIdx: number, agent: Agent) { const t = this.teams[teamIdx]; t.pendingSubs = t.pendingSubs.filter((p) => p.agent !== agent); }
+  /** Two outfield players change places in the shape (straight away). The keeper changes only by substitution. */
+  swapPositions(teamIdx: number, a: Agent, b: Agent): string | null {
+    const t = this.teams[teamIdx]; if (!t.agents.includes(a) || !t.agents.includes(b) || a === b) return 'Not on the pitch.';
+    if (a.isGK || b.isGK) return 'The keeper changes only by substitution.';
+    const h = a.home, r = a.role; a.home = b.home; a.role = b.role; b.home = h; b.role = r; return null;
+  }
+  /** Whether a waiting substitution can be made this moment. */
+  private subNow(a: Agent): boolean {
+    if (this.phase === 'dead' || this.phase === 'halftime') return true;
+    if (this.phase === 'restart' || this.phase === 'kickoff') return a !== this.setPiece?.taker && a !== this.kickoffPass?.to && a !== this.penalty?.taker && !this.freeKick?.wall.includes(a) && a !== this.corner?.short;
+    if (this.phase !== 'play') return false;
+    const b = this.ball; const far = this.pitch.futsal ? 9 : 18;
+    return b.owner !== a && !a.action && !a.pendingKick && Math.hypot(a.pos.x - b.x, a.pos.z - b.z) > far && this.passAssist?.receiver !== a && !(b.lastTouch === a && this.time - b.lastTouchTime < 1.5);
+  }
+  private subTimer = 0;
+  private updateSubs(h: number) {
+    if (this.shootout || this.phase === 'goal' || this.phase === 'fulltime') return;
+    const futsal = this.pitch.futsal; const sc = 330 / Math.max(60, this.opts.durationSec);
+    for (const t of this.teams) {
+      if (futsal) for (const [id, e] of t.benchEnergy) if (e < 1) t.benchEnergy.set(id, Math.min(1, e + 0.004 * h * sc)); // (off the court, they get their breath back)
+      for (const p of t.pendingSubs.slice()) if (this.subNow(p.agent)) this.makeSub(t, p);
+    }
+    // the bots make theirs as their legs go (from early in the second half; futsal: whenever someone's spent)
+    if ((this.subTimer -= h) > 0) return; this.subTimer = 1;
+    const perMin = 1 / this.opts.clockMinutes;
+    for (const t of this.teams) {
+      if (t.index === this.humanTeam || t.pendingSubs.length || !t.bench.length) continue;
+      if (!futsal && this.frac < 0.55) continue;
+      if (t.lastSub >= 0 && this.frac - t.lastSub < (futsal ? 1.5 : 3) * perMin) continue;
+      const s = this.suggestSub(t.index); if (s) t.pendingSubs.push(s);
+    }
+  }
+  private makeSub(t: TeamState, p: { agent: Agent; card: PlayerCard }) {
+    t.pendingSubs = t.pendingSubs.filter((x) => x !== p);
+    const a = p.agent; const off = a.card; const futsal = this.pitch.futsal;
+    if (this.controlled === a && this.phase === 'play') { const other = t.agents.filter((x) => x !== a).sort((x, y) => Math.hypot(x.pos.x - this.ball.x, x.pos.z - this.ball.z) - Math.hypot(y.pos.x - this.ball.x, y.pos.z - this.ball.z))[0]; if (other) this.setControlled(other); }
+    t.bench = t.bench.filter((c) => c.id !== p.card.id);
+    if (futsal) { t.bench.push(off); t.benchEnergy.set(off.id, a.energy); } else t.off.push(off);
+    a.substitute(p.card, t.benchEnergy.get(p.card.id) ?? 1); t.benchEnergy.delete(p.card.id);
+    a.motion = new Motion(a);
+    t.subsMade++; t.lastSub = this.frac;
+    this.emit({ type: 'sub', team: t.index, agent: a, off, on: p.card });
+  }
+  /** The substitution the side most needs: its most tired outfield player (second half: below 56% of his energy; first
+   *  half only if he's spent, below 42%; futsal, whose subs roll, below 58% at any time), for the bench player who
+   *  suits his position best, if one does and is fresher. `skip`: players not to suggest again just now. */
+  suggestSub(teamIdx: number, skip?: Set<Agent>): { agent: Agent; card: PlayerCard } | null {
+    const t = this.teams[teamIdx]; if (this.shootout || this.ended || t.subsLeft() <= 0 || !t.bench.length) return null;
+    const futsal = this.pitch.futsal; const limit = futsal ? 0.58 : this.frac >= 0.5 ? 0.56 : 0.42;
+    const busy = new Set(t.pendingSubs.map((p) => p.agent)); const coming = new Set(t.pendingSubs.map((p) => p.card.id));
+    const tired = t.agents.filter((a) => !a.isGK && !busy.has(a) && !skip?.has(a) && a.energy < limit).sort((a, b) => a.energy - b.energy);
+    for (const a of tired) {
+      const fresh = (c: PlayerCard) => t.benchEnergy.get(c.id) ?? 1;
+      const best = t.bench.filter((c) => c.position !== 'GK' && !coming.has(c.id) && positionFits(a.role, c.position) > 0 && fresh(c) > a.energy + 0.25)
+        .sort((x, y) => positionFits(a.role, y.position) * 8 + y.rating + fresh(y) * 10 - (positionFits(a.role, x.position) * 8 + x.rating + fresh(x) * 10))[0];
+      if (best) return { agent: a, card: best };
+    }
+    return null;
+  }
+
   /** Sent off: he walks off to the touchline and his side plays on a man down. */
   private sendOff(a: Agent) {
-    const t = this.teams[a.team]; t.reds++;
+    const t = this.teams[a.team]; t.reds++; t.pendingSubs = t.pendingSubs.filter((p) => p.agent !== a);
     t.agents = t.agents.filter((x) => x !== a); this.agents = this.agents.filter((x) => x !== a);
     a.action = null; a.pendingKick = null; a.hasBall = false; a.isHuman = false; a.sentOff = true;
     if (this.ball.owner === a) { this.ball.owner = null; this.ball.held = false; }

@@ -89,22 +89,34 @@ export class Agent {
   keeperHold = 0;
   /** Skeleton and procedural animation (assigned by the match). */
   motion?: Motion;
-  readonly maxSpeed: number;
-  readonly accel: number;
-  readonly agility: number;
-  readonly skill: { dribble: number; pass: number; shoot: number; defend: number; control: number };
+  maxSpeed!: number;
+  accel!: number;
+  agility!: number;
+  skill!: { dribble: number; pass: number; shoot: number; defend: number; control: number };
   /** Stamina (0..1, from the card) and the energy left in this match (1 = fresh; it resets every game). */
-  readonly staminaStat: number;
+  staminaStat!: number;
   energy = 1;
 
   constructor(public card: PlayerCard, public team: number, public index: number) {
-    const a = card.attrs;
+    this.setCard(card);
+    this.isGK = card.position === 'GK';
+  }
+  /** What a card makes of him: pace, acceleration, agility, skills, stamina. */
+  private setCard(card: PlayerCard) {
+    const a = card.attrs; this.card = card;
     this.maxSpeed = 5.8 + (a.pace / 99) * 3.0;          // 7.1 .. 8.8 m/s
     this.accel = 8 + (a.physical / 99) * 2.5 + (a.pace / 99) * 2.5; // (sharp off the mark)
     this.agility = 0.5 + (a.dribbling / 99) * 0.5;
-    this.isGK = card.position === 'GK';
     this.staminaStat = (a.stamina ?? 70) / 99;
     this.skill = { dribble: a.dribbling / 99, pass: a.passing / 99, shoot: a.shooting / 99, defend: a.defending / 99, control: (a.dribbling * 0.6 + a.passing * 0.4) / 99 };
+  }
+  /** A substitution: another player takes this place in the side (the same slot, role and spot on the pitch, so every
+   *  part of the match that knows this place carries on), with his own card, his own body, and the energy he comes on
+   *  with. Nothing of the man he replaces stays: no booking, no action, no cooldowns. */
+  substitute(card: PlayerCard, energy = 1) {
+    this.setCard(card); this.energy = energy; this.yellow = 0;
+    this.action = null; this.pendingKick = null; this.cooldown = 0; this.touchCooldown = 0; this.agileT = 0; this.knockNext = -1; this.burstT = 0; this.tackleCooldown = 0; this.stunned = 0; this.throwHold = false; this.keeperHold = 0;
+    this.vel = { x: 0, z: 0 }; this.accelFwd = 0; this.accelLat = 0; this.turnRate = 0;
   }
 
   speed() { return v2.len(this.vel); }

@@ -54,3 +54,14 @@ export function benchOf(teamId: string, lineup: PlayerCard[]): PlayerCard[] {
   const inXI = new Set(lineup.map((c) => c.id));
   return rosterOf(teamId).filter((c) => !inXI.has(c.id)).sort((a, b) => b.rating - a.rating);
 }
+
+const RELATED: Record<string, string[]> = {
+  GK: [], CB: ['CDM', 'RB', 'LB'], LB: ['LW', 'CB', 'LM'], RB: ['RW', 'CB', 'RM'], CDM: ['CM', 'CB'], CM: ['CDM', 'CAM'], CAM: ['CM', 'ST', 'LW', 'RW'],
+  LM: ['LW', 'LB', 'CM'], RM: ['RW', 'RB', 'CM'], LW: ['LM', 'ST', 'CAM'], RW: ['RM', 'ST', 'CAM'], ST: ['LW', 'RW', 'CAM'],
+};
+/** How well a player's own position suits a formation role: 2 his own (a wing-back counts as a full-back), 1 a related
+ *  one, 0 not at all. */
+export function positionFits(role: string, position: string): 0 | 1 | 2 {
+  const r = role === 'RWB' ? 'RB' : role === 'LWB' ? 'LB' : role;
+  return r === position ? 2 : RELATED[r]?.includes(position) ? 1 : 0;
+}

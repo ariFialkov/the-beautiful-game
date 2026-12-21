@@ -182,3 +182,56 @@
   .hud .replay-tag b { font-size: 20px; top: calc(8px + var(--safe-t)); }
   .hud .minimap.top { top: calc(40px + var(--safe-t)); }
 }
+
+/* ---------- substitutions ---------- */
+/* the board: who comes on, who goes off, in the side's colour */
+.hud .sub-pop { position: absolute; left: calc(14px + var(--safe-l)); top: calc(72px + var(--safe-t)); width: 250px; display: flex; flex-direction: column; background: var(--plate-solid); border-left: 6px solid var(--t1); clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); transform: translateX(-120%); transition: transform 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.1); pointer-events: none; z-index: 3; }
+.hud .sub-pop.show { transform: none; }
+.sub-pop .sp-head { display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--t1); color: var(--tink); }
+.sub-pop .sp-head b { flex: 1; font-family: var(--font-display); font-weight: 900; font-size: 20px; letter-spacing: 0.08em; text-transform: uppercase; }
+.sub-pop .sp-head span { font-family: var(--font-display); font-weight: 900; font-size: 18px; }
+.sub-pop .sp-row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
+.sub-pop .sp-row i { font-style: normal; font-size: 14px; width: 14px; }
+.sub-pop .sp-row.on i { color: var(--win); } .sub-pop .sp-row.off i { color: var(--red-2); }
+.sub-pop .sp-row img { width: 34px; height: 42px; object-fit: cover; object-position: top; background: rgba(255, 255, 255, 0.08); }
+.sub-pop .sp-row span { display: flex; flex-direction: column; min-width: 0; line-height: 1.05; }
+.sub-pop .sp-row b { font-family: var(--font-display); font-weight: 800; font-size: 18px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-pop .sp-row small { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--muted); }
+.sub-pop .sp-row.off { opacity: 0.75; padding-bottom: 7px; }
+
+/* the suggestion: small, top right under the pause button; held open it shows both players and the confirm */
+.hud .sub-suggest { position: absolute; right: calc(14px + var(--safe-r)); top: calc(64px + var(--safe-t)); width: 236px; display: flex; flex-direction: column; background: var(--plate-solid); border-left: 5px solid var(--win); pointer-events: auto; cursor: pointer; z-index: 4; opacity: 0; transform: translateX(30px); visibility: hidden; transition: opacity 0.25s, transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2), width 0.25s ease, visibility 0s 0.3s; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45); }
+.hud .sub-suggest.show { opacity: 1; transform: none; visibility: visible; transition: opacity 0.25s, transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2), width 0.25s ease; }
+.hud .sub-suggest.open { width: 300px; }
+.sub-suggest .ss-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px 2px; }
+.sub-suggest .ss-top b { font-family: var(--font-display); font-weight: 900; font-size: 17px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--win); white-space: nowrap; }
+.sub-suggest .ss-hint { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.sub-suggest .ss-line { display: flex; align-items: center; gap: 8px; padding: 2px 10px 7px; font-family: var(--font-display); font-weight: 800; font-size: 17px; text-transform: uppercase; white-space: nowrap; }
+.sub-suggest .ss-line .off { color: var(--red-2); overflow: hidden; text-overflow: ellipsis; }
+.sub-suggest .ss-line .on { color: var(--win); overflow: hidden; text-overflow: ellipsis; }
+.sub-suggest .ss-line .ss-energy { flex: 0 0 34px; }
+.sub-suggest .ss-open { display: none; flex-direction: column; gap: 8px; padding: 4px 10px 10px; }
+.sub-suggest.open .ss-open { display: flex; } .sub-suggest.open .ss-line { display: none; }
+.sub-suggest .ss-cards { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.sub-suggest .ss-c { position: relative; }
+.sub-suggest .ss-c .fcard { --w: 76px; }
+.sub-suggest .ss-c .ss-energy { position: absolute; left: 12%; right: 12%; bottom: -6px; }
+.sub-suggest .ss-c.off::before { content: 'OFF'; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); z-index: 2; padding: 0 6px; background: var(--red); font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: 0.08em; }
+.sub-suggest .ss-c.on::before { content: 'ON'; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); z-index: 2; padding: 0 6px; background: var(--win); color: #04210f; font-family: var(--font-display); font-weight: 900; font-size: 13px; letter-spacing: 0.08em; }
+.sub-suggest .ss-arrow { width: 26px; height: 26px; border-top: 4px solid #fff; border-right: 4px solid #fff; transform: rotate(45deg); opacity: 0.7; margin-left: -8px; }
+.sub-suggest .ss-confirm { display: flex; flex-direction: column; align-items: stretch; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; text-align: center; color: var(--win); }
+.sub-suggest .ss-confirm .btn { min-height: 34px; font-size: 17px; }
+.sub-suggest.open .ss-hint { visibility: hidden; }
+.sub-suggest .ss-timer { height: 4px; background: rgba(255, 255, 255, 0.1); }
+.sub-suggest .ss-timer i { display: block; height: 100%; width: 100%; background: var(--win); }
+.sub-suggest.made { border-left-color: var(--gold); } .sub-suggest.made .ss-top b { color: var(--gold); } .sub-suggest.made .ss-timer { visibility: hidden; }
+.hud.replaying .sub-suggest, .hud.celebrating .sub-suggest, .hud.replaying .sub-pop { display: none; }
+/* an energy bar: green, amber under 60%, red under 40% */
+.ss-energy { display: block; height: 5px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.ss-energy em { display: block; height: 100%; background: var(--win); }
+.ss-energy em.mid { background: var(--gold); } .ss-energy em.low { background: var(--red); }
+@media (max-height: 520px) {
+  .hud .sub-pop { top: calc(46px + var(--safe-t)); width: 210px; } .sub-pop .sp-head b { font-size: 16px; } .sub-pop .sp-row b { font-size: 15px; } .sub-pop .sp-row img { width: 26px; height: 32px; }
+  .hud .sub-suggest { top: calc(44px + var(--safe-t)); width: 210px; } .hud .sub-suggest.open { width: 260px; }
+  .sub-suggest .ss-c .fcard { --w: 58px; } .sub-suggest .ss-top b, .sub-suggest .ss-line { font-size: 14px; }
+}

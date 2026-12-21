@@ -212,14 +212,8 @@ export class MatchView {
     this.weather = new WeatherFx(surf.weather, low);
     if (this.weather.object) this.scene.add(this.weather.object);
     setHumanoidQuality(stage.quality === 'high'); setPlayerModelsLow(low);
-    const gkKit = [keeperKit(h.kit, a.kit), keeperKit(a.kit, h.kit)];
-    for (const t of match.teams) for (const ag of t.agents) {
-      const kit = ag.isGK ? gkKit[t.index] : t.setup.kit;
-      const hum = new Humanoid(ag.card, kit, ag.isGK ? `${t.setup.kitKey}:gk` : t.setup.kitKey, ag.isGK);
-      hum.setShadowsReal(!!shadows, shadows === 'light');
-      this.scene.add(hum.root);
-      this.humanoids.set(ag, hum);
-    }
+    this.gkKit = [keeperKit(h.kit, a.kit), keeperKit(a.kit, h.kit)]; this.shadowMode = shadows;
+    for (const t of match.teams) for (const ag of t.agents) this.addFigure(ag);
     this.ball = makeBallMesh(match.ball.radius);
     if (surf.weather === 'snow') (this.ball.material as THREE.MeshStandardMaterial).color.set(0xff8a3d); // orange ball in the snow
     this.scene.add(this.ball);
@@ -325,7 +319,7 @@ export class MatchView {
 
   /** The device is struggling: back to blob shadows (for the rest of the session). */
   private dropShadows() {
-    this.stage.lightShadows = false; this.sun.castShadow = false;
+    this.stage.lightShadows = false; this.sun.castShadow = false; this.shadowMode = false;
     for (const h of this.humanoids.values()) h.setShadowsReal(false);
   }
 
@@ -618,6 +612,19 @@ export class MatchView {
     (this.reticle.material as THREE.MeshBasicMaterial).opacity = this.reticleAlpha * 0.85; this.reticle.visible = this.reticleAlpha > 0.02;
   }
 
+  private gkKit!: Array<ReturnType<typeof keeperKit>>; private shadowMode: boolean | 'light' = false;
+  private addFigure(ag: Agent) {
+    const t = this.match.teams[ag.team]; const kit = ag.isGK ? this.gkKit[t.index] : t.setup.kit;
+    const hum = new Humanoid(ag.card, kit, ag.isGK ? `${t.setup.kitKey}:gk` : t.setup.kitKey, ag.isGK);
+    hum.setShadowsReal(!!this.shadowMode, this.shadowMode === 'light');
+    this.scene.add(hum.root); this.humanoids.set(ag, hum); return hum;
+  }
+  /** A substitution: the player in this place is someone else now (his own body, head and shirt name and number). */
+  refreshFigure(ag: Agent) {
+    const old = this.humanoids.get(ag); if (!old) return;
+    const hum = this.addFigure(ag); hum.root.position.copy(old.root.position); hum.root.rotation.copy(old.root.rotation); hum.root.visible = old.root.visible;
+    this.scene.remove(old.root); // (its geometry and materials are shared with the other players: nothing to free)
+  }
   dispose() {
     this.stage.onStruggle = null;
     this.scene.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry?.dispose(); } });

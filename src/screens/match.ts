@@ -3,10 +3,10 @@ import type { MatchScript, PlayerCard } from '@shared/types';
 import { matchWon } from '@shared/pickone';
 import { app } from '../main';
 import { state, isTouchDevice } from '../app/state';
-import { rounds, money } from '../app/platform';
+import { rounds, money, club } from '../app/platform';
 import { showResults } from '../ui/results';
 import { audio } from '../app/audio';
-import { el, button, inkOn, teamBlock, controllerHint, freeKickHint, cornerHint, throwHint, keeperHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
+import { el, button, inkOn, teamBlock, futCard, controllerHint, freeKickHint, cornerHint, throwHint, keeperHint, cycleToggle, CONTROL_OPTIONS, keyboardDiagram, tacticsPanel } from '../ui/components';
 import { teamTactics } from '../game/tactics';
 import { CAM_STYLES } from '../render/camera';
 import { crestSvg } from '../ui/crest';
@@ -15,11 +15,13 @@ import { Match } from '../game/match';
 import { PITCH_11, PITCH_FUTSAL } from '../game/pitch';
 import { MatchView } from '../render/matchView';
 import { TouchControls } from '../input/touch';
-import { futsalFive } from '../game/lineup';
+import { futsalFive, benchOf } from '../game/lineup';
+import { lineupEditor } from '../ui/lineup';
+import type { Agent } from '../game/player';
 import { input } from '../input/input';
-import { TEAM_BY_ID, rosterOf, startingXI, type Team, type Kit } from '@shared/teams';
+import { TEAM_BY_ID, rosterOf, startingXI, playerById, type Team, type Kit } from '@shared/teams';
 import { CLOCK_MINUTES } from '@shared/script';
-import { pickKits, type MatchParams } from './setup';
+import { pickKits, sheet, type MatchParams } from './setup';
 import { focus } from '../ui/focus';
 import { Minimap } from '../ui/minimap';
 import { CommentaryDirector } from '../commentary/director';
@@ -54,11 +56,15 @@ export class MatchScreen implements Screen {
     const home: Team = TEAM_BY_ID[p.homeTeamId ?? 'lon-royals'], away: Team = TEAM_BY_ID[p.awayTeamId ?? 'mad-blancos'];
     const [hk, ak] = p.homeKit && p.awayKit ? [p.homeKit, p.awayKit] : pickKits(home, away);
     const hxi = p.homeSquad ?? startingXI(rosterOf(home.id)), axi = p.awaySquad ?? startingXI(rosterOf(away.id));
+    const hPlayers = futsal && !p.homeOrdered ? futsalFive(hxi) : hxi, aPlayers = futsal ? futsalFive(axi) : axi;
+    // the substitutes: the rest of the squad (Ultimate Team: the cards in your club that aren't in the XI; the rival
+    // Ultimate Team has no bench)
+    const hBench = p.mode === 'fut' ? clubBench(hPlayers) : benchOf(home.id, hPlayers), aBench = p.mode === 'fut' ? [] : benchOf(away.id, aPlayers);
     const match = new Match({
       pitch: futsal ? PITCH_FUTSAL : PITCH_11, mode: p.mode as any, humanTeam: 0, script, surface: p.surface ?? (futsal ? 'court' : 'dry'), durationSec: script.durationSec, clockMinutes: CLOCK_MINUTES[p.mode as 'kickoff' | 'futsal' | 'fut'],
       teams: [
-        { team: home, players: futsal && !p.homeOrdered ? futsalFive(hxi) : hxi, ordered: !!p.homeOrdered, kit: hk as Kit, kitKey: `${home.id}:${hk === home.home ? 'h' : 'a'}`, name: p.clubName ?? home.name, short: p.clubName ? p.clubName.slice(0, 3).toUpperCase() : home.short, tactics: state.tacticsFor(futsal) },
-        { team: away, players: futsal ? futsalFive(axi) : axi, kit: ak as Kit, kitKey: `${away.id}:${ak === away.home ? 'h' : 'a'}`, name: p.mode === 'fut' ? 'Rival UT' : away.name, short: p.mode === 'fut' ? 'RIV' : away.short, tactics: teamTactics(away.id, away.rating, futsal) },
+        { team: home, players: hPlayers, bench: hBench, ordered: !!p.homeOrdered, kit: hk as Kit, kitKey: `${home.id}:${hk === home.home ? 'h' : 'a'}`, name: p.clubName ?? home.name, short: p.clubName ? p.clubName.slice(0, 3).toUpperCase() : home.short, tactics: state.tacticsFor(futsal) },
+        { team: away, players: aPlayers, bench: aBench, kit: ak as Kit, kitKey: `${away.id}:${ak === away.home ? 'h' : 'a'}`, name: p.mode === 'fut' ? 'Rival UT' : away.name, short: p.mode === 'fut' ? 'RIV' : away.short, tactics: teamTactics(away.id, away.rating, futsal) },
       ],
     });
     this.match = match; this.kits = [hk as Kit, ak as Kit];
@@ -76,7 +82,7 @@ export class MatchScreen implements Screen {
       <div class="stake-tag"><span>Stake<b>${money(p.round.stake)}</b></span><span>Win pays<b>${money(p.round.toWin)}</b></span></div>
       <div class="scoreboard">${teamBlock(home, hk, match.teams[0].setup.short, 'home')}<div class="sb-score"><span class="h">0</span><i></i><span class="a">0</span></div>${teamBlock(away, ak, match.teams[1].setup.short, 'away')}<div class="sb-clock"><span class="clock">00:00</span><span class="added"></span></div></div>
       <div class="shootout-tally"><div class="row h"><span>${match.teams[0].setup.short}</span><i></i></div><div class="row a"><span>${match.teams[1].setup.short}</span><i></i></div></div>
-      <div class="plate"></div>
+      <div class="plate"></div><div class="sub-pop"></div><div class="sub-suggest"></div>
       <div class="banner"></div><div class="card-pop"><i></i><div><b></b><small></small></div></div><div class="toast"></div><div class="power"><i></i></div>
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
       <div class="fk-panel"><b>FREE KICK</b><div class="fk-curl"><i></i></div><div class="fk-curl-label">Curl</div><div class="pen-timing"><span class="green"></span><i></i></div></div>
@@ -141,6 +147,7 @@ export class MatchScreen implements Screen {
         case 'halftime': this.showPlate(match.extraTime ? 'End of 90 minutes' : 'Half time', 2.8); audio.whistle(true); break;
         case 'overtime': this.showBanner(e.size === 3 ? 'SUDDEN DEATH · 3 v 3' : e.size === 2 ? 'SUDDEN DEATH · 2 v 2' : 'SUDDEN DEATH · 1 v 1', 2.2); audio.whistle(e.size === 3); break;
         case 'fulltime': this.showPlate('Full time', 2.8); audio.whistle(true); this.onFullTime(); break;
+        case 'sub': this.view.refreshFigure(e.agent); this.showSub(e.team, e.off, e.on); if (this.sugg && this.sugg.agent === e.agent) this.hideSuggestion(); break;
         case 'kick': if (e.agent.isHuman || Math.random() < 0.5) audio.kick(e.kind === 'shoot' ? 0.9 : 0.4); break;
         case 'tackle': if (e.success) audio.kick(0.3); break;
         case 'out': this.showToast(e.kind === 'throw' ? (futsal ? 'Kick-in' : 'Throw-in') : e.kind === 'corner' ? 'Corner' : 'Goal kick'); break;
@@ -148,7 +155,7 @@ export class MatchScreen implements Screen {
     });
     // the commentary: loaded alongside the match (the bank, and the names of everyone on the pitch); it picks up
     // with the welcome if it's ready in time for the kick-off, and from the run of play if not
-    CommentaryVoices.load(match.agents.map((a) => a.card.teamId)).then((v) => {
+    CommentaryVoices.load([...match.agents.map((a) => a.card.teamId), ...match.teams.flatMap((t) => t.bench.map((c) => c.teamId))]).then((v) => {
       if (!v || this.gone) return;
       this.voices = v; v.enabled = state.settings.commentary; this.commentary = new CommentaryDirector(match, v, v);
       const named = p.mode !== 'fut' && !home.national && !away.national; // (the booth has the clubs' names recorded, not the national sides')
@@ -180,7 +187,8 @@ export class MatchScreen implements Screen {
     const celeb = m.phase === 'goal' && !!m.celebration && !this.paused;
     if (celeb !== this.hud.classList.contains('celebrating')) { this.hud.classList.toggle('celebrating', celeb); if (celeb) this.updateSkipHint(); }
     if (celeb && (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed)) m.skipCelebration();
-    if (!this.paused) { m.update(dt, input); this.commentary?.update(dt); }
+    const play = this.suggestionInput(dt);
+    if (!this.paused) { m.update(dt, play); this.commentary?.update(dt); }
     this.view.frame(dt, time);
     // what the scoreline stands for right now, told to the platform whenever it changes (your side ahead: the round
     // would pay; level or behind: it would not). A finished shootout decides a level game.
@@ -288,6 +296,133 @@ export class MatchScreen implements Screen {
   }
   private showToast(text: string) { this.toast.textContent = text; this.toast.classList.add('show'); this.toastTimer = 1.8; }
 
+  /* ------------------------------ substitutions ------------------------------ */
+  private subTimer = 0;
+  /** A substitution made (either side): the board, in the side's colours, with who goes off and who comes on. */
+  private showSub(team: number, off: PlayerCard, on: PlayerCard) {
+    const t = this.match.teams[team]; const kit = this.kits[team]; const pop = this.hud.querySelector('.sub-pop') as HTMLElement;
+    pop.setAttribute('style', `--t1:${kit.primary};--tink:${inkOn(kit.primary)}`);
+    pop.innerHTML = `<div class="sp-head">${crestSvg(t.setup.team, 26)}<b>Substitution</b><span>${t.setup.short}</span></div>
+      <div class="sp-row on"><i>▲</i><img alt=""/><span><b>${on.name}</b><small>${on.position} · ${on.rating}</small></span></div>
+      <div class="sp-row off"><i>▼</i><img alt=""/><span><b>${off.name}</b><small>${off.position} · ${off.rating}</small></span></div>`;
+    const imgs = pop.querySelectorAll('img'); portraitInto(imgs[0] as HTMLImageElement, on, kit, `hud:${team}`); portraitInto(imgs[1] as HTMLImageElement, off, kit, `hud:${team}`);
+    pop.classList.remove('show'); void pop.offsetWidth; pop.classList.add('show'); this.subTimer = 4.2;
+    this.showToast(`${on.shortName} on · ${off.shortName} off`);
+  }
+
+  /** Suggested substitution (your side): a small card that comes up by itself when someone's legs have gone, with who
+   *  it would bring on. Hold the view button to open it and press confirm while it's open to make the sub; leave it,
+   *  and it goes away when its timer runs out, open or not. */
+  private sugg: { agent: Agent; card: PlayerCard; t: number; tapOpen: boolean; made: number } | null = null;
+  private declined = new Map<Agent, number>(); private nextSugg = 0;
+  static readonly SUGG_SECS = 9;
+  private hideSuggestion() { const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement; el2.classList.remove('show', 'open', 'made'); this.sugg = null; }
+  private suggLast = 0;
+  private suggestionInput(_dt: number): typeof input {
+    // (the timer runs on the clock on the wall, not the game's frame time: a slow frame doesn't stretch it, and a pause
+    // or a hitch longer than half a second doesn't count)
+    const now = performance.now(); const dt = Math.min(0.5, Math.max(0, (now - (this.suggLast || now)) / 1000)); this.suggLast = now;
+    const m = this.match; const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement; const perMin = 1 / m.opts.clockMinutes;
+    if (this.subTimer > 0) { this.subTimer -= dt; if (this.subTimer <= 0) this.hud.querySelector('.sub-pop')!.classList.remove('show'); }
+    if (this.paused || this.ended || m.humanTeam === null || this.view.replaying) return input;
+    const t = m.teams[m.humanTeam];
+    if (!this.sugg) {
+      // (not while you're on the ball going forward: when it's dead, or they have it)
+      if (m.frac < this.nextSugg || (m.phase === 'play' && m.possessionTeam === m.humanTeam && !!m.ball.owner)) return input;
+      const skip = new Set<Agent>(); for (const [a, until] of this.declined) if (m.frac < until) skip.add(a);
+      const s = m.suggestSub(m.humanTeam, skip);
+      if (!s) { this.nextSugg = m.frac + 0.5 * perMin; return input; }
+      this.sugg = { agent: s.agent, card: s.card, t: MatchScreen.SUGG_SECS, tapOpen: false, made: 0 }; this.nextSugg = m.frac + 3 * perMin;
+      this.paintSuggestion(); el2.classList.add('show'); audio.ui();
+    }
+    const g = this.sugg!;
+    if (g.made > 0) { g.made -= dt; if (g.made <= 0) this.hideSuggestion(); return input; }
+    // (gone from the pitch, or already being changed: nothing to suggest)
+    if (!t.agents.includes(g.agent) || t.pendingSubs.some((p) => p.agent === g.agent) || !t.bench.some((c) => c.id === g.card.id)) { this.hideSuggestion(); return input; }
+    g.t -= dt;
+    if (g.t <= 0) { this.declined.set(g.agent, m.frac + 10 * perMin); this.hideSuggestion(); return input; }
+    (el2.querySelector('.ss-timer i') as HTMLElement).style.width = `${(g.t / MatchScreen.SUGG_SECS) * 100}%`;
+    const held = input.finesse.down; const open = held || g.tapOpen;
+    if (open !== el2.classList.contains('open')) el2.classList.toggle('open', open);
+    if (!held) return input;
+    // held open: the confirm button makes the sub (and isn't a pass this frame)
+    if (input.pass.justPressed) this.confirmSuggestion();
+    const masked = Object.create(input) as typeof input; masked.pass = NO_BUTTON as typeof input.pass; return masked;
+  }
+  private confirmSuggestion() {
+    const g = this.sugg; if (!g || g.made > 0) return; const m = this.match;
+    const err = m.requestSub(m.humanTeam!, g.agent, g.card); const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement;
+    if (err) { this.showToast(err); this.hideSuggestion(); return; }
+    g.made = 1.4; el2.classList.add('made'); el2.classList.remove('open'); audio.ui();
+    (el2.querySelector('.ss-hint') as HTMLElement).textContent = 'Sub on its way';
+  }
+  private paintSuggestion() {
+    const g = this.sugg!; const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement; const m = this.match; const kit = this.kits[m.humanTeam!];
+    const l = input.buttonLabels(); const src = input.lastSource;
+    const hold = src === 'gamepad' ? `Hold ${l.finesse} to view` : src === 'touch' ? 'Tap to view' : 'Hold O to view';
+    const confirm = src === 'gamepad' ? `${l.finesse} + ${l.pass} make the sub` : src === 'touch' ? 'Tap Make sub' : 'O + K make the sub';
+    const energy = (e: number) => `<i class="ss-energy"><em style="width:${Math.round(e * 100)}%" class="${e < 0.4 ? 'low' : e < 0.6 ? 'mid' : ''}"></em></i>`;
+    el2.innerHTML = `<div class="ss-top"><b>Suggested sub</b><span class="ss-hint">${hold}</span></div>
+      <div class="ss-line"><span class="off">▼ ${g.agent.card.shortName}</span>${energy(g.agent.energy)}<span class="on">▲ ${g.card.shortName}</span></div>
+      <div class="ss-open"><div class="ss-cards"><div class="ss-c off"></div><div class="ss-arrow"></div><div class="ss-c on"></div></div><div class="ss-confirm"><span>${confirm}</span></div></div>
+      <div class="ss-timer"><i></i></div>`;
+    const off = futCard(g.agent.card, { size: 'sm', stats: false, kit, kitKey: `hud:${m.humanTeam}` }); off.insertAdjacentHTML('beforeend', energy(g.agent.energy));
+    const on = futCard(g.card, { size: 'sm', stats: false, kit, kitKey: `hud:${m.humanTeam}` }); on.insertAdjacentHTML('beforeend', energy(1));
+    el2.querySelector('.ss-c.off')!.appendChild(off); el2.querySelector('.ss-c.on')!.appendChild(on);
+    const make = button('Make sub', 'primary small', () => this.confirmSuggestion()); el2.querySelector('.ss-confirm')!.appendChild(make);
+    el2.onclick = (e) => { if ((e.target as HTMLElement).closest('.btn')) return; if (this.sugg) { this.sugg.tapOpen = !this.sugg.tapOpen; el2.classList.toggle('open', this.sugg.tapOpen); } };
+  }
+
+  /** The pause menu's team page: your side on the pitch as it's playing (each player's card in his place, with his
+   *  energy), the bench under it; swap two players to change places, or a bench player onto one on the pitch to
+   *  bring him on. With the formation and instructions alongside. */
+  private openTeamPage(pauseCard: HTMLElement) {
+    const m = this.match; const ti = m.humanTeam ?? 0; const t = m.teams[ti]; const futsal = m.pitch.futsal; const kit = this.kits[ti];
+    const body = el('div', 'manage in-match'); const head = el('div', 'manage-head'); const pend = el('div', 'sub-pending');
+    const paint = () => {
+      const left = t.maxSubs === Infinity ? 'Rolling subs' : `${t.subsLeft()} of ${t.maxSubs} subs left`;
+      head.innerHTML = `${crestSvg(t.setup.team, 40)}<div><b>${t.setup.name}</b><span>${left}</span></div>`;
+      pend.innerHTML = '';
+      for (const p of t.pendingSubs) {
+        const row = el('div', 'sp-pend', `<span class="on">▲ ${p.card.shortName}</span><span class="off">▼ ${p.agent.card.shortName}</span>`);
+        row.appendChild(button('Cancel', 'small ghost', () => { m.cancelSub(ti, p.agent); paint(); editor.render(); })); pend.appendChild(row);
+      }
+      if (t.pendingSubs.length) pend.insertAdjacentHTML('afterbegin', '<div class="small muted">Made at the next stoppage, or once he is away from the ball.</div>');
+      if (!futsal && t.off.length) pend.insertAdjacentHTML('beforeend', `<div class="small muted">Taken off: ${t.off.map((c) => c.shortName).join(', ')}</div>`);
+    };
+    const energyBar = (e: number) => `<i class="ss-energy lu-e"><em style="width:${Math.round(e * 100)}%" class="${e < 0.4 ? 'low' : e < 0.6 ? 'mid' : ''}"></em></i>`;
+    const editor = lineupEditor({
+      futsal, formation: () => t.tactics.formation, kit, kitKey: `hud:${ti}`,
+      slots: () => t.agents.map((a) => ({ role: a.role, x: a.home.x, z: a.home.z })),
+      get: () => t.agents.map((a) => a.card), set: () => {},
+      bench: () => t.bench.slice().sort((x, y) => y.rating - x.rating),
+      onSwap: (a, b) => {
+        const slot = a.kind === 'slot' ? a : b.kind === 'slot' ? b : null; const sub = a.kind === 'sub' ? a : b.kind === 'sub' ? b : null;
+        if (a.kind === 'slot' && b.kind === 'slot') return m.swapPositions(ti, t.agents[a.i], t.agents[b.i]);
+        if (slot && sub) { const card = t.bench.find((c) => c.id === sub.id); return card ? m.requestSub(ti, t.agents[slot.i], card) : 'Not on the bench.'; }
+        return null;
+      },
+      decorate: (cardEl, c, at) => {
+        if (at.kind === 'slot') {
+          const ag = t.agents[at.i]; cardEl.insertAdjacentHTML('beforeend', energyBar(ag.energy));
+          const p = t.pendingSubs.find((x) => x.agent === ag); if (p) { cardEl.classList.add('going-off'); cardEl.insertAdjacentHTML('beforeend', `<span class="lu-tag on">▲ ${p.card.shortName}</span>`); }
+        } else {
+          const e = t.benchEnergy.get(c.id); if (e !== undefined) cardEl.insertAdjacentHTML('beforeend', energyBar(e));
+          if (t.pendingSubs.some((x) => x.card.id === c.id)) { cardEl.classList.add('coming-on'); cardEl.insertAdjacentHTML('beforeend', '<span class="lu-tag on">Coming on</span>'); }
+        }
+      },
+      onChange: () => paint(),
+    });
+    const side = el('div', 'manage-side'); paint();
+    side.append(head, pend, el('div', 'label bar', 'Tactics'), tacticsPanel(futsal, () => t.tactics, (tt) => { m.setTactics(ti, tt); state.saveTactics(futsal, tt); if (tt.formation) editor.render(); }, false, true));
+    body.append(editor.el, side);
+    const close = sheet(this.root, futsal ? 'Team · rolling subs' : 'Team · substitutions', body, () => {
+      editor.dispose(); focus.setRoot(pauseCard); focus.onBack = () => this.togglePause();
+      const b = Array.from(pauseCard.querySelectorAll('.btn')).find((x) => x.textContent?.startsWith('Substitutions')); if (b) b.innerHTML = `Substitutions · Tactics <small>${t.maxSubs === Infinity ? 'rolling' : `${t.subsLeft()} left`}</small>`;
+    }, 'xl');
+    focus.onBack = () => { if (!editor.cancel()) close(); };
+  }
+
   private togglePause() {
     if (this.ended) return;
     this.paused = !this.paused; this.match.setPaused(this.paused); input.menuMode = this.paused;
@@ -306,13 +441,9 @@ export class MatchScreen implements Screen {
     opts.appendChild(cycleToggle('Player switching', CONTROL_OPTIONS.switching, () => state.settings.controls.switching, (v) => { state.saveSettings({ controls: { ...state.settings.controls, switching: v } }); this.match.controls = { ...state.settings.controls }; }));
     opts.appendChild(cycleToggle('Commentary', [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }], () => (state.settings.commentary ? 'on' : 'off'), (v) => { state.saveSettings({ commentary: v === 'on' }); if (this.voices) this.voices.enabled = v === 'on'; }));
     card.appendChild(opts);
-    // tactics: a page of their own (formation and instructions), applied the moment they change
-    card.appendChild(button('Tactics', '', () => {
-      card.innerHTML = `<h2>Tactics</h2>`;
-      card.appendChild(tacticsPanel(futsal, () => this.match.teams[0].tactics, (t) => { this.match.setTactics(0, t); state.saveTactics(futsal, t); }, true));
-      const back = button('Back', 'primary', () => { this.togglePause(); this.togglePause(); }); card.appendChild(back);
-      focus.setRoot(card); focus.onBack = () => { this.togglePause(); this.togglePause(); };
-    }));
+    // your side: line-up, substitutions and tactics on one page (the pitch, the bench, the instructions)
+    const t0 = this.match.teams[0]; const left = t0.maxSubs === Infinity ? 'rolling' : `${t0.subsLeft()} left`;
+    card.appendChild(button(`Substitutions · Tactics <small>${left}</small>`, '', () => this.openTeamPage(card)));
     card.appendChild(button('Settle & leave', 'danger', () => { this.togglePause(); this.onFullTime(true); }));
     if (!isTouchDevice()) card.appendChild(keyboardDiagram(true)); // (the keyboard layout, under the buttons)
     modal.appendChild(card); this.root.appendChild(modal);
@@ -343,4 +474,12 @@ export class MatchScreen implements Screen {
   }
 
   unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
+}
+
+/** A button that's never pressed (stands in for one the HUD has taken this frame). */
+const NO_BUTTON = { down: false, justPressed: false, justReleased: false };
+/** Ultimate Team: the cards you own that aren't in the XI. */
+function clubBench(xi: PlayerCard[]): PlayerCard[] {
+  const inXI = new Set(xi.map((c) => c.id)); let ids: string[] = []; try { ids = club().club.cards; } catch { /* (no club) */ }
+  return ids.filter((id) => !inXI.has(id)).map((id) => playerById(id)).filter((c): c is PlayerCard => !!c).sort((a, b) => b.rating - a.rating);
 }
