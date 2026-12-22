@@ -126,13 +126,17 @@ kbd { display: inline-block; padding: 1px 6px; background: rgba(255, 255, 255, 0
 .toggle.off .state { background: rgba(255, 255, 255, 0.16); color: var(--muted); }
 
 /* ---------- the stake bar: amount, what it pays, the start button ---------- */
-.stakebar { display: flex; align-items: stretch; gap: 0; background: var(--plate); border-top: 3px solid var(--red); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); flex: 0 0 auto; }
-.stakebar > .sb-block { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 9px 18px; border-right: 1px solid var(--line); min-width: 0; }
+.stakebar { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; background: var(--plate); border-top: 3px solid var(--red); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); flex: 0 0 auto; }
+.stakebar .sb-block { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 9px 18px; border-right: 1px solid var(--line); min-width: 0; }
+/* what it pays and the start button, kept together: on one line with the amounts when there's room, else a line of
+   their own below them (the price never squeezed to a sliver) */
+.stakebar .sb-right { display: flex; align-items: stretch; flex: 1 1 520px; min-width: 0; }
+.stakebar > .sb-block:has(.stakes) { flex: 1 1 auto; }
 .stakebar .stakes { display: flex; flex-wrap: wrap; gap: 4px; }
 .stake { height: 32px; min-width: 46px; padding: 0 10px; border: 0; background: rgba(255, 255, 255, 0.1); color: var(--text); font-family: var(--font-display); font-weight: 800; font-size: 18px; letter-spacing: 0.03em; }
 .stake:hover { background: rgba(255, 255, 255, 0.22); }
 .stake.active { background: var(--gold); color: #241800; }
-.stakebar .pays { flex: 1; }
+.stakebar .pays { flex: 1 1 auto; min-width: 0; }
 .pays-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: 0.04em; text-transform: uppercase; }
 .pays-main b { color: var(--gold); font-weight: 900; }
 .pays-main .to-win { font-weight: 900; font-size: 34px; line-height: 0.9; color: var(--gold); text-shadow: 0 0 18px rgba(255, 210, 63, 0.45); }
@@ -233,8 +237,9 @@ kbd { display: inline-block; padding: 1px 6px; background: rgba(255, 255, 255, 0
   .col { gap: 8px; }
   .chip { height: 28px; font-size: 14px; padding: 0 11px; }
   /* the stake bar on one line: the amounts scroll sideways, the price and the win side by side */
-  .stakebar > .sb-block { padding: 5px 10px; gap: 2px; }
-  .stakebar > .sb-block > .label { display: none; }
+  .stakebar { flex-wrap: nowrap; } .stakebar .sb-right { flex: 0 0 auto; }
+  .stakebar .sb-block { padding: 5px 10px; gap: 2px; }
+  .stakebar .sb-block > .label { display: none; }
   .stakebar > .sb-block:has(.stakes) { flex: 1 1 160px; min-width: 0; }
   .stakebar .stakes { flex-wrap: nowrap; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
   .stakebar .stakes::-webkit-scrollbar { display: none; }
@@ -256,7 +261,8 @@ kbd { display: inline-block; padding: 1px 6px; background: rgba(255, 255, 255, 0
 }
 @media (max-width: 760px) and (min-height: 521px) {
   .stakebar { flex-wrap: wrap; }
-  .stakebar > .sb-block { border-right: 0; }
+  .stakebar .sb-block { border-right: 0; }
+  .stakebar .sb-right { flex-wrap: wrap; flex-basis: 100%; }
   .stakebar .go { flex: 1 1 100%; } .stakebar .go .btn { width: 100%; clip-path: none; padding-left: 22px; }
 }
 

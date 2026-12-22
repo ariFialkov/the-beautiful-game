@@ -95,9 +95,12 @@ export function betPanel(o: { standing: () => Standing; startLabel?: string; ext
   if (o.extra?.length) { const x = el('div', 'sb-block sb-extra'); x.append(...o.extra); p.appendChild(x); }
   const amt = el('div', 'sb-block'); amt.appendChild(el('div', 'label', 'Your stake'));
   const stakesEl = el('div', 'stakes'); amt.appendChild(stakesEl); p.appendChild(amt);
-  const paysBlock = el('div', 'sb-block pays'); const pays = el('div', 'pays-line'); const err = el('div', 'error'); paysBlock.append(pays, err); p.appendChild(paysBlock);
+  // (what it pays and the start button go together: where the bar hasn't room for everything on one line, the two move
+  // down to a second line as one, rather than the price being squeezed to a sliver)
+  const right = el('div', 'sb-right'); p.appendChild(right);
+  const paysBlock = el('div', 'sb-block pays'); const pays = el('div', 'pays-line'); const err = el('div', 'error'); paysBlock.append(pays, err); right.appendChild(paysBlock);
   const goBlock = el('div', 'sb-block go');
-  const start = button(startLabel, 'primary big'); start.setAttribute('data-focus', 'default'); goBlock.appendChild(start); p.appendChild(goBlock);
+  const start = button(startLabel, 'primary big'); start.setAttribute('data-focus', 'default'); goBlock.appendChild(start); right.appendChild(goBlock);
   let busy = false;
   const render = () => {
     const amounts = rounds.amounts();

@@ -69,14 +69,16 @@
 @keyframes meter-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 210, 63, 0.9), inset 0 0 0 100px rgba(255, 210, 63, 0.35); } 100% { box-shadow: 0 0 0 26px rgba(255, 210, 63, 0), inset 0 0 0 100px rgba(255, 210, 63, 0); } }
 .fut-bottom { flex: 0 0 auto; display: flex; align-items: stretch; gap: 10px; }
 .fut-bottom .fut-tray { flex: 1 1 300px; min-width: 0; }
-.fut-bottom .stakebar { flex: 0 1 auto; min-width: 0; }
+.fut-bottom .stakebar { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; }
+.fut-bottom .stakebar .sb-right { flex: 0 1 auto; } /* (beside the pack tray: one line, as the widths below are set for) */
 .fut-bottom .stakebar .stakes { max-width: 300px; }
 .fut-bottom .stakebar .pays { max-width: 290px; }
 .fut-bottom .stakebar .pays .small { font-size: 11px; line-height: 1.25; }
 .fut-bottom .stakebar .go .btn { min-width: 170px; font-size: 26px; }
 .fut-bottom .stakebar .sb-block { padding: 7px 12px; }
 
-@media (max-width: 1080px) { .fut-bottom { flex-direction: column; gap: 8px; } .fut-bottom .stakebar .stakes, .fut-bottom .stakebar .pays { max-width: none; } }
+@media (max-width: 1080px) { .fut-bottom { flex-direction: column; gap: 8px; } .fut-bottom .stakebar .stakes, .fut-bottom .stakebar .pays { max-width: none; }
+  .fut-bottom .stakebar { flex-wrap: wrap; } .fut-bottom .stakebar .sb-right { flex: 1 1 520px; } }
 
 .fut-pitch { position: relative; flex: 1; min-height: 0; --cw: 72px; }
 .fut-pitch::before { content: ''; position: absolute; inset: 0; clip-path: polygon(15% 0, 85% 0, 100% 100%, 0 100%); background:
@@ -208,6 +210,7 @@
   .tray-label b { font-size: 30px; } .pack-art { --pw: 42px; } .pack-store { width: 46px; height: 58px; } .pack-store b { font-size: 24px; }
   .tray-row { padding: 6px 12px; }
   .fut-bottom { flex-direction: column; gap: 8px; } .fut-bottom .stakebar .stakes, .fut-bottom .stakebar .pays { max-width: none; }
+  .fut-bottom .stakebar { flex-wrap: nowrap; } .fut-bottom .stakebar .sb-right { flex: 0 0 auto; }
   .po-foot { min-height: 70px; } .po-note { font-size: 12px; } .po-dest { font-size: 10px; top: calc(100% + 3px); padding: 1px 6px; } .po-dest b { font-size: 13px; }
   .pack-open { padding: 8px 10px calc(8px + var(--safe-b)); }
 }
