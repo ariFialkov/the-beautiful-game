@@ -1,3 +1,5 @@
+import { audio } from './audio';
+
 export type ScreenName = 'home' | 'kickoff' | 'futsal' | 'fut' | 'freekick' | 'match' | 'settings' | 'admin';
 export interface Screen { mount(root: HTMLElement, params?: Record<string, unknown>): void; unmount(): void; }
 
@@ -12,7 +14,7 @@ export class Router {
   go(name: ScreenName, params?: Record<string, unknown>, replace = false) {
     const f = this.screens.get(name);
     if (!f) throw new Error(`no screen ${name}`);
-    if (this.current) { this.current.screen.unmount(); if (!replace) this.history.push(this.current.name); }
+    if (this.current) { this.current.screen.unmount(); if (!replace) this.history.push(this.current.name); audio.ui('whoosh'); }
     this.root.innerHTML = '';
     const screen = f();
     this.current = { name, screen };

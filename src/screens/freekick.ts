@@ -61,7 +61,7 @@ export class FreeKickScreen implements Screen {
     const list = el('div', 'fk-list col'); const filters = el('div', 'league-tabs fk-filters'); const grid = el('div', 'fk-cards');
     const hero = el('div', 'fk-hero');
     let filter = 'top'; // 'top', or a team id
-    const choose = (c: PlayerCard) => { state.fkPlayerId = c.id; state.saveTeams(); audio.ui(); renderGrid(); renderHero(); this.refreshBet(); this.updateShowcase(); };
+    const choose = (c: PlayerCard) => { state.fkPlayerId = c.id; state.saveTeams(); audio.ui('select'); renderGrid(); renderHero(); this.refreshBet(); this.updateShowcase(); };
     const renderFilters = () => {
       filters.innerHTML = '';
       const chip = (id: string, html: string, title = '') => { const b = el('button', `chip${filter === id ? ' active' : ''}${id === 'top' ? '' : ' crest-chip'}`, html); b.setAttribute('data-focus', ''); if (title) b.title = title; b.addEventListener('click', () => { filter = id; renderFilters(); renderGrid(); }); filters.appendChild(b); };
@@ -88,7 +88,7 @@ export class FreeKickScreen implements Screen {
         <div class="fk-rival"><span class="label">Rival</span></div>
         <p class="small fk-how">You shoot first, their taker answers. Score when they miss and the duel is yours; both score or both miss and it goes again.</p>`;
       const rv = hero.querySelector('.fk-rival')!;
-      const step = (d: number) => { const ids = ALL_TEAMS.map((x) => x.id).filter((id) => id !== c.teamId); const i = ids.indexOf(this.rival()); state.awayTeamId = ids[(i + d + ids.length) % ids.length]; state.saveTeams(); audio.ui(); renderHero(); this.refreshBet(); };
+      const step = (d: number) => { const ids = ALL_TEAMS.map((x) => x.id).filter((id) => id !== c.teamId); const i = ids.indexOf(this.rival()); state.awayTeamId = ids[(i + d + ids.length) % ids.length]; state.saveTeams(); audio.ui('card'); renderHero(); this.refreshBet(); };
       const prev = el('button', 'arrow prev'); prev.setAttribute('data-focus', ''); prev.addEventListener('click', () => step(-1));
       const next = el('button', 'arrow next'); next.setAttribute('data-focus', ''); next.addEventListener('click', () => step(1));
       const tag = el('div', 'fk-rival-team', `${crestSvg(r, 30)}<span>${r.name}</span><b>${r.rating}</b>`); tag.setAttribute('style', teamVars(r));
@@ -173,7 +173,7 @@ export class FreeKickScreen implements Screen {
         case 'goal': this.crowd?.shot('goal', e.who === 'player' ? 1 : 0.32, 0, { distant: e.who !== 'player', minGap: 0 }); if (e.who === 'player') this.crowd?.shot('cheer', 0.5, 2, { minGap: 0 });
           showBanner(e.who === 'player' ? 'GOAL!<small>Top class</small>' : 'THEY SCORE<small>Rival levels it</small>', 2); audio.goal(); if (e.who === 'player' && state.settings.vibration && navigator.vibrate) navigator.vibrate(100); break;
         case 'miss': if (e.who === 'player') this.crowd?.shot(e.how === 'post' || e.how === 'bar' ? 'huuu' : 'ooh', 0.95); else this.crowd?.shot('applause', 0.6, 0.4);
-          showBanner(e.who === 'player' ? 'MISS<small>' + e.how + '</small>' : 'RIVAL MISSES<small>' + e.how + '</small>', 2); if (e.how === 'post' || e.how === 'bar') audio.post(); else if (e.how === 'saved') { audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0), 1500); } break;
+          showBanner(e.who === 'player' ? 'MISS<small>' + e.how + '</small>' : 'RIVAL MISSES<small>' + e.how + '</small>', 2); if (e.how === 'post' || e.how === 'bar') audio.post(); else if (e.how === 'saved') { audio.sfx('catch', { gain: 0.35 }); audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0), 1500); } break;
         case 'phase': {
           const c = this.crowd;
           if (c) {

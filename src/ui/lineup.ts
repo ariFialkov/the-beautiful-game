@@ -37,7 +37,7 @@ export function lineupEditor(o: {
   const swap = (a: Pick, b: Pick) => {
     if (o.onSwap) {
       if (a.kind === 'sub' && b.kind === 'sub') { sel = b; render(); return; }
-      const err = o.onSwap(a, b); sel = null; if (err) { flash = err; flashT = performance.now(); } else audio.ui();
+      const err = o.onSwap(a, b); sel = null; if (err) { flash = err; flashT = performance.now(); audio.ui('error'); } else audio.ui('card');
       render(); o.onChange?.(); return;
     }
     const xi = o.get().slice();
@@ -45,11 +45,11 @@ export function lineupEditor(o: {
     else if (a.kind === 'slot' && b.kind === 'sub') xi[a.i] = cardOf(b)!;
     else if (a.kind === 'sub' && b.kind === 'slot') xi[b.i] = cardOf(a)!;
     else { sel = b; render(); return; } // (two subs: the second is the one picked now)
-    o.set(xi); audio.ui(); sel = null; render(); o.onChange?.();
+    o.set(xi); audio.ui('card'); sel = null; render(); o.onChange?.();
   };
   const tap = (p: Pick) => {
     if (dragged) { dragged = false; return; }
-    if (!sel) { sel = p; audio.ui(); render(); return; }
+    if (!sel) { sel = p; audio.ui('select'); render(); return; }
     const a = sel; sel = null;
     if (a.kind === p.kind && (a.kind === 'slot' ? a.i === (p as { i: number }).i : a.id === (p as { id: string }).id)) { render(); return; }
     swap(a, p);

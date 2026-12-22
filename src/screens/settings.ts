@@ -23,7 +23,7 @@ export class SettingsScreen implements Screen {
     const grid = el('div', 'settings-grid');
 
     const prefs = el('div', 'panel col'); prefs.appendChild(el('div', 'label bar', 'Preferences'));
-    const toggle = (label: string, get: () => string, cycle: () => void) => { const b = el('button', 'toggle'); b.setAttribute('data-focus', ''); const render = () => { b.innerHTML = `<span>${label}</span><span class="state">${get()}</span>`; b.classList.toggle('off', /off/i.test(get())); }; render(); b.addEventListener('click', () => { cycle(); render(); audio.ui(); }); return b; };
+    const toggle = (label: string, get: () => string, cycle: () => void) => { const b = el('button', 'toggle'); b.setAttribute('data-focus', ''); const render = () => { b.innerHTML = `<span>${label}</span><span class="state">${get()}</span>`; b.classList.toggle('off', /off/i.test(get())); }; render(); b.addEventListener('click', () => { cycle(); render(); audio.ui('toggle'); }); return b; };
     prefs.appendChild(toggle('Sound', () => state.settings.sound ? 'On' : 'Off', () => { state.saveSettings({ sound: !state.settings.sound }); audio.setEnabled(state.settings.sound); }));
     prefs.appendChild(toggle('Graphics', () => state.settings.quality.toUpperCase(), () => { const q = state.settings.quality; state.saveSettings({ quality: q === 'auto' ? 'high' : q === 'high' ? 'low' : 'auto' }); app.stage.applyQuality(); }));
     prefs.appendChild(toggle('Touch controls', () => state.settings.showTouch.toUpperCase(), () => { const q = state.settings.showTouch; state.saveSettings({ showTouch: q === 'auto' ? 'on' : q === 'on' ? 'off' : 'auto' }); }));

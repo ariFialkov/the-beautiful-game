@@ -10,3 +10,4 @@ __pycache__
 tools/crowd/.cache
 tools/crowd/.sources
 tools/crowd/.venv
+tools/sfx/.sources

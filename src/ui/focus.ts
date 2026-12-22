@@ -1,3 +1,5 @@
+import { audio } from '../app/audio';
+
 /** Spatial focus navigation so menus work with a gamepad (D-pad / left stick + A / B) and keyboard arrows. */
 export type NavDir = 'up' | 'down' | 'left' | 'right';
 
@@ -28,7 +30,7 @@ export class FocusManager {
   move(dir: NavDir) {
     const items = this.items();
     if (!items.length) return;
-    if (!this.current || !items.includes(this.current)) { this.set(items[0]); return; }
+    if (!this.current || !items.includes(this.current)) { this.set(items[0]); audio.ui('move'); return; }
     const cr = this.current.getBoundingClientRect();
     const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
     let best: HTMLElement | null = null; let bestScore = Infinity;
@@ -48,10 +50,11 @@ export class FocusManager {
       const score = primary + secondary * 2.5;
       if (score < bestScore) { bestScore = score; best = el; }
     }
-    if (best) this.set(best);
+    if (best) { this.set(best); audio.ui('move'); }
   }
   activate() { this.ensure(); this.current?.click(); }
-  back() { this.onBack?.(); }
+  /** Go back (whatever back means here); false if nothing does. */
+  back(): boolean { if (!this.onBack) return false; this.onBack(); return true; }
   get element() { return this.current; }
 }
 

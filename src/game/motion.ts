@@ -151,6 +151,8 @@ const CELEB_RUN: Record<string, { M?: number[]; O?: number[]; swing?: number; hp
 /** Procedural motion for one player: a planted-foot running gait with balance, plus actions driven by IK targets.
  *  It runs inside the simulation so the colliders used for ball contact are exactly the limbs that are drawn. */
 export class Motion {
+  /** Feet put down so far (each a footstep, for the sound). */
+  footfalls = 0;
   readonly body: Body; readonly rig: Rig; readonly style: Style;
   pose = new Pose(); prev = new Pose();
   private feet: Record<Side, Foot> = { L: new Foot(), R: new Foot() };
@@ -288,7 +290,7 @@ export class Motion {
           // it's still on its way, it comes down from where it is as quickly as a foot can - it's never just put there.
           const cur = T.foot[s].pos; const gap = Math.hypot(f.to.x - cur.x, f.to.z - cur.z) + Math.max(0, cur.y - this.body.ankleHeight);
           if (f.late <= 0 && gap > 0.06 && !this.snap) { f.late = clamp(gap / 5, 0.04, 0.16); f.from.copy(cur); f.fromYaw = T.foot[s].yaw; f.y0 = Math.max(0, cur.y - this.body.ankleHeight); f.t = 0; f.dur = f.late; }
-          else if (f.late <= 0 || f.t >= f.dur) { f.swing = false; f.late = 0; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; }
+          else if (f.late <= 0 || f.t >= f.dur) { f.swing = false; f.late = 0; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; this.footfalls++; }
         }
       } else if (!f.swing && !other.swing) {
         this.idealFoot(s, x, z, yaw, width, this.v1);
@@ -307,7 +309,7 @@ export class Motion {
           f.toYaw = (shuffle ? yaw : moveYaw) + sideSign(s) * st.toeOut * (1 + st.swagger * 0.4);
         } else {
           this.idealFoot(s, x, z, yaw, width, f.to); f.toYaw = yaw + sideSign(s) * st.toeOut;
-          if (f.t >= f.dur) { f.swing = false; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; }
+          if (f.t >= f.dur) { f.swing = false; f.pos.copy(f.to); f.yaw = f.toYaw; f.stanceT = 0; this.footfalls++; }
         }
       } else f.stanceT += dt;
     }

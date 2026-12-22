@@ -35,6 +35,8 @@ export class BallBody {
    *  it's going. `knuckle` is how strongly (0: an ordinary ball), `knuckleSeed` picks its pattern and `knuckleT` is how
    *  far into its flight it is. The wobble is a fixed function of those, so a copy of the ball flies the same way (the
    *  director's checks stay exact); a bounce or a new strike ends it. */
+  /** Bounces off the ground so far, and how hard the last one came down (m/s): for the sound. */
+  bounces = 0; bounceSpeed = 0;
   knuckle = 0; knuckleSeed = 0; knuckleT = 0;
   radius = BALL_R;
   surface: Surface = SURFACES.dry;
@@ -91,7 +93,7 @@ export class BallBody {
     if (this.y <= r) {
       if (this.vy < -0.7) {
         // Bounce: restitution on the normal, friction impulse (bounded by μ·Jn) on the contact point.
-        const vin = -this.vy; this.knuckle = 0;
+        const vin = -this.vy; this.knuckle = 0; this.bounces++; this.bounceSpeed = vin;
         const e = s.bounce * (1 - Math.min(0.3, vin / 40));
         this.vy = e * vin;
         this.y = r + (r - this.y) * e;

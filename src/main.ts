@@ -10,7 +10,8 @@ import { initPortraits } from './render/portraits';
 import { state } from './app/state';
 import { rounds, money, debug, openDevPanel } from './app/platform';
 import type { RoundError } from './app/rounds';
-import { audio } from './app/audio';
+import { audio, type UiSound } from './app/audio';
+import { Sfx } from './app/sfx';
 import { input } from './input/input';
 import { focus } from './ui/focus';
 import { el, button } from './ui/components';
@@ -51,13 +52,27 @@ async function boot() {
   app.stage.preFrame = () => input.update();
   input.onNav((e) => {
     if (!input.menuMode) return;
-    if (e === 'accept') { focus.activate(); audio.ui(); }
-    else if (e === 'back') focus.back();
+    if (e === 'accept') focus.activate(); // (the click it makes has its sound, below)
+    else if (e === 'back') { if (focus.back()) audio.ui('back'); }
     else if (e === 'pause') { /* handled by screens */ }
     else focus.move(e);
   });
+  // Every press of something pressable makes a sound - a select, or a switch's toggle - unless its own handler has
+  // made a more particular one (a card turned, a refusal); and the mouse moving onto anything the pad's cursor can
+  // land on ticks, as the cursor does. (Elements can name their sound, or none, with data-sfx.)
+  document.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement | null)?.closest<HTMLElement>('button, a, [data-focus], [role=button]'); if (!t || t.hasAttribute('disabled')) return;
+    const kind = t.dataset.sfx ?? (t.classList.contains('toggle') ? 'toggle' : 'select'); if (kind === 'none') return;
+    const before = audio.uiCount; setTimeout(() => { if (audio.uiCount === before) audio.ui(kind as UiSound); }, 0);
+  }, true);
+  let hovered: Element | null = null;
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const t = (e.target as HTMLElement | null)?.closest('[data-focus]') ?? null; if (t === hovered) return;
+    hovered = t; if (t && !t.hasAttribute('disabled')) audio.ui('move');
+  });
   // Unlock audio + keep settings applied on first interaction.
-  const unlock = () => { audio.unlock(); audio.setEnabled(state.settings.sound); };
+  const unlock = () => { audio.unlock(); audio.setEnabled(state.settings.sound); void Sfx.load(); };
   window.addEventListener('pointerdown', unlock, { once: true }); window.addEventListener('keydown', unlock, { once: true });
   audio.setEnabled(state.settings.sound);
 
@@ -76,7 +91,7 @@ async function boot() {
   }
   loading.remove();
   // Opt-in debug handle for automated browser checks: open the game with ?debug in the URL.
-  if (debug) { (window as any).__tbg = app; (window as any).__tbgInput = input; (window as any).__tbgRounds = rounds; }
+  if (debug) { (window as any).__tbg = app; (window as any).__tbgInput = input; (window as any).__tbgRounds = rounds; (window as any).__tbgAudio = audio; (window as any).__tbgSfx = Sfx; }
   app.router.go('home');
   // Keep the balance fresh when returning to the game.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void rounds.refresh(); });

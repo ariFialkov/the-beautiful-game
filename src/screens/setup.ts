@@ -64,7 +64,8 @@ const futsalOf = (xi: PlayerCard[]) => [xi[0], xi[2], xi[8], xi[10], xi[9]];
 export function sheet(root: HTMLElement, title: string, body: HTMLElement, onClose: () => void, wide: boolean | 'xl' = false): () => void {
   const modal = el('div', 'modal sheet'); const card = el('div', `panel card col${wide === 'xl' ? ' wide xl' : wide ? ' wide' : ''}`);
   const head = el('div', 'row'); head.appendChild(el('h2', 'grow', title));
-  const close = () => { modal.remove(); onClose(); };
+  const close = () => { modal.remove(); audio.ui('close'); onClose(); };
+  audio.ui('open');
   head.appendChild(button('Done', 'small', close)); card.append(head, body); modal.appendChild(card); root.appendChild(modal);
   modal.addEventListener('pointerdown', (e) => { if (e.target === modal) close(); });
   focus.setRoot(card); focus.onBack = close;
@@ -104,7 +105,7 @@ export class SetupScreen implements Screen {
     const cycle = (which: 'home' | 'away', d: number) => {
       const cur = which === 'home' ? state.homeTeamId : state.awayTeamId; const other = which === 'home' ? state.awayTeamId : state.homeTeamId;
       const list = compOf(cur).teams.map((t) => t.id).filter((id) => id !== other); if (list.length < 2) return;
-      setTeam(which, list[(list.indexOf(cur) + d + list.length) % list.length]); audio.ui();
+      setTeam(which, list[(list.indexOf(cur) + d + list.length) % list.length]); audio.ui('card');
       focus.set(sides[which].querySelector<HTMLElement>(d < 0 ? '.side-main .arrow.prev' : '.side-main .arrow.next'), false); // (the cursor stays on the arrow)
     };
     /** The next country (its league), or the national sides: you land on the team you last had there, else its best. */
@@ -117,7 +118,7 @@ export class SetupScreen implements Screen {
         pick = was && was !== other ? was : c.teams.filter((t) => t.id !== other).sort((a, b) => b.rating - a.rating)[0]?.id;
       }
       if (!pick) return;
-      setTeam(which, pick); audio.ui();
+      setTeam(which, pick); audio.ui('select');
       focus.set(sides[which].querySelector<HTMLElement>(d < 0 ? '.side-league .arrow.prev' : '.side-league .arrow.next'), false);
     };
     const restore = () => { focus.setRoot(screen); focus.onBack = back; };

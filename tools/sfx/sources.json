@@ -1,0 +1,672 @@
+[
+ {
+  "id": 503079,
+  "file": "data/train-01283-of-01352.parquet",
+  "rg": 0,
+  "row": 5,
+  "user": "brudelarge",
+  "license": "CC0-1.0",
+  "title": "190127 0770 chutes bola na rede",
+  "url": "https://freesound.org/people/brudelarge/sounds/503079/"
+ },
+ {
+  "id": 536341,
+  "file": "data/train-00803-of-01352.parquet",
+  "rg": 0,
+  "row": 46,
+  "user": "Ambientsoundapp",
+  "license": "CC0-1.0",
+  "title": "Ball kicking",
+  "url": "https://freesound.org/people/Ambientsoundapp/sounds/536341/"
+ },
+ {
+  "id": 496733,
+  "file": "data/train-00201-of-01352.parquet",
+  "rg": 0,
+  "row": 77,
+  "user": "16GPanskaKomarkova_Marina",
+  "license": "CC0-1.0",
+  "title": "10-1 Kicking a ball",
+  "url": "https://freesound.org/people/16GPanskaKomarkova_Marina/sounds/496733/"
+ },
+ {
+  "id": 496736,
+  "file": "data/train-00586-of-01352.parquet",
+  "rg": 0,
+  "row": 87,
+  "user": "16GPanskaKomarkova_Marina",
+  "license": "CC0-1.0",
+  "title": "10-2 Kicking a ball",
+  "url": "https://freesound.org/people/16GPanskaKomarkova_Marina/sounds/496736/"
+ },
+ {
+  "id": 543167,
+  "file": "data/train-00691-of-01352.parquet",
+  "rg": 3,
+  "row": 24,
+  "user": "1skyland",
+  "license": "CC0-1.0",
+  "title": "kicking a ball against a wall OWI",
+  "url": "https://freesound.org/people/1skyland/sounds/543167/"
+ },
+ {
+  "id": 594142,
+  "file": "data/train-01170-of-01352.parquet",
+  "rg": 2,
+  "row": 24,
+  "user": "Kiano.ow",
+  "license": "CC0-1.0",
+  "title": "Playing with soccer ball",
+  "url": "https://freesound.org/people/Kiano.ow/sounds/594142/"
+ },
+ {
+  "id": 499397,
+  "file": "data/train-00086-of-01352.parquet",
+  "rg": 2,
+  "row": 90,
+  "user": "16GStepankovaS",
+  "license": "CC0-1.0",
+  "title": "14 Kick the ball-01",
+  "url": "https://freesound.org/people/16GStepankovaS/sounds/499397/"
+ },
+ {
+  "id": 497972,
+  "file": "data/train-00010-of-01352.parquet",
+  "rg": 1,
+  "row": 85,
+  "user": "16HPanskaResatko_Matej",
+  "license": "CC0-1.0",
+  "title": "17 Football kick-1",
+  "url": "https://freesound.org/people/16HPanskaResatko_Matej/sounds/497972/"
+ },
+ {
+  "id": 37156,
+  "file": "data/train-00025-of-01352.parquet",
+  "rg": 2,
+  "row": 61,
+  "user": "volivieri",
+  "license": "CC-BY-4.0",
+  "title": "soccer kick 01",
+  "url": "https://freesound.org/people/volivieri/sounds/37156/"
+ },
+ {
+  "id": 37157,
+  "file": "data/train-00721-of-01352.parquet",
+  "rg": 2,
+  "row": 24,
+  "user": "volivieri",
+  "license": "CC-BY-4.0",
+  "title": "soccer kick 02",
+  "url": "https://freesound.org/people/volivieri/sounds/37157/"
+ },
+ {
+  "id": 418552,
+  "file": "data/train-00874-of-01352.parquet",
+  "rg": 0,
+  "row": 59,
+  "user": "14FPanskaBubik_Lukas",
+  "license": "CC0-1.0",
+  "title": "Kicking the ball",
+  "url": "https://freesound.org/people/14FPanskaBubik_Lukas/sounds/418552/"
+ },
+ {
+  "id": 446586,
+  "file": "data/train-01124-of-01352.parquet",
+  "rg": 1,
+  "row": 97,
+  "user": "Nicolas4677",
+  "license": "CC0-1.0",
+  "title": "Ball touch",
+  "url": "https://freesound.org/people/Nicolas4677/sounds/446586/"
+ },
+ {
+  "id": 261267,
+  "file": "data/train-00079-of-01352.parquet",
+  "rg": 2,
+  "row": 28,
+  "user": "musita182",
+  "license": "CC0-1.0",
+  "title": "Soccer Kick",
+  "url": "https://freesound.org/people/musita182/sounds/261267/"
+ },
+ {
+  "id": 446639,
+  "file": "data/train-00508-of-01352.parquet",
+  "rg": 2,
+  "row": 58,
+  "user": "Nicolas4677",
+  "license": "CC0-1.0",
+  "title": "Ball Kick",
+  "url": "https://freesound.org/people/Nicolas4677/sounds/446639/"
+ },
+ {
+  "id": 521825,
+  "file": "data/test-00001-of-00123.parquet",
+  "rg": 2,
+  "row": 48,
+  "user": "purchasing102",
+  "license": "CC0-1.0",
+  "title": "SoccerBallKick",
+  "url": "https://freesound.org/people/purchasing102/sounds/521825/"
+ },
+ {
+  "id": 476622,
+  "file": "data/train-01065-of-01352.parquet",
+  "rg": 1,
+  "row": 41,
+  "user": "Jepplet",
+  "license": "CC0-1.0",
+  "title": "football bouncing",
+  "url": "https://freesound.org/people/Jepplet/sounds/476622/"
+ },
+ {
+  "id": 154786,
+  "file": "data/train-00092-of-01352.parquet",
+  "rg": 0,
+  "row": 89,
+  "user": "jpkweli",
+  "license": "CC0-1.0",
+  "title": "Soccer Ball Bouncing and Rolling on Ground",
+  "url": "https://freesound.org/people/jpkweli/sounds/154786/"
+ },
+ {
+  "id": 543179,
+  "file": "data/train-00864-of-01352.parquet",
+  "rg": 3,
+  "row": 34,
+  "user": "1skyland",
+  "license": "CC0-1.0",
+  "title": "soccer ball bouncing on the ground OWI",
+  "url": "https://freesound.org/people/1skyland/sounds/543179/"
+ },
+ {
+  "id": 396309,
+  "file": "data/train-00210-of-01352.parquet",
+  "rg": 1,
+  "row": 37,
+  "user": "cribbler",
+  "license": "CC0-1.0",
+  "title": "Basketball bounce",
+  "url": "https://freesound.org/people/cribbler/sounds/396309/"
+ },
+ {
+  "id": 396308,
+  "file": "data/train-01350-of-01352.parquet",
+  "rg": 2,
+  "row": 4,
+  "user": "cribbler",
+  "license": "CC0-1.0",
+  "title": "Basketball bounce",
+  "url": "https://freesound.org/people/cribbler/sounds/396308/"
+ },
+ {
+  "id": 559068,
+  "file": "data/train-00874-of-01352.parquet",
+  "rg": 2,
+  "row": 17,
+  "user": "JakeEaton",
+  "license": "CC0-1.0",
+  "title": "Ball Bounce",
+  "url": "https://freesound.org/people/JakeEaton/sounds/559068/"
+ },
+ {
+  "id": 575317,
+  "file": "data/train-01308-of-01352.parquet",
+  "rg": 1,
+  "row": 23,
+  "user": "taure",
+  "license": "CC0-1.0",
+  "title": "run grass",
+  "url": "https://freesound.org/people/taure/sounds/575317/"
+ },
+ {
+  "id": 426315,
+  "file": "data/train-00494-of-01352.parquet",
+  "rg": 2,
+  "row": 51,
+  "user": "MTJohnson",
+  "license": "CC0-1.0",
+  "title": "Grass",
+  "url": "https://freesound.org/people/MTJohnson/sounds/426315/"
+ },
+ {
+  "id": 485487,
+  "file": "data/train-00193-of-01352.parquet",
+  "rg": 0,
+  "row": 92,
+  "user": "Master_64",
+  "license": "CC0-1.0",
+  "title": "grass steps",
+  "url": "https://freesound.org/people/Master_64/sounds/485487/"
+ },
+ {
+  "id": 463852,
+  "file": "data/train-00051-of-01352.parquet",
+  "rg": 2,
+  "row": 4,
+  "user": "The120thwhisper",
+  "license": "CC0-1.0",
+  "title": "GrassSteps",
+  "url": "https://freesound.org/people/The120thwhisper/sounds/463852/"
+ },
+ {
+  "id": 455057,
+  "file": "data/train-00168-of-01352.parquet",
+  "rg": 0,
+  "row": 20,
+  "user": "audioninja001",
+  "license": "CC0-1.0",
+  "title": "footsteps-mud",
+  "url": "https://freesound.org/people/audioninja001/sounds/455057/"
+ },
+ {
+  "id": 583756,
+  "file": "data/train-01085-of-01352.parquet",
+  "rg": 2,
+  "row": 40,
+  "user": "Bia12",
+  "license": "CC0-1.0",
+  "title": "wet footsteps",
+  "url": "https://freesound.org/people/Bia12/sounds/583756/"
+ },
+ {
+  "id": 367810,
+  "file": "data/train-00407-of-01352.parquet",
+  "rg": 1,
+  "row": 8,
+  "user": "edsward",
+  "license": "CC0-1.0",
+  "title": "MudSteps",
+  "url": "https://freesound.org/people/edsward/sounds/367810/"
+ },
+ {
+  "id": 231850,
+  "file": "data/train-01349-of-01352.parquet",
+  "rg": 1,
+  "row": 51,
+  "user": "alegemaate",
+  "license": "CC0-1.0",
+  "title": "Walk Wet",
+  "url": "https://freesound.org/people/alegemaate/sounds/231850/"
+ },
+ {
+  "id": 419111,
+  "file": "data/train-01204-of-01352.parquet",
+  "rg": 0,
+  "row": 42,
+  "user": "Paresh",
+  "license": "CC0-1.0",
+  "title": "snow",
+  "url": "https://freesound.org/people/Paresh/sounds/419111/"
+ },
+ {
+  "id": 521530,
+  "file": "data/train-00340-of-01352.parquet",
+  "rg": 1,
+  "row": 5,
+  "user": "Podcapocalipsis",
+  "license": "CC0-1.0",
+  "title": "nieve",
+  "url": "https://freesound.org/people/Podcapocalipsis/sounds/521530/"
+ },
+ {
+  "id": 452790,
+  "file": "data/train-00058-of-01352.parquet",
+  "rg": 1,
+  "row": 73,
+  "user": "cloe.king",
+  "license": "CC0-1.0",
+  "title": "SNOW",
+  "url": "https://freesound.org/people/cloe.king/sounds/452790/"
+ },
+ {
+  "id": 178069,
+  "file": "data/train-00637-of-01352.parquet",
+  "rg": 1,
+  "row": 30,
+  "user": "nickrave",
+  "license": "CC0-1.0",
+  "title": "mansteps",
+  "url": "https://freesound.org/people/nickrave/sounds/178069/"
+ },
+ {
+  "id": 42204,
+  "file": "data/train-00154-of-01352.parquet",
+  "rg": 0,
+  "row": 42,
+  "user": "martian",
+  "license": "CC0-1.0",
+  "title": "fancy foot work",
+  "url": "https://freesound.org/people/martian/sounds/42204/"
+ },
+ {
+  "id": 376823,
+  "file": "data/train-00925-of-01352.parquet",
+  "rg": 0,
+  "row": 77,
+  "user": "BeeProductive",
+  "license": "CC0-1.0",
+  "title": "squeaky shoe",
+  "url": "https://freesound.org/people/BeeProductive/sounds/376823/"
+ },
+ {
+  "id": 68247,
+  "file": "data/train-01181-of-01352.parquet",
+  "rg": 2,
+  "row": 51,
+  "user": "shakaharu",
+  "license": "CC0-1.0",
+  "title": "sneaker skid",
+  "url": "https://freesound.org/people/shakaharu/sounds/68247/"
+ },
+ {
+  "id": 255245,
+  "file": "data/train-00753-of-01352.parquet",
+  "rg": 2,
+  "row": 73,
+  "user": "Zaku18",
+  "license": "CC0-1.0",
+  "title": "squeaky shoes",
+  "url": "https://freesound.org/people/Zaku18/sounds/255245/"
+ },
+ {
+  "id": 187343,
+  "file": "data/train-00612-of-01352.parquet",
+  "rg": 1,
+  "row": 12,
+  "user": "baidonovan",
+  "license": "CC0-1.0",
+  "title": "Rubber Shoe Squeak",
+  "url": "https://freesound.org/people/baidonovan/sounds/187343/"
+ },
+ {
+  "id": 530467,
+  "file": "data/train-00608-of-01352.parquet",
+  "rg": 0,
+  "row": 43,
+  "user": "yeemeng",
+  "license": "CC0-1.0",
+  "title": "Grass Slide,Grass Scuff",
+  "url": "https://freesound.org/people/yeemeng/sounds/530467/"
+ },
+ {
+  "id": 266346,
+  "file": "data/train-00055-of-01352.parquet",
+  "rg": 1,
+  "row": 78,
+  "user": "Ephisus",
+  "license": "CC0-1.0",
+  "title": "body falls",
+  "url": "https://freesound.org/people/Ephisus/sounds/266346/"
+ },
+ {
+  "id": 575413,
+  "file": "data/train-01098-of-01352.parquet",
+  "rg": 0,
+  "row": 14,
+  "user": "MWsfx",
+  "license": "CC0-1.0",
+  "title": "Forest Fall/Tackle 1",
+  "url": "https://freesound.org/people/MWsfx/sounds/575413/"
+ },
+ {
+  "id": 575417,
+  "file": "data/train-00570-of-01352.parquet",
+  "rg": 3,
+  "row": 32,
+  "user": "MWsfx",
+  "license": "CC0-1.0",
+  "title": "Forest Fall/Tackle 3",
+  "url": "https://freesound.org/people/MWsfx/sounds/575417/"
+ },
+ {
+  "id": 575418,
+  "file": "data/train-00698-of-01352.parquet",
+  "rg": 2,
+  "row": 10,
+  "user": "MWsfx",
+  "license": "CC0-1.0",
+  "title": "Forest fall/Tackle 2",
+  "url": "https://freesound.org/people/MWsfx/sounds/575418/"
+ },
+ {
+  "id": 346692,
+  "file": "data/train-00275-of-01352.parquet",
+  "rg": 1,
+  "row": 81,
+  "user": "deleted_user_2104797",
+  "license": "CC0-1.0",
+  "title": "Body fall 04",
+  "url": "https://freesound.org/people/deleted_user_2104797/sounds/346692/"
+ },
+ {
+  "id": 346693,
+  "file": "data/train-01322-of-01352.parquet",
+  "rg": 1,
+  "row": 66,
+  "user": "deleted_user_2104797",
+  "license": "CC0-1.0",
+  "title": "Body fall 03",
+  "url": "https://freesound.org/people/deleted_user_2104797/sounds/346693/"
+ },
+ {
+  "id": 346694,
+  "file": "data/train-01277-of-01352.parquet",
+  "rg": 0,
+  "row": 78,
+  "user": "deleted_user_2104797",
+  "license": "CC0-1.0",
+  "title": "Body fall 02",
+  "url": "https://freesound.org/people/deleted_user_2104797/sounds/346694/"
+ },
+ {
+  "id": 346695,
+  "file": "data/train-00559-of-01352.parquet",
+  "rg": 3,
+  "row": 31,
+  "user": "deleted_user_2104797",
+  "license": "CC0-1.0",
+  "title": "Body fall 01",
+  "url": "https://freesound.org/people/deleted_user_2104797/sounds/346695/"
+ },
+ {
+  "id": 504626,
+  "file": "data/train-00816-of-01352.parquet",
+  "rg": 3,
+  "row": 25,
+  "user": "leonelmail",
+  "license": "CC0-1.0",
+  "title": "BODY FALL - V HVY - DIRT",
+  "url": "https://freesound.org/people/leonelmail/sounds/504626/"
+ },
+ {
+  "id": 425254,
+  "file": "data/train-00751-of-01352.parquet",
+  "rg": 2,
+  "row": 6,
+  "user": "TOMPARSONS",
+  "license": "CC0-1.0",
+  "title": "Ball Catching ",
+  "url": "https://freesound.org/people/TOMPARSONS/sounds/425254/"
+ },
+ {
+  "id": 94647,
+  "file": "data/train-00847-of-01352.parquet",
+  "rg": 2,
+  "row": 46,
+  "user": "trevornau22fv",
+  "license": "CC0-1.0",
+  "title": "palming football",
+  "url": "https://freesound.org/people/trevornau22fv/sounds/94647/"
+ },
+ {
+  "id": 164499,
+  "file": "data/train-00064-of-01352.parquet",
+  "rg": 1,
+  "row": 44,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 1 FF014",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164499/"
+ },
+ {
+  "id": 164526,
+  "file": "data/train-00070-of-01352.parquet",
+  "rg": 2,
+  "row": 50,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 2 FF013",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164526/"
+ },
+ {
+  "id": 164527,
+  "file": "data/test-00009-of-00123.parquet",
+  "rg": 2,
+  "row": 50,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 3 FF012",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164527/"
+ },
+ {
+  "id": 164528,
+  "file": "data/test-00122-of-00123.parquet",
+  "rg": 1,
+  "row": 84,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 4 FF011",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164528/"
+ },
+ {
+  "id": 164529,
+  "file": "data/train-01322-of-01352.parquet",
+  "rg": 0,
+  "row": 81,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 5 FF010",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164529/"
+ },
+ {
+  "id": 164530,
+  "file": "data/train-01126-of-01352.parquet",
+  "rg": 0,
+  "row": 99,
+  "user": "martinimeniscus",
+  "license": "CC0-1.0",
+  "title": "Glove Catch 6 FF009",
+  "url": "https://freesound.org/people/martinimeniscus/sounds/164530/"
+ },
+ {
+  "id": 218318,
+  "file": "data/train-00606-of-01352.parquet",
+  "rg": 0,
+  "row": 67,
+  "user": "SpliceSound",
+  "license": "CC0-1.0",
+  "title": "Referee whistle blow, gymnasium",
+  "url": "https://freesound.org/people/SpliceSound/sounds/218318/"
+ },
+ {
+  "id": 184726,
+  "file": "data/train-01201-of-01352.parquet",
+  "rg": 0,
+  "row": 69,
+  "user": "zerolagtime",
+  "license": "CC0-1.0",
+  "title": "Coach Whistle - Cleaned up",
+  "url": "https://freesound.org/people/zerolagtime/sounds/184726/"
+ },
+ {
+  "id": 420164,
+  "file": "data/train-00420-of-01352.parquet",
+  "rg": 0,
+  "row": 34,
+  "user": "14GPanskaValaChristoffer",
+  "license": "CC-BY-4.0",
+  "title": "07 Football - Goalpost",
+  "url": "https://freesound.org/people/14GPanskaValaChristoffer/sounds/420164/"
+ },
+ {
+  "id": 343443,
+  "file": "data/train-00941-of-01352.parquet",
+  "rg": 0,
+  "row": 21,
+  "user": "luminadii",
+  "license": "CC-BY-3.0",
+  "title": "Ball rolls and hits net 2",
+  "url": "https://freesound.org/people/luminadii/sounds/343443/"
+ },
+ {
+  "id": 343442,
+  "file": "data/train-00779-of-01352.parquet",
+  "rg": 0,
+  "row": 68,
+  "user": "luminadii",
+  "license": "CC-BY-3.0",
+  "title": "Ball rolls and hits net 3",
+  "url": "https://freesound.org/people/luminadii/sounds/343442/"
+ },
+ {
+  "id": 536223,
+  "file": "data/train-00519-of-01352.parquet",
+  "rg": 0,
+  "row": 9,
+  "user": "Ambientsoundapp",
+  "license": "CC0-1.0",
+  "title": "Rain Light",
+  "url": "https://freesound.org/people/Ambientsoundapp/sounds/536223/"
+ },
+ {
+  "id": 163264,
+  "file": "data/train-00526-of-01352.parquet",
+  "rg": 1,
+  "row": 7,
+  "user": "Zepp2010",
+  "license": "CC0-1.0",
+  "title": "Light rain",
+  "url": "https://freesound.org/people/Zepp2010/sounds/163264/"
+ },
+ {
+  "id": 543176,
+  "file": "data/train-00815-of-01352.parquet",
+  "rg": 2,
+  "row": 32,
+  "user": "1skyland",
+  "license": "CC0-1.0",
+  "title": "rubber ball boucing on wall OWI",
+  "url": "https://freesound.org/people/1skyland/sounds/543176/"
+ },
+ {
+  "id": 128698,
+  "file": "data/train-01340-of-01352.parquet",
+  "rg": 1,
+  "row": 10,
+  "user": "ecfike",
+  "license": "CC0-1.0",
+  "title": "Basketball Hit Wall",
+  "url": "https://freesound.org/people/ecfike/sounds/128698/"
+ },
+ {
+  "id": 556042,
+  "file": "data/train-00909-of-01352.parquet",
+  "rg": 2,
+  "row": 66,
+  "user": "Nox_Sound",
+  "license": "CC0-1.0",
+  "title": "Footsteps MountainBoots Grass Mono NTG4",
+  "url": "https://freesound.org/people/Nox_Sound/sounds/556042/"
+ },
+ {
+  "id": 166110,
+  "file": "data/train-00431-of-01352.parquet",
+  "rg": 1,
+  "row": 85,
+  "user": "Zabuhailo",
+  "license": "CC-BY-4.0",
+  "title": "soccer.shot and goal",
+  "url": "https://freesound.org/people/Zabuhailo/sounds/166110/"
+ }
+]

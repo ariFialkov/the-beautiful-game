@@ -655,5 +655,33 @@ export function buildCatalog(): AssetDef[] {
       return { object: g, env: 'studio', bounds: box(-0.14, 0, -0.13, 0.22, 0.31, 0.13) };
     },
   });
+  list.push({
+    id: 'sound-effects', name: 'Sound effects', category: 'Audio', kinds: ['audio'], modes: ['11-a-side', 'futsal', 'free kicks', 'menus'],
+    summary: 'The game itself, from real recordings: kicks, touches, headers, footsteps, slides, falls, the keeper’s gloves, bounces, the post, the whistle, rain. Placed on the pitch, in a kit for each surface, subtle under the crowd. And a clean designed set for the menus.',
+    description: [
+      'The pitch sounds are cut from field recordings on Freesound, all under licences that allow commercial use (credits below). Each recording’s hits are found by their onsets and trimmed to single clean ones, then levelled; the cleanest (over the background, and with a ball’s colour rather than a bump of wind) are kept, a few from each recording.',
+      'In a match a pass, a shot, a first touch, a header, a slide, a fall, a dive, a catch or a parry, a bounce and every foot put down near the ball has its sound, quieter further from the ball and panned across the view. The surface picks the kit: grass; a soaked pitch with squelching steps, spray off the ball and light rain falling; snow, crunching and muffled; the futsal court’s hard floor, squeaking soles and the boards.',
+      'The menus have their own designed sounds: a tick for each move of the cursor, a pluck for choosing and going back, a switch’s click, swooshes for panels and screens, a card’s flick, coins, a refusal, and a pack’s sparkle, chimes and boom.',
+    ],
+    facts: [['Pitch', '174 clips in 15 pools: kicks (grass, hall), touches, bounces (grass, court), steps (grass, wet, snow, court), squeaks, slides, bodies, catches, the post, the boards; the whistle short, long and full time'],
+      ['Menus', '13 sounds: move, select, back, toggle, open, close, whoosh, card, reveal, boom, coins, chime, error'], ['Size', '1 MB in all, with a 26 s rain loop (mono 48 kHz mp3 sprites)'],
+      ['Levels', 'Footsteps about 20 dB under the crowd; a kick’s peak about level with it'], ['Credits', '45 recordings: 43 CC0; Zabuhailo, 14GPanskaValaChristoffer (CC BY 4.0). Full list in public/sfx/CREDITS.md']],
+    reskin: ['Pools (which recordings, how long a hit, how many, how clean): POOLS in tools/sfx/generate.py; the sources and their licences in tools/sfx/sources.json. Run npm run sfx.',
+      'The menu sounds are synthesised in ui_sounds() in tools/sfx/generate.py (notes, swooshes, a little room).',
+      'Levels, the surface kits and what plays when are in src/app/pitchSfx.ts (LV, KITS).'],
+    source: [{ file: 'src/app/pitchSfx.ts', find: 'export class PitchSfx', label: 'On the pitch', lines: 40 }, { file: 'tools/sfx/generate.py', find: 'POOLS = {', label: 'The pools', lines: 24 },
+      { file: 'tools/sfx/generate.py', find: 'def ui_sounds(', label: 'The menu sounds', lines: 30 }],
+    tags: ['audio', 'sfx', 'sound effects', 'kick', 'footsteps', 'whistle', 'rain', 'snow', 'ui', 'menu'],
+    html: `<div class="block"><h3>Listen</h3><p>Eighteen seconds of a match on grass, as the game mixes it (with the crowd’s murmur under it)</p><audio controls preload="none" src="../sfx/samples/grass.mp3"></audio><p>In the rain</p><audio controls preload="none" src="../sfx/samples/rain.mp3"></audio><p>In the snow</p><audio controls preload="none" src="../sfx/samples/snow.mp3"></audio><p>Futsal, indoors</p><audio controls preload="none" src="../sfx/samples/futsal.mp3"></audio><p>The menus: moving, choosing, a switch, a panel, a card, going back, a refusal, coins, and a pack opened</p><audio controls preload="none" src="../sfx/samples/menus.mp3"></audio></div>`,
+    build: () => {
+      // (a whistle, to stand for them in the viewer)
+      const g = new THREE.Group(); const metal = new THREE.MeshStandardMaterial({ color: 0xd8dde3, roughness: 0.25, metalness: 0.9 });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 32), metal); body.rotation.x = Math.PI / 2; body.position.set(0, 0.06, 0);
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.05), metal); mouth.position.set(0.07, 0.085, 0);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.005, 8, 24), metal); ring.position.set(-0.07, 0.08, 0);
+      g.add(body, mouth, ring);
+      return { object: g, env: 'studio', bounds: box(-0.1, 0, -0.06, 0.13, 0.12, 0.06) };
+    },
+  });
   return list;
 }

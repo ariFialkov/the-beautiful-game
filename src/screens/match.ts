@@ -29,6 +29,8 @@ import { Minimap } from '../ui/minimap';
 import { CommentaryDirector } from '../commentary/director';
 import { CommentaryVoices } from '../commentary/voices';
 import { CrowdSound } from '../app/crowdSound';
+import { Sfx } from '../app/sfx';
+import { PitchSfx } from '../app/pitchSfx';
 import { CrowdDirector } from '../app/crowdDirector';
 import * as THREE from 'three';
 
@@ -126,8 +128,8 @@ export class MatchScreen implements Screen {
           this.showBanner(`GOAL!<small>${e.scorer ? '<img alt=""/>' : ''}${t.setup.name}${e.scorer ? ' · ' + e.scorer.card.name : e.ownGoal ? ' · own goal, ' + e.ownGoal.card.name : ''}</small>`, 3.2, kit);
           if (e.scorer) { const img = this.banner.querySelector('img'); if (img) portraitInto(img, e.scorer.card, kit, e.team === 0 ? 'hud:h' : 'hud:a'); }
           this.bump(e.team); audio.goal(); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([60, 40, 120]); break; }
-        case 'post': this.showToast(e.bar ? 'Off the crossbar!' : 'Off the post!'); audio.post(); break;
-        case 'board': audio.kick(Math.min(0.55, 0.15 + e.speed / 40)); break; // (off the futsal boards)
+        case 'post': this.showToast(e.bar ? 'Off the crossbar!' : 'Off the post!'); if (!this.pitchSfx) audio.post(); break;
+        case 'board': if (!this.pitchSfx) audio.kick(Math.min(0.55, 0.15 + e.speed / 40)); break; // (off the futsal boards)
         case 'save': this.showToast(e.caught ? `Held by ${e.keeper.card.shortName}` : `Parried by ${e.keeper.card.shortName}!`); audio.crowdLevel(0.4); setTimeout(() => audio.crowdLevel(0.15), 1500); break;
         case 'addedTime': this.showToast(`${e.minutes} minute${e.minutes === 1 ? '' : 's'} added`); break;
         case 'extratime': this.showBanner('EXTRA TIME<small>Golden goal · the next goal wins it</small>', 2.8); audio.whistle(true); break;
@@ -152,10 +154,10 @@ export class MatchScreen implements Screen {
           break;
         case 'halftime': this.showPlate(match.extraTime ? 'End of 90 minutes' : 'Half time', 2.8); audio.whistle(true); break;
         case 'overtime': this.showBanner(e.size === 3 ? 'SUDDEN DEATH · 3 v 3' : e.size === 2 ? 'SUDDEN DEATH · 2 v 2' : 'SUDDEN DEATH · 1 v 1', 2.2); audio.whistle(e.size === 3); break;
-        case 'fulltime': this.showPlate('Full time', 2.8); audio.whistle(true); this.onFullTime(); break;
+        case 'fulltime': this.showPlate('Full time', 2.8); audio.whistle(true, true); this.onFullTime(); break;
         case 'sub': this.view.refreshFigure(e.agent); this.showSub(e.team, e.off, e.on); if (this.sugg && this.sugg.agent === e.agent) this.hideSuggestion(); break;
-        case 'kick': if (e.agent.isHuman || Math.random() < 0.5) audio.kick(e.kind === 'shoot' ? 0.9 : 0.4); break;
-        case 'tackle': if (e.success) audio.kick(0.3); break;
+        case 'kick': if (!this.pitchSfx && (e.agent.isHuman || Math.random() < 0.5)) audio.kick(e.kind === 'shoot' ? 0.9 : 0.4); break;
+        case 'tackle': if (e.success && !this.pitchSfx) audio.kick(0.3); break;
         case 'out': this.showToast(e.kind === 'throw' ? (futsal ? 'Kick-in' : 'Throw-in') : e.kind === 'corner' ? 'Corner' : 'Goal kick'); break;
       }
     });
@@ -167,6 +169,14 @@ export class MatchScreen implements Screen {
       const named = p.mode !== 'fut' && !home.national && !away.national; // (the booth has the clubs' names recorded, not the national sides')
       if (match.half === 1 && match.clock < 4) this.commentary.intro(named ? home.id : null, named ? away.id : null, futsal);
     });
+    // the game's own sounds (boots on the ball, footsteps, slides, the keeper's gloves...), placed from the camera,
+    // in the surface's kit; and rain, falling all game on a wet day
+    Sfx.load().then((s) => {
+      if (!s || this.gone) return;
+      const cam = app.stage.camera; const right = new THREE.Vector3();
+      this.pitchSfx = new PitchSfx(match, s, () => { right.setFromMatrixColumn(cam.matrixWorld, 0); const l = Math.hypot(right.x, right.z) || 1; return { x: cam.position.x, y: cam.position.y, z: cam.position.z, rx: right.x / l, rz: right.z / l }; });
+      if (match.surface.weather === 'rain') this.stopRain = s.loop('rain', 0.3);
+    });
     // the crowd: the ground, the reactions, the chants (with the names of these two teams)
     CrowdSound.load([home.id, away.id]).then((c) => {
       if (!c || this.gone) { c?.stop(); return; }
@@ -177,6 +187,7 @@ export class MatchScreen implements Screen {
   }
 
   private replayDue = false;
+  private pitchSfx: PitchSfx | null = null; private stopRain: (() => void) | null = null;
   /** The two colours sweep across the screen (into a replay, and out of it). */
   private wipe() { const w = this.hud.querySelector('.wipe') as HTMLElement; w.classList.remove('go'); void w.offsetWidth; w.classList.add('go'); }
   private replayDone() { this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.wipe(); this.match.setPaused(this.paused); audio.whistle(); }
@@ -195,7 +206,7 @@ export class MatchScreen implements Screen {
       return;
     }
     if (input.pause.justPressed && !this.ended) this.togglePause();
-    if (!this.paused) this.crowdDir?.update(dt);
+    if (!this.paused) { this.crowdDir?.update(dt); this.pitchSfx?.update(dt); }
     // the celebration: shot in widescreen, and any button cuts it short (on to the replay)
     const celeb = m.phase === 'goal' && !!m.celebration && !this.paused;
     if (celeb !== this.hud.classList.contains('celebrating')) { this.hud.classList.toggle('celebrating', celeb); if (celeb) this.updateSkipHint(); }
@@ -352,7 +363,7 @@ export class MatchScreen implements Screen {
       const s = m.suggestSub(m.humanTeam, skip);
       if (!s) { this.nextSugg = m.frac + 0.5 * perMin; return input; }
       this.sugg = { agent: s.agent, card: s.card, t: MatchScreen.SUGG_SECS, tapOpen: false, made: 0 }; this.nextSugg = m.frac + 3 * perMin;
-      this.paintSuggestion(); el2.classList.add('show'); audio.ui();
+      this.paintSuggestion(); el2.classList.add('show'); audio.ui('open');
     }
     const g = this.sugg!;
     if (g.made > 0) { g.made -= dt; if (g.made <= 0) this.hideSuggestion(); return input; }
@@ -372,7 +383,7 @@ export class MatchScreen implements Screen {
     const g = this.sugg; if (!g || g.made > 0) return; const m = this.match;
     const err = m.requestSub(m.humanTeam!, g.agent, g.card); const el2 = this.hud.querySelector('.sub-suggest') as HTMLElement;
     if (err) { this.showToast(err); this.hideSuggestion(); return; }
-    g.made = 1.4; el2.classList.add('made'); el2.classList.remove('open'); audio.ui();
+    g.made = 1.4; el2.classList.add('made'); el2.classList.remove('open'); audio.ui('select');
     (el2.querySelector('.ss-hint') as HTMLElement).textContent = m.pitch.futsal ? 'On his way' : 'At the next stoppage';
   }
   private paintSuggestion() {
@@ -448,6 +459,7 @@ export class MatchScreen implements Screen {
     if (this.paused) this.commentary?.hush();
     this.crowd?.setLevel(this.paused ? 0.2 : 1);
     const existing = this.root.querySelector('.modal.pause'); existing?.remove();
+    audio.ui(this.paused ? 'open' : 'close');
     if (!this.paused) { focus.setRoot(null); return; }
     const modal = el('div', 'modal pause'); const card = el('div', 'panel card col');
     card.innerHTML = `<h2>Paused</h2><p class="muted small">Leaving now settles the round at its pre-determined result.</p>`;
@@ -493,7 +505,7 @@ export class MatchScreen implements Screen {
     });
   }
 
-  unmount() { this.gone = true; this.commentary?.dispose(); this.commentary = null; this.crowd?.stop(); this.crowd = null; audio.realCrowd = false; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
+  unmount() { this.gone = true; this.pitchSfx?.dispose(); this.pitchSfx = null; this.stopRain?.(); this.stopRain = null; this.commentary?.dispose(); this.commentary = null; this.crowd?.stop(); this.crowd = null; audio.realCrowd = false; input.menuMode = true; audio.stopCrowd(); app.stage.setScene(null, null); this.view?.dispose(); this.touch?.destroy(); }
 }
 
 /** A button that's never pressed (stands in for one the HUD has taken this frame). */

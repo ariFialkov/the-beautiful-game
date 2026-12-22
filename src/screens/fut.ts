@@ -174,7 +174,7 @@ export class FutScreen implements Screen {
   /* ------------------------------ moving cards ------------------------------ */
   private tap(p: Pick) {
     if (this.dragged) { this.dragged = false; return; }
-    if (!this.sel) { if (p.kind === 'slot' && !this.club.squad[p.id]) { this.hint.textContent = 'Pick a sub first, then the empty slot'; return; } this.sel = p; audio.ui(); this.render(); return; }
+    if (!this.sel) { if (p.kind === 'slot' && !this.club.squad[p.id]) { this.hint.textContent = 'Pick a sub first, then the empty slot'; return; } this.sel = p; audio.ui('select'); this.render(); return; }
     const a = this.sel; this.sel = null;
     if (a.kind !== p.kind || a.id !== p.id) this.swap(a, p);
     this.render();
@@ -185,7 +185,7 @@ export class FutScreen implements Screen {
     else if (a.kind === 'slot' && b.kind === 'sub') sq[a.id] = b.id;
     else if (a.kind === 'sub' && b.kind === 'slot') sq[b.id] = a.id;
     else { this.sel = b; return; } // (two subs: the second is the one picked now)
-    audio.ui(); this.queueSave();
+    audio.ui('card'); this.queueSave();
   }
   /** Mouse: drag a card onto another (or onto a slot) to swap them. */
   private dragged = false;
@@ -226,9 +226,9 @@ export class FutScreen implements Screen {
     const pack = ov.querySelector('.po-pack') as HTMLElement; const now = pack.getBoundingClientRect();
     pack.animate([{ transform: `translate(${from.left + from.width / 2 - (now.left + now.width / 2)}px, ${from.top + from.height / 2 - (now.top + now.height / 2)}px) scale(${from.height / now.height})` }, { transform: 'none' }], { duration: 480, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.1)' });
     const pause = async (ms: number) => { const t0 = performance.now(); while (!skip && !this.gone && performance.now() - t0 < ms) await wait(30); };
-    audio.ui(); await pause(520);
+    audio.ui('whoosh'); await pause(520);
     ov.classList.add('charge'); await pause(1150);
-    ov.classList.add('burst'); audio.kick(0.9); await pause(380);
+    ov.classList.add('burst'); audio.ui('reveal'); await pause(380);
     // dealt face down
     const row = ov.querySelector('.po-cards') as HTMLElement;
     const items = order.map(({ c, fresh }, k) => {
@@ -244,11 +244,11 @@ export class FutScreen implements Screen {
       const { it, c } = items[k]; const last = k === items.length - 1;
       if (last && big && !skip) {
         const t = TEAM_BY_ID[c.teamId]; ov.classList.add('walkout'); it.classList.add('tease');
-        for (const html of [`<span>${c.position}</span>`, `<span>${c.nationality}</span>`, t ? `<span class="crest">${crestSvg(t, 120)}</span>` : '']) { if (!html) continue; walk.innerHTML = html; walk.classList.remove('show'); void walk.offsetWidth; walk.classList.add('show'); audio.ui(); await pause(720); }
+        for (const html of [`<span>${c.position}</span>`, `<span>${c.nationality}</span>`, t ? `<span class="crest">${crestSvg(t, 120)}</span>` : '']) { if (!html) continue; walk.innerHTML = html; walk.classList.remove('show'); void walk.offsetWidth; walk.classList.add('show'); audio.ui('chime'); await pause(720); }
         walk.classList.remove('show'); it.classList.remove('tease');
       }
       it.classList.add('up', c.rarity); if (last) it.classList.add('best');
-      if (last && big) { ov.classList.add('boom'); audio.goal(); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([40, 30, 90]); } else audio.kick(0.35 + k * 0.08);
+      if (last && big) { ov.classList.add('boom'); audio.ui('boom'); if (state.settings.vibration && navigator.vibrate) navigator.vibrate([40, 30, 90]); } else audio.ui('card');
       await pause(last ? 650 : 330);
     }
     if (this.gone) { ov.remove(); return; }
@@ -275,7 +275,7 @@ export class FutScreen implements Screen {
       const moves = x.fresh ? autoPlace(this.club.squad, this.cards, x.c) : [];
       const to = moves[0]?.to ?? null; const target = to ? this.pitch.querySelector<HTMLElement>(`[data-slot="${to}"]`) : (this.subs.parentElement as HTMLElement);
       const a = x.it.getBoundingClientRect(); const b = target?.getBoundingClientRect() ?? a;
-      x.it.classList.add('sent'); audio.kick(0.3);
+      x.it.classList.add('sent'); audio.ui('close');
       x.it.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${b.left + b.width / 2 - (a.left + a.width / 2)}px, ${b.top + b.height / 2 - (a.top + a.height / 2)}px) scale(${x.fresh ? 0.3 : 0.1})`, opacity: x.fresh ? 0.9 : 0 }], { duration: 430, easing: 'cubic-bezier(0.5, 0, 0.3, 1)', fill: 'forwards' });
       setTimeout(() => { x.it.style.visibility = 'hidden'; if (left.size) { this.render(); focus.setRoot(ov); focus.onBack = all; label(); } else finish(); }, 440);
     };
@@ -295,7 +295,7 @@ export class FutScreen implements Screen {
         const pk = PACKS[t]; const b = el('button', `store-item ${t}`); b.setAttribute('data-focus', '');
         b.innerHTML = `${packArt(t)}<span class="si-name">${pk.label}</span><span class="si-what">${PACK_BLURB[t]}</span><span class="si-price">${fmt(pk.price)} coins</span>`;
         if (theClub().coins < pk.price || theClub().packs.length >= MAX_UNOPENED) b.disabled = true;
-        b.addEventListener('click', () => { try { theClub().buyPack(t); audio.ui(); err.textContent = ''; paint(); this.renderTray(); this.render(); } catch (e: any) { err.textContent = e.message; } });
+        b.addEventListener('click', () => { try { theClub().buyPack(t); audio.ui('coins'); err.textContent = ''; paint(); this.renderTray(); this.render(); } catch (e: any) { err.textContent = e.message; audio.ui('error'); } });
         grid.appendChild(b);
       }
     };
