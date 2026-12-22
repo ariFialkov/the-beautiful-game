@@ -50,6 +50,9 @@ def main():
     json.dump({'target': TARGET, 'tracks': tracks}, open(os.path.join(OUT, 'manifest.json'), 'w'), indent=1, ensure_ascii=False)
     for f in os.listdir(OUT):
         if f.endswith('.mp3') and f not in {t['file'] for t in tracks}: os.remove(os.path.join(OUT, f)); print(f'removed {f}')
+    # the credits (shown in the game under Settings -> Credits)
+    json.dump({'title': 'Menu music', 'intro': 'Royalty-free songs, used with thanks to their artists. Each has been levelled to the same loudness (about -14 LUFS) and re-encoded; nothing else is changed.',
+               'items': [{'title': t['title'], 'by': t['artist']} for t in tracks], 'outro': ''}, open(os.path.join(OUT, 'credits.json'), 'w'), indent=1, ensure_ascii=False)
     print(f"{len(tracks)} songs, {sum(os.path.getsize(os.path.join(OUT, t['file'])) for t in tracks) / 1e6:.1f} MB")
 
 if __name__ == '__main__':

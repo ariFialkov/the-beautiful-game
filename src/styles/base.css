@@ -280,3 +280,10 @@ kbd { display: inline-block; padding: 1px 6px; background: rgba(255, 255, 255, 0
 .radio-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.08); }
 .radio-bar i { display: block; height: 100%; background: var(--blue-2); transform-origin: left; transform: scaleX(0); transition: transform 0.25s linear; }
 @media (max-height: 520px) { .radio { top: calc(8px + var(--safe-t) + 4px); height: 30px; width: min(250px, 31vw); gap: 8px; padding-left: 10px; } .radio-title { font-size: 12px; } .radio-artist { font-size: 10px; } .radio-skip { width: 26px; height: 24px; } }
+
+/* ---------- Settings -> Credits ---------- */
+.credits { gap: 14px; max-height: 70vh; overflow-y: auto; touch-action: pan-y; padding-right: 6px; user-select: text; -webkit-user-select: text; }
+.credits-sec h3 { margin: 0 0 6px; font-family: var(--font-display); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; font-size: 18px; color: var(--blue-2); }
+.credits-sec p { margin: 0 0 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.credits-sec ul { margin: 0 0 8px; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+.credits a { color: #fff; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.35); }

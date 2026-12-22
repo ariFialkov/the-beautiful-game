@@ -168,7 +168,7 @@ function playerAsset(keeper: boolean): AssetDef {
     facts: [
       ['Height', '1.72–1.94 m (card look.height); the reference figure is 1.80 m'], ['Build', '0.90–1.10 (card look.build)'], ['Bones', `${BONES} (see Skeleton and hit volumes)`],
       ['Meshes', 'One skinned body + one head + blob shadow + selection ring (the procedural fallback: 35–36 rigid parts)'],
-      ['Files', keeper ? 'public/models/body-goalkeeper.glb (low quality: -lo), plus a head' : 'public/models/body-outfield.glb (low quality: -lo), plus a head-*.glb'],
+      ['Files', keeper ? 'public/models/body-goalkeeper.json (glTF; low quality: -lo), plus a head' : 'public/models/body-outfield.json (glTF; low quality: -lo), plus a head-*.json'],
       ['Shading', 'High quality: MeshStandardMaterial, roughness 0.72, metalness 0. Low quality (phones): MeshLambertMaterial and the lighter models'],
       ['Textures', 'The model’s own texture (body and head), plus the shirt wrap texture per player (name + number) read by the kit shader'],
       ['Shadows', 'High quality: real shadow maps. Low quality: a flat blob (circle r 0.42 m, 32% black)'],
@@ -316,7 +316,7 @@ export function buildCatalog(): AssetDef[] {
   // ---- players
   list.push(playerAsset(false), playerAsset(true), rigAsset());
   list.push(lineupAsset('skin-tones', 'Skin tones (6)', 'The six skin colours a player card can carry.', ['The skin tone on the card (look.skin) picks the head, light to dark, and the body’s bare skin is tinted to match it. These hex values are the procedural figure’s skin colours.'], SKIN.map((c, i): [string, string] => [`Skin ${i}`, c]), SKIN.map((c, i) => ({ label: `Skin ${i}`, color: c })), ['skin', 'tone', 'colour'], () => SKIN.map((_, i) => figure(cardOf(HOME, false, { skin: i, hair: 2, hairColor: 0, height: 1.82, build: 1 }), royals.home))));
-  list.push(lineupAsset('heads', 'Heads (6)', 'Six modelled heads, each with its own hair and skin tone.', ['A player’s head is picked by his card’s skin tone (look.skin, light to dark), and among the heads of that tone by hair style and shirt number. The body’s bare skin is tinted to the head’s tone. Files: public/models/head-*.glb, each with a lighter -lo version.'], HEADS.map((h): [string, string] => [h, `head-${h}.glb`]), [], ['head', 'hair', 'face', 'model'], () => HEADS.map((h) => { const k = headCard(h); return figure(cardOf(HOME, false, { skin: k.skin, hair: k.hair, hairColor: 0, height: 1.82, build: 1 }, k.number), royals.home); }), 'Players', [SRC.humanoid], ['To add a head: add head-<name>.glb (and -lo) to public/models and the manifest, and to HEADS and the skin-tone table in src/render/models.ts.']));
+  list.push(lineupAsset('heads', 'Heads (6)', 'Six modelled heads, each with its own hair and skin tone.', ['A player’s head is picked by his card’s skin tone (look.skin, light to dark), and among the heads of that tone by hair style and shirt number. The body’s bare skin is tinted to the head’s tone. Files: public/models/head-*.json (glTF), each with a lighter -lo version.'], HEADS.map((h): [string, string] => [h, `head-${h}.glb`]), [], ['head', 'hair', 'face', 'model'], () => HEADS.map((h) => { const k = headCard(h); return figure(cardOf(HOME, false, { skin: k.skin, hair: k.hair, hairColor: 0, height: 1.82, build: 1 }, k.number), royals.home); }), 'Players', [SRC.humanoid], ['To add a head: add head-<name>.glb (and -lo) to public/models, run node tools/models/glb-to-json.mjs (it converts them and updates the manifest), and to HEADS and the skin-tone table in src/render/models.ts.']));
   list.push(lineupAsset('body-sizes', 'Height and build range', 'The smallest, a typical and the largest body the card generator produces.', ['Height scales every length. Build scales widths only: hips, shoulders, torso sections and thighs.'], [['Shortest, slight', '1.72 m · build 0.90'], ['Typical', '1.83 m · build 1.00'], ['Tallest, heavy', '1.94 m · build 1.10']], [], ['height', 'build', 'proportions', 'scale'], () => [[1.72, 0.9], [1.83, 1], [1.94, 1.1]].map(([height, build]) => figure(cardOf(HOME, false, { height, build, skin: 2, hair: 2 }), royals.home)), 'Players', [SRC.skeleton], ['A single modelled character can cover the range with a uniform scale (height / 1.8) and a width scale (build) on the torso and thighs, which is what the procedural figure does.']));
 
   // ---- kits
@@ -636,7 +636,7 @@ export function buildCatalog(): AssetDef[] {
     ],
     facts: [['Beds', 'Murmur 80 s, roar 60 s, booing 30 s; seamless loops (3 s cross-fade), mono 48 kHz, 64 kb/s'], ['Reactions', '19 clips: goal ×3, cheer, ooh ×6, huuu, boo ×3, foul, whistles, applause ×4'],
       ['Chants', '14, at 120 bpm, 40 performers each; names for 56 teams (keeper, best forward, best player, and the team), one sprite per team'],
-      ['Size', '10.8 MB in all; a match loads about 4.2 MB'], ['Credits', 'Sandermotions, felix.blume, craigsmith, PARROT_, FoolBoyMedia, Rosachoque, blaukreuz, cognito perceptu (CC0); Quistard (CC BY 3.0), Processaurus, avakas (CC BY 4.0): full list in public/crowd/CREDITS.md']],
+      ['Size', '10.8 MB in all; a match loads about 4.2 MB'], ['Credits', 'Sandermotions, felix.blume, craigsmith, PARROT_, FoolBoyMedia, Rosachoque, blaukreuz, cognito perceptu (CC0); Quistard (CC BY 3.0), Processaurus, avakas (CC BY 4.0): full list in the game under Settings → Credits']],
     reskin: ['Chants: edit tools/crowd/chants.py (syllables on a beat grid with notes, and name slots) and run npm run crowd; the sung syllables are cached.',
       'The stadium (distance, reverb, loudness) is tools/crowd/stadium.py, applied as the files are assembled, so it can be changed without singing again.',
       'Recordings: the cuts are in tools/crowd/generate.py (BEDS, SHOTS), the sources (with their licences) in tools/crowd/sources.json.',
@@ -665,7 +665,7 @@ export function buildCatalog(): AssetDef[] {
     ],
     facts: [['Pitch', '174 clips in 15 pools: kicks (grass, hall), touches, bounces (grass, court), steps (grass, wet, snow, court), squeaks, slides, bodies, catches, the post, the boards; the whistle short, long and full time'],
       ['Menus', '13 sounds: move, select, back, toggle, open, close, whoosh, card, reveal, boom, coins, chime, error'], ['Size', '1 MB in all, with a 26 s rain loop (mono 48 kHz mp3 sprites)'],
-      ['Levels', 'Footsteps about 20 dB under the crowd; a kick’s peak about level with it'], ['Credits', '45 recordings: 43 CC0; Zabuhailo, 14GPanskaValaChristoffer (CC BY 4.0). Full list in public/sfx/CREDITS.md']],
+      ['Levels', 'Footsteps about 20 dB under the crowd; a kick’s peak about level with it'], ['Credits', '45 recordings: 43 CC0; Zabuhailo, 14GPanskaValaChristoffer (CC BY 4.0). Full list in the game under Settings → Credits']],
     reskin: ['Pools (which recordings, how long a hit, how many, how clean): POOLS in tools/sfx/generate.py; the sources and their licences in tools/sfx/sources.json. Run npm run sfx.',
       'The menu sounds are synthesised in ui_sounds() in tools/sfx/generate.py (notes, swooshes, a little room).',
       'Levels, the surface kits and what plays when are in src/app/pitchSfx.ts (LV, KITS).'],

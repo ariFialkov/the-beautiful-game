@@ -3,7 +3,7 @@
 of text-to-speech voices.
 
 1. Recordings: real football crowds from Freesound, all under licences that allow commercial use (CC0, or CC BY with
-   credit: see public/crowd/CREDITS.md). They're fetched from the LAION Freesound set on Hugging Face
+   credit: public/crowd/credits.json, shown in the game under Settings -> Credits). They're fetched from the LAION Freesound set on Hugging Face
    (benjamin-paine/freesound-laion-640k: only the rows needed, by HTTP range requests into its Parquet files), cut,
    levelled and encoded: three beds that loop seamlessly (the murmur of a full ground, a roaring one for danger,
    booing) and one-shots (goal roars, the "ooh" of a near miss, boos, a foul's protest, whistles, applause).
@@ -210,13 +210,14 @@ def main():
     print(f'done: {len(man["chants"])} chants, {len(names)} teams, {size / 1e6:.1f} MB in public/crowd')
 
 def credits():
+    # (as JSON, shown in the game under Settings -> Credits: the platform the game is uploaded to takes no .md files)
     src = json.load(open(os.path.join(HERE, 'sources.json')))
-    lines = ['# Crowd sound credits', '', 'The stadium recordings are from [Freesound](https://freesound.org), by the people below. Those marked CC0 are in the public domain; the CC BY ones are used under their licence, with thanks. They have been cut, levelled and re-encoded for the game.', '']
-    for s in src:
-        lic = {'CC0-1.0': 'CC0 1.0', 'CC-BY-4.0': '[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)', 'CC-BY-3.0': '[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)'}[s['license']]
-        lines.append(f'- "{s["title"]}" by {s["user"]}, {s["url"]}, {lic}')
-    lines += ['', 'The chants are sung by voices from [Kokoro](https://github.com/hexgrad/kokoro) (Apache 2.0), a text-to-speech model, made to sing by the game\'s own tools (tools/crowd). No real person\'s voice is used. The tunes are original.', '']
-    open(os.path.join(OUT, 'CREDITS.md'), 'w').write('\n'.join(lines))
+    lic = {'CC0-1.0': ('CC0 1.0', 'https://creativecommons.org/publicdomain/zero/1.0/'), 'CC-BY-4.0': ('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'), 'CC-BY-3.0': ('CC BY 3.0', 'https://creativecommons.org/licenses/by/3.0/')}
+    out = {'title': 'Crowd sound',
+           'intro': 'The stadium recordings are from Freesound (https://freesound.org), by the people below. Those marked CC0 are in the public domain; the CC BY ones are used under their licence, with thanks. They have been cut, levelled and re-encoded for the game.',
+           'items': [{'title': s['title'], 'by': s['user'], 'url': s['url'], 'license': lic[s['license']][0], 'licenseUrl': lic[s['license']][1]} for s in src],
+           'outro': 'The chants are sung by voices from Kokoro (https://github.com/hexgrad/kokoro) (Apache 2.0), a text-to-speech model, made to sing by the game\'s own tools (tools/crowd). No real person\'s voice is used. The tunes are original.'}
+    json.dump(out, open(os.path.join(OUT, 'credits.json'), 'w'), indent=1, ensure_ascii=False)
 
 if __name__ == '__main__':
     main()

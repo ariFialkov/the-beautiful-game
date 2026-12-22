@@ -9,6 +9,7 @@ import { CAM_STYLES } from '../render/camera';
 import { Showcase } from '../render/showcase';
 import { TEAM_BY_ID, rosterOf, startingXI } from '@shared/teams';
 import { focus } from '../ui/focus';
+import { openCredits } from '../ui/credits';
 import { input } from '../input/input';
 
 export class SettingsScreen implements Screen {
@@ -31,6 +32,10 @@ export class SettingsScreen implements Screen {
     prefs.appendChild(toggle('Commentary', () => state.settings.commentary ? 'On' : 'Off', () => state.saveSettings({ commentary: !state.settings.commentary })));
     prefs.appendChild(toggle('Vibration', () => state.settings.vibration ? 'On' : 'Off', () => state.saveSettings({ vibration: !state.settings.vibration })));
     prefs.appendChild(toggle('Camera height', () => `${Math.round(state.settings.cameraHeight * 100)}%`, () => { const v = state.settings.cameraHeight; state.saveSettings({ cameraHeight: v >= 1.4 ? 0.7 : Math.round((v + 0.15) * 100) / 100 }); }));
+    // the people whose recordings, music and voices the game uses (some licences ask to be credited, so they're here)
+    const cr = el('button', 'toggle'); cr.setAttribute('data-focus', ''); cr.innerHTML = '<span>Credits</span><span class="state">View</span>';
+    cr.addEventListener('click', () => openCredits(screen, () => { focus.setRoot(screen); focus.onBack = () => app.router.back(); }));
+    prefs.appendChild(cr);
     grid.appendChild(prefs);
 
     // Camera and controller settings (also in the pause menu during a match)

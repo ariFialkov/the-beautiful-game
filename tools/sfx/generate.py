@@ -3,7 +3,7 @@
 
 Pitch sounds are real recordings: football kicks, footsteps on grass, mud, snow and a sports-hall floor, a referee's
 whistle, the goalpost, the net, glove catches, slides and falls, ball bounces, light rain. All are from Freesound under
-licences that allow commercial use (CC0, or CC BY with credit: public/sfx/CREDITS.md), fetched from the LAION Freesound
+licences that allow commercial use (CC0, or CC BY with credit: public/sfx/credits.json, shown under Settings -> Credits), fetched from the LAION Freesound
 set on Hugging Face (only the rows needed, by HTTP range requests). Most recordings hold many hits (a run of kicks, a
 walk across a field): each is found by its onset, cut, faded and levelled, and the cleanest (by how far it stands over
 the background) are kept, spread across the recordings so no one recording dominates a pool.
@@ -272,11 +272,13 @@ def credits():
     src = [s for s in json.load(open(os.path.join(HERE, 'sources.json'))) if s['id'] in used]
     missing = used - {s['id'] for s in src}
     if missing: raise SystemExit(f'no credit for recordings {sorted(missing)}: add them to tools/sfx/sources.json')
-    lic = {'CC0-1.0': 'CC0 1.0', 'CC-BY-4.0': '[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)', 'CC-BY-3.0': '[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)'}
-    lines = ['# Sound effect credits', '', 'The pitch sounds are cut from recordings on [Freesound](https://freesound.org), by the people below. Those marked CC0 are in the public domain; the CC BY ones are used under their licence, with thanks. They have been cut into single hits, faded, levelled and re-encoded.', '']
-    lines += [f'- "{s["title"]}" by {s["user"]}, {s["url"]}, {lic[s["license"]]}' for s in src]
-    lines += ['', 'The interface sounds are made by the game\'s own tools (tools/sfx/generate.py).', '']
-    open(os.path.join(OUT, 'CREDITS.md'), 'w').write('\n'.join(lines))
+    # (as JSON, shown in the game under Settings -> Credits: the platform the game is uploaded to takes no .md files)
+    lic = {'CC0-1.0': ('CC0 1.0', 'https://creativecommons.org/publicdomain/zero/1.0/'), 'CC-BY-4.0': ('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'), 'CC-BY-3.0': ('CC BY 3.0', 'https://creativecommons.org/licenses/by/3.0/')}
+    out = {'title': 'Sound effects',
+           'intro': 'The pitch sounds are cut from recordings on Freesound (https://freesound.org), by the people below. Those marked CC0 are in the public domain; the CC BY ones are used under their licence, with thanks. They have been cut into single hits, faded, levelled and re-encoded.',
+           'items': [{'title': s['title'], 'by': s['user'], 'url': s['url'], 'license': lic[s['license']][0], 'licenseUrl': lic[s['license']][1]} for s in src],
+           'outro': 'The interface sounds are made by the game\'s own tools (tools/sfx/generate.py).'}
+    json.dump(out, open(os.path.join(OUT, 'credits.json'), 'w'), indent=1, ensure_ascii=False)
 
 if __name__ == '__main__':
     main()
