@@ -1,4 +1,5 @@
 import { audio } from './audio';
+import { music } from './music';
 
 export type ScreenName = 'home' | 'kickoff' | 'futsal' | 'fut' | 'freekick' | 'match' | 'settings' | 'admin';
 export interface Screen { mount(root: HTMLElement, params?: Record<string, unknown>): void; unmount(): void; }
@@ -18,6 +19,7 @@ export class Router {
     this.root.innerHTML = '';
     const screen = f();
     this.current = { name, screen };
+    music.setActive(name !== 'match'); // (the menus have music; a match has its ground)
     screen.mount(this.root, params);
     if (this.history.length > 12) this.history.shift();
   }

@@ -1,0 +1,50 @@
+{
+ "target": -14.0,
+ "tracks": [
+  {
+   "id": "everyday-is-a-holiday",
+   "file": "everyday-is-a-holiday.mp3",
+   "title": "Everyday Is a Holiday",
+   "artist": "Queens of Ocean 11 · Brotheration Records",
+   "seconds": 160.9,
+   "lufs": -14.4,
+   "source": "brotheration_records-everyday-is-a-holiday-queens-of-ocean-11-brotheration-records-325618.mp3"
+  },
+  {
+   "id": "pasos-de-fuego",
+   "file": "pasos-de-fuego.mp3",
+   "title": "Pasos de Fuego",
+   "artist": "Djovan",
+   "seconds": 153.1,
+   "lufs": -14.4,
+   "source": "djovan-pasos-de-fuego-502337.mp3"
+  },
+  {
+   "id": "samba-do-coracao-da-cidade",
+   "file": "samba-do-coracao-da-cidade.mp3",
+   "title": "Samba do Coração da Cidade",
+   "artist": "Djovan",
+   "seconds": 179.9,
+   "lufs": -14.4,
+   "source": "djovan-samba-do-coracao-da-cidade-502369.mp3"
+  },
+  {
+   "id": "my-flow",
+   "file": "my-flow.mp3",
+   "title": "My Flow",
+   "artist": "Evgeny Bardyuzha",
+   "seconds": 138.8,
+   "lufs": -14.4,
+   "source": "evgeny_bardyuzha-my-flow-uk-drill-no-copyright-331036.mp3"
+  },
+  {
+   "id": "no-limit",
+   "file": "no-limit.mp3",
+   "title": "No Limit",
+   "artist": "VoiceEmpireRecords",
+   "seconds": 165.1,
+   "lufs": -14.4,
+   "source": "voiceempirerecords-no-limit-568132.mp3"
+  }
+ ]
+}

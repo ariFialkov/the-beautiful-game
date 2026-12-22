@@ -6,6 +6,7 @@ import { state, isTouchDevice } from '../app/state';
 import { rounds, money, testOutcome } from '../app/platform';
 import type { OpenRound } from '../app/rounds';
 import { audio } from '../app/audio';
+import { music } from '../app/music';
 import { el, button, topbar, betPanel, futCard, teamVars, teamBlock } from '../ui/components';
 import { Showcase } from '../render/showcase';
 import { FreeKickGame, type FKSide } from '../freekick/freekick';
@@ -128,7 +129,7 @@ export class FreeKickScreen implements Screen {
     const [hk, ak] = pickKits(home, away);
     const game = new FreeKickGame(app.stage, script, side(homeId, hk, `${homeId}:${hk === home.home ? 'h' : 'a'}`, taker), side(awayId, ak, `${awayId}:${ak === away.home ? 'h' : 'a'}`), Math.random() < 0.7, resolveSurface(false));
     this.game = game;
-    input.menuMode = false; audio.unlock(); audio.startCrowd(); audio.crowdLevel(0.12);
+    input.menuMode = false; audio.unlock(); audio.startCrowd(); audio.crowdLevel(0.12); music.setActive(false);
     // the crowd (your side's ground): the murmur, a hush and a swell on each run-up, the reactions, a chant between kicks
     this.crowd = null; CrowdSound.load([homeId, awayId]).then((c) => { if (!c || this.ended || this.game !== game) { c?.stop(); return; } this.crowd = c; audio.realCrowd = true; c.setBeds(0.75, 0, 0); });
     let lastChant = 0;

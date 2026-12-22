@@ -13,7 +13,8 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "commentary": "${PYTHON:-tools/commentary/.venv/bin/python} tools/commentary/generate.py",
     "crowd": "${PYTHON:-tools/crowd/.venv/bin/python} tools/crowd/generate.py",
-    "sfx": "${PYTHON:-tools/crowd/.venv/bin/python} tools/sfx/generate.py"
+    "sfx": "${PYTHON:-tools/crowd/.venv/bin/python} tools/sfx/generate.py",
+    "music": "python3 tools/music/build.py"
   },
   "dependencies": {
     "@rollerz/framework": "^0.2.1",

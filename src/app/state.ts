@@ -12,6 +12,8 @@ export interface Settings {
   vibration: boolean;
   /** The two-voice match commentary. */
   commentary: boolean;
+  /** The menus' music. */
+  music: boolean;
   /** Match camera for 11-a-side games, and for futsal. */
   camera: CamStyle;
   cameraFutsal: CamStyle;
@@ -22,7 +24,7 @@ export interface Settings {
 type Listener = () => void;
 
 class AppState {
-  settings: Settings = { sound: true, quality: 'auto', cameraHeight: 1, showTouch: 'auto', vibration: true, commentary: true, camera: 'tele', cameraFutsal: 'end', controls: { pass: 'assisted', shot: 'assisted', switching: 'auto' } };
+  settings: Settings = { sound: true, quality: 'auto', cameraHeight: 1, showTouch: 'auto', vibration: true, commentary: true, music: true, camera: 'tele', cameraFutsal: 'end', controls: { pass: 'assisted', shot: 'assisted', switching: 'auto' } };
   homeTeamId = 'lon-royals';
   awayTeamId = 'mad-blancos';
   /** Free Kick: the player who takes yours (his club is your side). Empty: your team's best striker of the ball. */

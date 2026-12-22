@@ -17,7 +17,7 @@ export const debug = new URLSearchParams(location.search).has('debug');
 export const rounds = new Rounds(window.RollerzSDK ?? null, window.ragency ?? null, {
   debug,
   onChange: () => state.emit(),
-  onMute: (muted) => audio.setMuted(muted),
+  onMute: (muted) => { audio.setMuted(muted); state.emit(); }, // (the radio hides while muted)
 });
 export const money = (amount: number) => rounds.money(amount);
 

@@ -683,5 +683,28 @@ export function buildCatalog(): AssetDef[] {
       return { object: g, env: 'studio', bounds: box(-0.1, 0, -0.06, 0.13, 0.12, 0.06) };
     },
   });
+  list.push({
+    id: 'menu-music', name: 'Menu music', category: 'Audio', kinds: ['audio'], modes: ['menus'],
+    summary: 'A shuffled playlist behind the menus, every song at the same loudness, with a now-playing pill (title, artist, skip) in the top bar.',
+    description: [
+      'Royalty-free songs play behind the menus in a random order, every song once before any repeats, and fade out for a match or a duel (the same song picks up where it left off after).',
+      'Each song is levelled by its integrated loudness (EBU R128) with one fixed gain to -14 LUFS, so none is louder or quieter than the last; the mix itself is untouched.',
+      'The radio pill in the top bar shows the song and its artist, how far in it is, and skips to the next one.',
+    ],
+    facts: [['Songs', '5: Everyday Is a Holiday (Queens of Ocean 11 · Brotheration Records), Pasos de Fuego and Samba do Coração da Cidade (Djovan), My Flow (Evgeny Bardyuzha), No Limit (VoiceEmpireRecords)'],
+      ['Loudness', 'Came in at -9.0 to -13.6 LUFS; all now -14.4 LUFS (within 0.1 dB), peaks -1.5 dBTP or below'], ['Size', '12.8 MB, streamed one song at a time (128 kb/s stereo)']],
+    reskin: ['Add or change songs: tools/music/playlist.json and tools/music/originals/, then npm run music.', 'The pill: src/ui/radio.ts and .radio in src/styles/base.css. The player (level, fades, shuffle): src/app/music.ts.'],
+    source: [{ file: 'src/app/music.ts', find: 'class MenuMusic', label: 'The player', lines: 30 }, { file: 'tools/music/build.py', find: 'def main(', label: 'Levelling', lines: 20 }],
+    tags: ['audio', 'music', 'playlist', 'radio', 'menu', 'loudness'],
+    html: `<div class="block"><h3>Listen</h3><p>Pasos de Fuego, Djovan</p><audio controls preload="none" src="../music/pasos-de-fuego.mp3"></audio><p>My Flow, Evgeny Bardyuzha</p><audio controls preload="none" src="../music/my-flow.mp3"></audio></div>`,
+    build: () => {
+      // (a pair of headphones, to stand for it in the viewer)
+      const g = new THREE.Group(); const dark = new THREE.MeshStandardMaterial({ color: 0x1b2340, roughness: 0.4 }); const blue = new THREE.MeshStandardMaterial({ color: 0x4a93ff, roughness: 0.35 });
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.012, 12, 40, Math.PI), dark); band.position.y = 0.12;
+      for (const sx of [-1, 1]) { const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 28), blue); cup.rotation.z = Math.PI / 2; cup.position.set(sx * 0.11, 0.1, 0); g.add(cup); }
+      g.add(band);
+      return { object: g, env: 'studio', bounds: box(-0.14, 0.05, -0.05, 0.14, 0.25, 0.05) };
+    },
+  });
   return list;
 }

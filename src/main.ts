@@ -12,6 +12,8 @@ import { rounds, money, debug, openDevPanel } from './app/platform';
 import type { RoundError } from './app/rounds';
 import { audio, type UiSound } from './app/audio';
 import { Sfx } from './app/sfx';
+import { music } from './app/music';
+import { mountRadio } from './ui/radio';
 import { input } from './input/input';
 import { focus } from './ui/focus';
 import { el, button } from './ui/components';
@@ -40,6 +42,9 @@ async function boot() {
   initPortraits(app.stage);
   app.ui = el('div'); app.ui.id = 'ui'; rootEl.appendChild(app.ui);
   app.router = new Router(app.ui);
+  // the menu music's now-playing pill (over every screen; it shows itself only while the music plays)
+  const radio = mountRadio(rootEl);
+  state.subscribe(() => { music.setEnabled(state.settings.music); radio(); });
   app.router.register('home', () => new HomeScreen());
   app.router.register('kickoff', () => new SetupScreen('kickoff'));
   app.router.register('futsal', () => new SetupScreen('futsal'));
@@ -72,7 +77,7 @@ async function boot() {
     hovered = t; if (t && !t.hasAttribute('disabled')) audio.ui('move');
   });
   // Unlock audio + keep settings applied on first interaction.
-  const unlock = () => { audio.unlock(); audio.setEnabled(state.settings.sound); void Sfx.load(); };
+  const unlock = () => { audio.unlock(); audio.setEnabled(state.settings.sound); void Sfx.load(); music.setEnabled(state.settings.music); music.setActive(app.router.name !== 'match'); music.start(); };
   window.addEventListener('pointerdown', unlock, { once: true }); window.addEventListener('keydown', unlock, { once: true });
   audio.setEnabled(state.settings.sound);
 
@@ -91,7 +96,7 @@ async function boot() {
   }
   loading.remove();
   // Opt-in debug handle for automated browser checks: open the game with ?debug in the URL.
-  if (debug) { (window as any).__tbg = app; (window as any).__tbgInput = input; (window as any).__tbgRounds = rounds; (window as any).__tbgAudio = audio; (window as any).__tbgSfx = Sfx; }
+  if (debug) { (window as any).__tbg = app; (window as any).__tbgInput = input; (window as any).__tbgRounds = rounds; (window as any).__tbgAudio = audio; (window as any).__tbgSfx = Sfx; (window as any).__tbgMusic = music; }
   app.router.go('home');
   // Keep the balance fresh when returning to the game.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void rounds.refresh(); });

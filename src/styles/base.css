@@ -259,3 +259,24 @@ kbd { display: inline-block; padding: 1px 6px; background: rgba(255, 255, 255, 0
   .stakebar > .sb-block { border-right: 0; }
   .stakebar .go { flex: 1 1 100%; } .stakebar .go .btn { width: 100%; clip-path: none; padding-left: 22px; }
 }
+
+/* ---------- the menu music's now-playing pill (top bar, centred) ---------- */
+.radio { position: fixed; z-index: 40; left: 50%; top: calc(14px + var(--safe-t) + 7px); height: 36px; width: min(300px, 34vw); transform: translate(-50%, -6px);
+  display: flex; align-items: center; gap: 10px; padding: 0 4px 0 12px; background: var(--plate); border: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); opacity: 0; pointer-events: none; transition: opacity 0.35s ease, transform 0.35s ease; }
+.radio.on { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.radio-eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex: 0 0 auto; }
+.radio-eq i { width: 3px; height: 100%; background: var(--blue-2); transform-origin: bottom; animation: radio-eq 0.9s ease-in-out infinite; }
+.radio-eq i:nth-child(2) { animation-delay: -0.3s; animation-duration: 0.7s; background: var(--red-2); } .radio-eq i:nth-child(3) { animation-delay: -0.55s; animation-duration: 1.1s; }
+.radio.paused .radio-eq i { animation-play-state: paused; }
+@keyframes radio-eq { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+.radio-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.05; transition: opacity 0.2s ease, transform 0.2s ease; }
+.radio-text.out { opacity: 0; transform: translateY(-4px); }
+.radio-title { font-weight: 700; font-size: 13px; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radio-artist { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.radio-skip { flex: 0 0 auto; width: 30px; height: 28px; display: grid; place-items: center; border: 0; padding: 0; color: var(--text); background: rgba(255, 255, 255, 0.06); cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+.radio-skip:hover, .radio-skip:focus-visible { background: var(--blue); outline: none; }
+.radio-skip:active { transform: scale(0.94); }
+.radio-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.08); }
+.radio-bar i { display: block; height: 100%; background: var(--blue-2); transform-origin: left; transform: scaleX(0); transition: transform 0.25s linear; }
+@media (max-height: 520px) { .radio { top: calc(8px + var(--safe-t) + 4px); height: 30px; width: min(250px, 31vw); gap: 8px; padding-left: 10px; } .radio-title { font-size: 12px; } .radio-artist { font-size: 10px; } .radio-skip { width: 26px; height: 24px; } }
