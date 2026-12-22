@@ -39,7 +39,9 @@ class Remote implements Backend {
   async setPicks(day: string, ids: string[] | null, key: string) { await this.req('/picks', { method: 'PUT', body: JSON.stringify({ day, ids }), headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } }); }
 }
 
-/** No server configured: the same thing on this device (its own submissions, its own top three), in IndexedDB. */
+/** No server configured: the same thing on this device, in IndexedDB: its own submissions, its own top three. Only
+ *  today's are kept (the day's three at most, about 115 kB each: under half a megabyte in all); earlier days are
+ *  cleared whenever the highlights are looked at or added to. */
 class Local implements Backend {
   readonly shared = false;
   private db: Promise<IDBDatabase> | null = null;
@@ -56,32 +58,31 @@ class Local implements Backend {
   }
   private async put(x: object) { const db = await this.open(); return new Promise<void>((ok, fail) => { const t = db.transaction('items', 'readwrite'); t.objectStore('items').put(x); t.oncomplete = () => ok(); t.onerror = () => fail(t.error); }); }
   private async drop(id: string) { const db = await this.open(); return new Promise<void>((ok) => { const t = db.transaction('items', 'readwrite'); t.objectStore('items').delete(id); t.oncomplete = () => ok(); t.onerror = () => ok(); }); }
-  async quota() { const used = (await this.all(dayKey())).length; return { remaining: Math.max(0, HIGHLIGHTS.perDay - used), limit: HIGHLIGHTS.perDay }; }
+  /** Clear out anything that isn't today's (and, should there somehow be more, all but today's best three). */
+  private async tidy() {
+    const today = dayKey(); const all = await this.all();
+    const mine = all.filter((x) => x.day === today).sort((a, b) => b.score - a.score || a.at - b.at);
+    for (const x of [...all.filter((y) => y.day !== today), ...mine.slice(HIGHLIGHTS.perDay)]) await this.drop(x.id);
+    try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith('tbg.hlPicks.') && k !== `tbg.hlPicks.${today}`) localStorage.removeItem(k); } } catch { /* */ }
+  }
+  async quota() { await this.tidy(); const used = (await this.all(dayKey())).length; return { remaining: Math.max(0, HIGHLIGHTS.perDay - used), limit: HIGHLIGHTS.perDay }; }
   async submit(device: string, gz: Uint8Array): Promise<Submitted> {
     try {
-      const day = dayKey(); const used = (await this.all(day)).length;
+      await this.tidy(); const day = dayKey(); const used = (await this.all(day)).length;
       if (used >= HIGHLIGHTS.perDay) return { ok: false, remaining: 0, error: 'No submissions left today' };
       const r = decodeReplay(await unpack(gz)); const s = scoreReplay(r); const m = r.meta;
-      // (the old days go, as on the server)
-      const keep = dayKey(Date.now() - HIGHLIGHTS.keepDays * 86400000);
-      for (const x of await this.all()) if (x.day < keep) await this.drop(x.id);
       await this.put({ id: crypto.randomUUID(), day, score: s.score, label: s.label, handle: handleOf(device), parts: s.parts, at: Date.now(), bytes: gz,
         info: { mode: m.mode, teams: m.teams, scorer: m.scorer, scorerTeam: m.scorerTeam, minute: m.minute, score: m.score, surface: m.surface } });
       return { ok: true, remaining: HIGHLIGHTS.perDay - used - 1, score: s.score, label: s.label };
     } catch (e: any) { return { ok: false, remaining: -1, error: e?.message ?? 'Could not save it' }; }
   }
   async top(): Promise<Top> {
-    const today = dayKey(); const picks = this.picks(today);
-    if (picks) { const all = await this.all(today); const items = picks.map((id) => all.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x); if (items.length) return { mode: 'manual', items }; }
-    const items: HighlightItem[] = [];
-    for (let back = 0; back < 3 && items.length < HIGHLIGHTS.reel; back++) {
-      const best = (await this.all(dayKey(Date.now() - back * 86400000))).sort((a, b) => b.score - a.score || a.at - b.at);
-      items.push(...best.slice(0, HIGHLIGHTS.reel - items.length));
-    }
-    return { mode: 'auto', items };
+    await this.tidy(); const today = dayKey(); const all = (await this.all(today)).sort((a, b) => b.score - a.score || a.at - b.at); const picks = this.picks(today);
+    if (picks) { const items = picks.map((id) => all.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x); if (items.length) return { mode: 'manual', items }; }
+    return { mode: 'auto', items: all.slice(0, HIGHLIGHTS.reel) };
   }
   async replay(item: HighlightItem) { const x = (await this.all(item.day)).find((y) => y.id === item.id); if (!x) throw new Error('gone'); return x.bytes; }
-  async list(day: string) { return { items: (await this.all(day)).sort((a, b) => b.score - a.score), picks: this.picks(day) }; }
+  async list(day: string) { await this.tidy(); return { items: (await this.all(day)).sort((a, b) => b.score - a.score), picks: this.picks(day) }; }
   async setPicks(day: string, ids: string[] | null) { try { if (ids) localStorage.setItem(`tbg.hlPicks.${day}`, JSON.stringify(ids)); else localStorage.removeItem(`tbg.hlPicks.${day}`); } catch { /* */ } }
   private picks(day: string): string[] | null { try { const s = localStorage.getItem(`tbg.hlPicks.${day}`); return s ? JSON.parse(s) : null; } catch { return null; } }
 }

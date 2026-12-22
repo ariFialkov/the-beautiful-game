@@ -715,7 +715,7 @@ export function buildCatalog(): AssetDef[] {
       'The reel: an opening sting, then No. 3 to No. 1, each a title card (kind of goal, scorer, fixture, minute, rating, the anonymous submitter) and the goal on the replay cameras under a caption. With ?debug, Choose the reel sets the three by hand.',
     ],
     facts: [['Limits', '3 a day per player (device), 8 per network address, 500 in all; kept 7 days'], ['Replay', '15 fps, places to 1 cm, joints to a byte per component, delta-coded and gzipped'],
-      ['Server', 'A Cloudflare Worker with an R2 bucket (server/highlights); without one, the same on the device'], ['Manual mode', 'Needs the server’s ADMIN_KEY (a Cloudflare secret), entered on the dev’s device']],
+      ['Storage', 'On the device: today’s submissions only (3 at most, under half a megabyte); an optional shared server is ready in server/highlights'], ['Manual mode', 'Needs the server’s ADMIN_KEY (a Cloudflare secret), entered on the dev’s device']],
     reskin: ['The rating’s weights: scoreReplay() in shared/highlights.ts (the server uses the same file).', 'Limits: HIGHLIGHTS in shared/highlights.ts. The reel’s look: src/styles/highlights.css.'],
     source: [{ file: 'shared/highlights.ts', find: 'export function scoreReplay', label: 'The rating', lines: 40 }, { file: 'server/highlights/src/worker.ts', find: 'async function submit', label: 'The server', lines: 24 }],
     tags: ['highlights', 'replay', 'reel', 'goal of the day', 'top 3', 'submit', 'ugc'],
