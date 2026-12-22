@@ -348,9 +348,20 @@ export class CommentaryDirector {
   private exchangeGroups(tag: string) { const out: string[] = []; for (let i = 1; i < 20; i++) if (this.bank.lines(`x.${tag}.${i}`).length) out.push(`x.${tag}.${i}`); return out; }
 
   /* ---------------------------------------------- from the screen ---------------------------------------------- */
-  /** The match is about to start: the welcome, the two teams, and the co-commentator's view of it. */
+  /** The match is about to start: the welcome (the two of them saying who they are), the two teams, and the
+   *  co-commentator's view of it. */
   intro(homeId: string | null, awayId: string | null, futsal: boolean) {
     if (this.introAt >= 0) return; this.introAt = this.t;
+    // usually the two of them introduce themselves (by name: Neil Fairbank and Callum Hale), then the lead names the
+    // teams; otherwise the lead's own welcome
+    const intros = this.exchangeGroups('intro');
+    if (intros.length && this.chance(0.85)) {
+      const g = intros[Math.floor(this.rand() * intros.length)];
+      const teams = homeId && awayId ? [this.pick('intro.match'), this.bank.team(homeId, 'home'), this.bank.team(awayId, 'away')] : [];
+      this.say([...this.bank.lines(g), ...teams, ...(futsal ? [this.pick('intro.futsal')] : teams.length ? [] : [this.pick('intro.after')])], P.setpiece + 0.6, 6);
+      this.say([this.pick('intro.colour')], P.setpiece + 0.5, 14, 0.2);
+      return;
+    }
     this.say([this.pick('intro.open'), ...(homeId && awayId ? [this.bank.team(homeId, 'home'), this.bank.team(awayId, 'away')] : [])], P.setpiece + 0.6, 6);
     this.say([this.pick(futsal ? 'intro.futsal' : 'intro.after')], P.setpiece + 0.6, 8);
     this.say([this.pick('intro.colour')], P.setpiece + 0.5, 10, 0.2);

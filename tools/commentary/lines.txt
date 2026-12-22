@@ -26,6 +26,24 @@ intro.colour|C|1|Absolutely. I think the battle in midfield will decide it.
 intro.colour|C|1|Hard to call, this one. Whoever takes their chances will win it.
 intro.colour|C|1|It's all about the start. Settle early, keep the ball, and the crowd will get right behind you.
 intro.futsal|L|1|Five against five, in the cage. It's quick, it's tight, and there's nowhere to hide.
+# The two of them introducing themselves (an exchange, then the lead names the teams: intro.match runs on into the
+# team names, "Tonight, it's... Royals, against... Blancos."). Neil Fairbank and Callum Hale are made up.
+x.intro.1|L|1|Good evening, and a very warm welcome. I'm Neil Fairbank, and alongside me, as ever, is Callum Hale.
+x.intro.1|C|1|[-0.1]Evening, Neil. Evening, everyone. Cracking night for it.|warm
+x.intro.2|L|1|Hello, and welcome along. Neil Fairbank with you, and I'm joined in the commentary box by Callum Hale.
+x.intro.2|C|1|[-0.05]Thanks, Neil. Hello, everybody. I can't wait for this one.|warm
+x.intro.3|L|1|Welcome, everybody. I'm Neil Fairbank.
+x.intro.3|C|1|[0.05]And I'm Callum Hale. Good to have you with us.|warm
+x.intro.3|L|1|[-0.05]Big night, this one, Callum.
+x.intro.3|C|1|[-0.1]It certainly is.|warm
+x.intro.4|L|1|Good evening from the commentary box. Neil Fairbank here, with my old friend Callum Hale.
+x.intro.4|C|1|[-0.1]Less of the old, Neil. Hello, everyone, and welcome.|warm
+x.intro.5|L|1|Hello again, and welcome to the game. I'm Neil Fairbank.
+x.intro.5|C|1|[0.05]And I'm Callum Hale. What a setting for a game of football, Neil.|warm
+x.intro.5|L|1|[-0.1]Isn't it just.
+intro.match|L|1|Tonight, it's|carry
+intro.match|L|1|And this evening, it's|carry
+intro.match|L|1|It's|carry
 
 # --- kick-offs --------------------------------------------------------------------------------------------------
 kickoff.first|L|2|And we're under way!
@@ -342,7 +360,7 @@ shootout.end|L|3|And they've won it on penalties!
 shootout.end|L|3|That's it! They win the shootout!
 
 # --- exchanges: the two voices trading, in the lulls ----------------------------------------------------------
-# The lead is Neil, the co-commentator Callum (both made up). A line can start with a cue saying how it comes in
+# The lead is Neil (Fairbank), the co-commentator Callum (Hale): both made up. A line can start with a cue saying how it comes in
 # after the line before it: [-0.2] starts 0.2 s before that one ends (talking over its last moment, the way a
 # reply comes "without missing a beat"), [0.3] leaves a 0.3 s pause, and [cut 0.8] cuts in 80% of the way through
 # it, the first voice giving way. Without a cue the turn comes after a quick, natural beat.

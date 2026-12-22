@@ -63,12 +63,22 @@ def _voiced_runs(times, voiced, gap=0.03):
     return runs
 
 
-def emote(audio: np.ndarray, sr: int, p: dict) -> np.ndarray:
+# Cleaning the voice (all deliveries): the text-to-speech voices creak - their pitch drops into vocal fry at the ends
+# of phrases and wobbles from one cycle to the next, which is what makes them sound gravelly. The resynthesis puts the
+# pulses back evenly: the pitch is tracked down to LO Hz (so creak is found, and re-pulsed, rather than copied over
+# as noise), the frame-to-frame wobble on top of the melody is held to WOBBLE semitones, and the melody is kept from
+# sinking more than FLOOR semitones under the clip's median (eased, not clipped).
+CLEAN = dict(lo=40, wobble=0.35, floor=-5.0)
+
+
+def emote(audio: np.ndarray, sr: int, p: dict, clean: dict | None = None) -> np.ndarray:
+    c0 = CLEAN if clean is None else clean
     import parselmouth
     from parselmouth.praat import call
     snd = parselmouth.Sound(np.asarray(audio, dtype=np.float64), sampling_frequency=sr)
     dur = snd.get_total_duration()
-    pitch = snd.to_pitch_ac(0.005, 60, 500)
+    lo = c0.get('lo', 60)
+    pitch = snd.to_pitch_ac(0.005, lo, 500)
     times = pitch.xs(); f0 = pitch.selected_array['frequency']; voiced = f0 > 0
     if voiced.sum() < 6: return np.asarray(audio, dtype=np.float32)
     med = float(np.median(f0[voiced])); tn = times / dur
@@ -77,7 +87,9 @@ def emote(audio: np.ndarray, sr: int, p: dict) -> np.ndarray:
     # was, or the widening would make the voice warble
     melody = st.copy(); vi = np.where(voiced)[0]
     if len(vi) > 12: melody[vi] = np.convolve(np.pad(st[vi], 6, mode='edge'), np.ones(13) / 13, mode='valid')
-    st = melody * p['rng'] + (st - melody)
+    wob = st - melody
+    if c0.get('wobble') is not None: wob = np.clip(wob, -c0['wobble'], c0['wobble'])
+    st = melody * p['rng'] + wob
     c = p.get('contour'); add = np.zeros(len(times))
     if c and c[0] == 'rise': add = c[1] + (c[2] - c[1]) * tn ** 1.5
     elif c and c[0] == 'fall': add = c[1] + (c[2] - c[1]) * np.sqrt(tn)
@@ -89,7 +101,11 @@ def emote(audio: np.ndarray, sr: int, p: dict) -> np.ndarray:
         w = np.clip((times - t0) / max(t1 - t0, 1e-3), 0, 1); w = w * w * (3 - 2 * w)
         target = target * (1 - w) + (p['carry'] + p['shift'] * 0.5) * w
     target = np.minimum(target, CEILING)
-    man = call(snd, 'To Manipulation', 0.005, 60, 500)
+    if c0.get('floor') is not None:
+        # a soft floor: below it, only a third of the fall remains (and smoothly: a 1-semitone knee)
+        f = c0['floor'] + p['shift']; d = target - f
+        target = np.where(d >= 1, target, f + np.where(d > -1, (d + 1) ** 2 / 4, 0) + np.minimum(0, d + 1) / 3)
+    man = call(snd, 'To Manipulation', 0.005, lo, 500)
     tier = call('Create PitchTier', 'pitch', 0, dur)
     for t, s, v in zip(times[::2], target[::2], voiced[::2]):
         if v: call(tier, 'Add point', float(t), float(med * 2 ** (s / 12)))

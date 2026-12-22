@@ -18,13 +18,15 @@ test('the commentary box: one voice at a time, every goal called, no line twice 
     const turns = said.slice(1).map((s, i) => [said[i], s] as const).filter(([p, s]) => p.last !== s.first && p.stoppedAt === undefined && s.t - (p.t + p.len) < 1).map(([p, s]) => s.t - (p.t + p.len));
     assert.ok(turns.filter((g) => g <= 0.34).length / turns.length > 0.6, `${mode}: handovers ${turns.map((g) => g.toFixed(2)).join(' ')}`);
     assert.ok(turns.some((g) => g < 0), `${mode}: one sometimes comes in over the end of the other`);
-    // the welcome, with both teams named
-    assert.deepEqual(said[0].what.slice(1), ['team:lon-royals', 'team:mad-blancos'], `${mode}: the intro names the teams`);
+    // the welcome (or the two of them introducing themselves), with both teams named
+    const w = said[0].what; const ti = w.indexOf('team:lon-royals');
+    assert.ok(w[0].startsWith('intro.open') || w[0].startsWith('x.intro.'), `${mode}: opens with a welcome: ${w.join(' ')}`);
+    assert.ok(ti > 0 && w[ti + 1] === 'team:mad-blancos', `${mode}: the intro names the teams: ${w.join(' ')}`);
     // every goal: the call comes at once
     for (const g of goals) assert.ok(said.some((s) => s.t >= g && s.t < g + 0.3 && s.what[0].startsWith('goal.')), `${mode}: the goal at ${g.toFixed(1)} is called`);
     // a variety of things, and the same line never twice in a row
     const cats = new Set(said.flatMap((s) => s.what.map((w) => w.split(':')[0])));
-    for (const c of ['intro.open', 'name', 'x.', 'halftime', 'fulltime']) assert.ok([...cats].some((k) => k.startsWith(c)), `${mode}: says ${c}`);
+    for (const c of ['intro', 'name', 'x.', 'halftime', 'fulltime']) assert.ok([...cats].some((k) => k.startsWith(c)), `${mode}: says ${c}`);
     const lastOf = new Map<string, string>();
     for (const s of said) s.what.forEach((w, i) => {
       if (w.startsWith('name') || w.startsWith('team') || w.startsWith('x.') || (manifest.lines[w]?.length ?? 0) < 2) return;
@@ -77,4 +79,20 @@ test('the exchanges: a cue in lines.txt times the reply, a cut-in silences the v
   const parts = lines.map((clip, i) => ({ clip, ...p[i] }));
   const { start, end } = timeline(parts);
   assert.ok(Math.abs(start[1] - cut * lines[0].d) < 1e-9 && end >= start[2] + lines[2].d - 1e-9, `timeline ${start.map((x) => x.toFixed(2))} end ${end.toFixed(2)}`);
+});
+
+test('the commentary box: before kick-off they usually introduce themselves by name, then the teams', () => {
+  let intros = 0; const used = new Set<string>();
+  // (seeds well apart: the box's seeded dice give near-identical first throws for seeds a letter apart)
+  for (const seed of ['harbour', 'quill', 'tangerine', 'velvet', 'oxbow', 'meridian', 'falcon', 'zephyr', 'lantern', 'copper', 'orchid', 'basalt']) {
+    const { said } = commentate('kickoff', seed, 0.5);
+    const w = said[0].what;
+    if (!w[0].startsWith('x.intro.')) continue;
+    intros++; used.add(w[0]);
+    assert.ok(said[0].who.includes('L') && said[0].who.includes('C'), `both of them speak in it: ${w.join(' ')}`);
+    const m = w.indexOf(w.find((x) => x.startsWith('intro.match'))!);
+    assert.ok(m > 0 && w[m + 1] === 'team:lon-royals' && w[m + 2] === 'team:mad-blancos', `then the teams: ${w.join(' ')}`);
+  }
+  assert.ok(intros >= 8, `introductions in ${intros} of 12 matches`);
+  assert.ok(used.size >= 3, `more than one opening: ${[...used].join(' ')}`);
 });
