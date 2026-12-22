@@ -30,6 +30,8 @@ import { CommentaryDirector } from '../commentary/director';
 import { CommentaryVoices } from '../commentary/voices';
 import { CrowdSound } from '../app/crowdSound';
 import { Sfx } from '../app/sfx';
+import { highlights, type Submitted } from '../app/highlights';
+import { REPLAY_FPS } from '@shared/highlights';
 import { PitchSfx } from '../app/pitchSfx';
 import { CrowdDirector } from '../app/crowdDirector';
 import * as THREE from 'three';
@@ -95,12 +97,16 @@ export class MatchScreen implements Screen {
       <div class="pen-panel"><b>PENALTY</b><div class="pen-timing"><span class="green"></span><i></i></div><div class="fk-curl-label">Hold shoot for power · press again as he strikes it</div></div>
       <div class="fk-panel"><b>FREE KICK</b>${spinDialHTML()}<div class="fk-curl-label"></div><div class="pen-timing"><span class="green"></span><i></i></div></div>
       <div class="controls-hint"></div>
-      <div class="replay-tag"><b>REPLAY</b><span class="skip"></span></div><div class="wipe"></div>
+      <div class="replay-tag"><b>REPLAY</b><button class="hl-submit" type="button" data-sfx="none"><i>★</i><span><em>Submit highlight</em><small></small></span><kbd></kbd></button><span class="skip"></span></div><div class="wipe"></div>
       <div class="letterbox top"></div><div class="letterbox bottom"><span class="skip"></span></div>
       <div class="pausebtn"></div>`;
     hud.querySelector('.pausebtn')!.appendChild(button('II', 'small', () => this.togglePause()));
     this.minimap = new Minimap(match, [hk.primary, ak.primary]); hud.appendChild(this.minimap.el);
     hud.querySelector('.replay-tag')!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.view.endReplay(); });
+    // (submitting the goal as a highlight: its own button, which doesn't skip the replay)
+    const hlb = hud.querySelector('.hl-submit') as HTMLElement;
+    hlb.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); void this.submitHighlight(); });
+    hlb.addEventListener('click', (e) => e.stopPropagation());
     hud.querySelector('.letterbox.bottom .skip')!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.match.skipCelebration(); });
     this.banner = hud.querySelector('.banner')!; this.toast = hud.querySelector('.toast')!; this.power = hud.querySelector('.power')!;
     root.appendChild(hud);
@@ -148,7 +154,7 @@ export class MatchScreen implements Screen {
         case 'penaltyTiming': if (e.fk || match.penalty?.taker === match.controlled) this.showToast(e.result === 'green' ? 'Green timing!' : e.result === 'good' ? 'Good timing' : 'Poor timing'); break;
         case 'kickoff':
           // after a goal: the instant replay (skippable), then the restart
-          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.wipe(); this.commentary?.replay(); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); }
+          if (this.replayDue && !this.ended && this.view.startReplay(() => this.replayDone())) { this.replayDue = false; match.setPaused(true); this.hud.classList.add('replaying'); this.wipe(); this.commentary?.replay(); this.banner.classList.remove('show'); this.bannerTimer = 0; this.updateSkipHint(); this.hlReset(); }
           else audio.whistle();
           this.replayDue = false;
           break;
@@ -190,7 +196,40 @@ export class MatchScreen implements Screen {
   private pitchSfx: PitchSfx | null = null; private stopRain: (() => void) | null = null;
   /** The two colours sweep across the screen (into a replay, and out of it). */
   private wipe() { const w = this.hud.querySelector('.wipe') as HTMLElement; w.classList.remove('go'); void w.offsetWidth; w.classList.add('go'); }
-  private replayDone() { this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.wipe(); this.match.setPaused(this.paused); audio.whistle(); }
+  private replayDone() {
+    this.commentary?.replayEnd(); this.hud.classList.remove('replaying'); this.wipe(); this.match.setPaused(this.paused); audio.whistle();
+    if (this.hl.state === 'sending') this.hl.toastAfter = true;
+  }
+  /* -------------------------------------------- highlights of the day -------------------------------------------- */
+  private hl: { state: 'idle' | 'sending' | 'done' | 'none' | 'error'; text: string; toastAfter: boolean } = { state: 'idle', text: '', toastAfter: false };
+  /** A new replay: the button's ready, with how many the player has left today. */
+  private hlReset() {
+    this.hl = { state: 'idle', text: '', toastAfter: false }; this.paintHl();
+    highlights.quota().then((q) => { if (this.hl.state !== 'idle') return; if (q.remaining <= 0) this.hl = { state: 'none', text: 'None left today', toastAfter: false }; else this.hl.text = `${q.remaining} left today`; this.paintHl(); }, () => { if (this.hl.state === 'idle') { this.hl.text = ''; this.paintHl(); } });
+  }
+  private paintHl() {
+    const b = this.hud.querySelector('.hl-submit') as HTMLElement; const st = this.hl.state;
+    b.className = `hl-submit ${st}`;
+    (b.querySelector('em') as HTMLElement).textContent = st === 'sending' ? 'Submitting...' : st === 'done' ? 'Submitted' : st === 'none' ? 'No submissions left' : st === 'error' ? 'Couldn\'t submit' : 'Submit highlight';
+    (b.querySelector('small') as HTMLElement).textContent = this.hl.text;
+    (b.querySelector('kbd') as HTMLElement).textContent = input.lastSource === 'gamepad' && st === 'idle' ? input.buttonLabels().through : '';
+  }
+  /** Send the goal on the tape to the highlights of the day (it's scored there; the best three make the reel). */
+  private async submitHighlight() {
+    if (this.hl.state !== 'idle') return;
+    const c = this.view.clip(REPLAY_FPS); if (!c) return;
+    const m = this.match, p = this.params; const [hk, ak] = this.kits; const home = TEAM_BY_ID[p.homeTeamId ?? 'lon-royals'], away = TEAM_BY_ID[p.awayTeamId ?? 'mad-blancos'];
+    const minute = Math.max(0, Math.min(130, parseInt(m.clockText().text, 10) || 0));
+    this.hl = { state: 'sending', text: '', toastAfter: false }; this.paintHl(); audio.ui('select');
+    const r = await highlights.submit({ v: 1, mode: p.mode as 'kickoff' | 'futsal' | 'fut', surface: m.surface.id, pitch: [m.pitch.length, m.pitch.width], teams: [home.id, away.id],
+      kits: [hk === home.home ? 'h' : 'a', ak === away.home ? 'h' : 'a'], players: c.players, scorer: m.lastScorer?.card.id ?? null, scorerTeam: (m.lastScorerTeam ?? 0) as 0 | 1, minute,
+      score: [m.teams[0].score, m.teams[1].score], goalFrame: c.goalFrame }, c.frames).catch((e) => ({ ok: false, remaining: -1, error: String(e?.message ?? e) } as Submitted));
+    if (this.gone) return;
+    const left = r.remaining >= 0 ? `${r.remaining} left today` : '';
+    this.hl = r.ok ? { state: 'done', text: `Rated ${r.score} · ${left}`, toastAfter: this.hl.toastAfter } : { state: r.remaining === 0 ? 'none' : 'error', text: r.remaining === 0 ? 'None left today' : (r.error ?? '').slice(0, 60), toastAfter: this.hl.toastAfter };
+    this.paintHl(); audio.ui(r.ok ? 'chime' : 'error');
+    if (this.hl.toastAfter) this.showToast(r.ok ? `Highlight submitted · rated ${r.score} · ${left}` : `Highlight not submitted · ${this.hl.text}`);
+  }
   private updateSkipHint() {
     const l = input.buttonLabels(); (this.hud.querySelector('.replay-tag .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Tap to skip' : 'Space / Esc to skip';
     (this.hud.querySelector('.letterbox .skip') as HTMLElement).textContent = input.lastSource === 'gamepad' ? `${l.pass} Skip` : input.lastSource === 'touch' ? 'Skip ›' : 'Space to skip';
@@ -200,7 +239,9 @@ export class MatchScreen implements Screen {
     const m = this.match;
     if (this.view.replaying) {
       // any button skips the replay (pause included, so it doesn't open the menu)
-      if (input.pass.justPressed || input.shoot.justPressed || input.through.justPressed || input.lob.justPressed || input.skillMod.justPressed || input.pause.justPressed) this.view.endReplay();
+      // (the through-ball button submits it as a highlight instead)
+      if (input.through.justPressed && this.hl.state === 'idle') void this.submitHighlight();
+      else if (input.pass.justPressed || input.shoot.justPressed || input.lob.justPressed || input.skillMod.justPressed || input.pause.justPressed) this.view.endReplay();
       this.commentary?.update(dt); this.crowdDir?.update(dt);
       this.view.frame(dt, time);
       return;

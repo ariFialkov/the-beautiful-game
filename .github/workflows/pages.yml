@@ -29,6 +29,8 @@ jobs:
         run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # the highlights server (server/highlights), if one is set up: a repository variable, HIGHLIGHTS_URL
+          VITE_HIGHLIGHTS_URL: ${{ vars.HIGHLIGHTS_URL }}
       - uses: actions/configure-pages@v5
         with:
           enablement: true

@@ -260,3 +260,19 @@
   .hud .sub-suggest { top: calc(44px + var(--safe-t)); width: 210px; } .hud .sub-suggest.open { width: 260px; }
   .sub-suggest .ss-c .fcard { --w: 58px; } .sub-suggest .ss-top b, .sub-suggest .ss-line { font-size: 14px; }
 }
+
+/* ---------- replay: submit the goal as a highlight of the day ---------- */
+.hud .replay-tag .hl-submit { position: absolute; right: calc(72px + var(--safe-r)); top: calc(14px + var(--safe-t)); display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 10px; border: 0; cursor: pointer; text-align: left;
+  font-family: var(--font); color: #fff; background: var(--plate); border-left: 3px solid var(--gold); clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); transition: background 0.15s ease, transform 0.15s ease; }
+.hud .replay-tag .hl-submit:hover { background: var(--ink-3); }
+.hud .replay-tag .hl-submit:active { transform: scale(0.97); }
+.hud .replay-tag .hl-submit i { font-style: normal; font-size: 20px; color: var(--gold); line-height: 1; }
+.hud .replay-tag .hl-submit span { display: flex; flex-direction: column; line-height: 1.1; }
+.hud .replay-tag .hl-submit em { font-style: normal; font-family: var(--font-display); font-weight: 800; font-size: 16px; letter-spacing: 0.08em; text-transform: uppercase; }
+.hud .replay-tag .hl-submit small { font-size: 12px; color: var(--muted); min-height: 14px; }
+.hud .replay-tag .hl-submit kbd { font-family: var(--font-display); font-weight: 800; font-size: 13px; padding: 1px 6px; background: rgba(255, 255, 255, 0.14); border-radius: 3px; }
+.hud .replay-tag .hl-submit kbd:empty { display: none; }
+.hud .replay-tag .hl-submit.sending i { animation: blink 0.8s infinite; }
+.hud .replay-tag .hl-submit.done { border-left-color: var(--win); cursor: default; } .hud .replay-tag .hl-submit.done i { color: var(--win); }
+.hud .replay-tag .hl-submit.none, .hud .replay-tag .hl-submit.error { border-left-color: var(--red); cursor: default; } .hud .replay-tag .hl-submit.none i, .hud .replay-tag .hl-submit.error i { color: var(--muted); }
+@media (max-height: 520px) { .hud .replay-tag .hl-submit { right: calc(58px + var(--safe-r)); top: calc(6px + var(--safe-t)); padding: 4px 10px 4px 8px; } .hud .replay-tag .hl-submit em { font-size: 13px; } .hud .replay-tag .hl-submit small { font-size: 10px; } }

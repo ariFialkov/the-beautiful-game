@@ -1,0 +1,15 @@
+# The highlights server (see src/worker.ts and the README's "Highlights of the day").
+# Deploy (once logged in with `npx wrangler login`):  npx wrangler deploy
+name = "tbg-highlights"
+main = "src/worker.ts"
+compatibility_date = "2024-11-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "tbg-highlights"
+
+[vars]
+# Which sites may call it: "*" for any (there are no cookies or logins to protect), or a comma-separated list of
+# origins (e.g. "https://arifialkov.github.io,https://your-platform-domain") to keep other sites from using it.
+ALLOWED_ORIGINS = "*"
+# The dev's key for manual mode is a secret, never in this file:  npx wrangler secret put ADMIN_KEY

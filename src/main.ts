@@ -3,6 +3,7 @@ import './styles/base.css';
 import './styles/menu.css';
 import './styles/fut.css';
 import './styles/hud.css';
+import './styles/highlights.css';
 import { Router } from './app/router';
 import { Stage } from './render/scene';
 import { loadPlayerModels } from './render/models';
@@ -14,6 +15,7 @@ import { audio, type UiSound } from './app/audio';
 import { Sfx } from './app/sfx';
 import { music } from './app/music';
 import { mountRadio } from './ui/radio';
+import { HighlightsScreen } from './screens/highlights';
 import { input } from './input/input';
 import { focus } from './ui/focus';
 import { el, button } from './ui/components';
@@ -52,6 +54,7 @@ async function boot() {
   app.router.register('fut', () => new FutScreen());
   app.router.register('freekick', () => new FreeKickScreen());
   app.router.register('settings', () => new SettingsScreen());
+  app.router.register('highlights', () => new HighlightsScreen());
 
   // Input: poll once per frame; menus navigate with the pad/keyboard.
   app.stage.preFrame = () => input.update();

@@ -12,3 +12,5 @@ tools/crowd/.sources
 tools/crowd/.venv
 tools/sfx/.sources
 tools/music/originals
+server/highlights/.dev.vars
+server/highlights/.wrangler

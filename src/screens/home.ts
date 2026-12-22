@@ -1,6 +1,6 @@
 import type { Screen, ScreenName } from '../app/router';
 import { app } from '../main';
-import { el, walletBadge } from '../ui/components';
+import { el, button, walletBadge } from '../ui/components';
 import { Match } from '../game/match';
 import { PITCH_11 } from '../game/pitch';
 import { MatchView } from '../render/matchView';
@@ -35,7 +35,10 @@ export class HomeScreen implements Screen {
     root.appendChild(el('div', 'tape', '<div class="tape-wash"></div><div class="tape-lines"></div><div class="tape-vignette"></div>'));
     const screen = el('div', 'screen home');
     const top = el('div', 'topbar');
-    top.innerHTML = `<div class="logo"><i></i><span>The <b>Beautiful</b> Game</span></div><div class="spacer"></div>`; top.appendChild(walletBadge());
+    top.innerHTML = `<div class="logo"><i></i><span>The <b>Beautiful</b> Game</span></div><div class="spacer"></div>`;
+    // the highlights of the day: the best three goals players have submitted from their replays
+    const hl = button('<i>▶</i><span>Highlights</span>', 'small hl-open', () => app.router.go('highlights')); hl.title = 'Highlights of the day: the top 3 goals'; top.appendChild(hl);
+    top.appendChild(walletBadge());
     screen.appendChild(top);
     const grid = el('div', 'tiles');
     const base = import.meta.env.BASE_URL;

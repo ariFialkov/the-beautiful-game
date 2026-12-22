@@ -706,5 +706,28 @@ export function buildCatalog(): AssetDef[] {
       return { object: g, env: 'studio', bounds: box(-0.14, 0.05, -0.05, 0.14, 0.25, 0.05) };
     },
   });
+  list.push({
+    id: 'highlights-reel', name: 'Highlights of the day', category: 'Markers & HUD', kinds: ['animated'], modes: ['11-a-side', 'futsal', 'menus'],
+    summary: 'Goals submitted from their replays (3 a day each), rated by an algorithm, and the day’s top three shown as a TV highlights reel; the dev can pick the three instead.',
+    description: [
+      'On a goal’s replay, ★ Submit highlight sends the recorded frames (the ball, every player’s place and pose: about 115 kB for an 11-a-side goal) and shows how many submissions are left today.',
+      'Each goal is rated 1-100 from its replay alone: distance, power, bend, where it went in, a volley, header or chip, a dribble past players, and the move before it. The server rates it again itself.',
+      'The reel: an opening sting, then No. 3 to No. 1, each a title card (kind of goal, scorer, fixture, minute, rating, the anonymous submitter) and the goal on the replay cameras under a caption. With ?debug, Choose the reel sets the three by hand.',
+    ],
+    facts: [['Limits', '3 a day per player (device), 8 per network address, 500 in all; kept 7 days'], ['Replay', '15 fps, places to 1 cm, joints to a byte per component, delta-coded and gzipped'],
+      ['Server', 'A Cloudflare Worker with an R2 bucket (server/highlights); without one, the same on the device'], ['Manual mode', 'Needs the server’s ADMIN_KEY (a Cloudflare secret), entered on the dev’s device']],
+    reskin: ['The rating’s weights: scoreReplay() in shared/highlights.ts (the server uses the same file).', 'Limits: HIGHLIGHTS in shared/highlights.ts. The reel’s look: src/styles/highlights.css.'],
+    source: [{ file: 'shared/highlights.ts', find: 'export function scoreReplay', label: 'The rating', lines: 40 }, { file: 'server/highlights/src/worker.ts', find: 'async function submit', label: 'The server', lines: 24 }],
+    tags: ['highlights', 'replay', 'reel', 'goal of the day', 'top 3', 'submit', 'ugc'],
+    build: () => {
+      // (a little trophy, to stand for it in the viewer)
+      const g = new THREE.Group(); const gold = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.3, metalness: 0.8 });
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.035, 0.1, 32, 1, true), gold); cup.position.y = 0.16;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 12), gold); stem.position.y = 0.08;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.09), new THREE.MeshStandardMaterial({ color: 0x1b2340, roughness: 0.5 })); base.position.y = 0.035;
+      g.add(cup, stem, base);
+      return { object: g, env: 'studio', bounds: box(-0.08, 0.02, -0.08, 0.08, 0.22, 0.08) };
+    },
+  });
   return list;
 }

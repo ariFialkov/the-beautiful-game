@@ -69,6 +69,9 @@ class MenuMusic {
 
   /** The menus want music (or a match / a duel doesn't). */
   setActive(on: boolean) { if (on === this.active) return; this.active = on; this.apply(); this.emit(); }
+  /** A screen's own level for it (1: as usual; the highlights reel plays it under the crowd). */
+  setVolume(f: number) { this.vol = f; if (this.active && this.enabled) this.ramp(LEVEL * f, 0.5); }
+  private vol = 1;
   /** The player's Music setting. */
   setEnabled(on: boolean) { if (on === this.enabled) return; this.enabled = on; this.apply(); this.emit(); }
 
@@ -78,7 +81,7 @@ class MenuMusic {
       if (this.fadeT) { clearTimeout(this.fadeT); this.fadeT = null; }
       void this.ctx?.resume(); el.play().catch(() => { /* (no gesture yet: tried again on the next) */ });
       if (fresh) this.gain.gain.setValueAtTime(0, this.ctx!.currentTime);
-      this.ramp(LEVEL, fresh ? 0.25 : 0.6);
+      this.ramp(LEVEL * this.vol, fresh ? 0.25 : 0.6);
     } else {
       this.ramp(0, 0.35); this.later(() => { if (!(this.active && this.enabled)) el.pause(); }, 1400);
     }

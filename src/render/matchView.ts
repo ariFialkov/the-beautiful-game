@@ -463,6 +463,33 @@ export class MatchView {
     for (const tg of this.tags) tg.sprite.visible = false; if (this.bar) this.bar.bg.visible = this.bar.fill.visible = false; if (this.shown) this.shown.sprite.visible = false;
     return true;
   }
+  /** The goal being replayed (or the last one), for a highlight: its frames at REPLAY_FPS, who each recorded player
+   *  is ([team, card id]), and the frame the ball went in. Null if there's no goal on the tape. */
+  clip(fps: number): { frames: Array<{ t: number; ball: Float32Array; agents: Array<Float32Array | null> }>; players: Array<[0 | 1, string]>; goalFrame: number } | null {
+    const goalT = this.replay?.goalT ?? this.match.lastGoalAt; if (goalT < 0) return null;
+    const src = this.replay?.frames ?? this.rec.filter((f) => f.t >= goalT - 7 && f.t <= goalT + 1.8); if (src.length < 30) return null;
+    // (resampled to an even rate: the tape is drawn frames, a thirtieth of a second apart give or take)
+    const frames: Array<{ t: number; ball: Float32Array; agents: Array<Float32Array | null> }> = [];
+    for (let t = src[0].t; t <= src[src.length - 1].t + 1e-6; t += 1 / fps) {
+      let i = 0; while (i < src.length - 1 && src[i + 1].t <= t) i++;
+      frames.push({ t: t - src[0].t, ball: src[i].ball, agents: src[i].agents });
+    }
+    const goalFrame = Math.min(frames.length - 1, Math.round((goalT - src[0].t) * fps));
+    return { frames, players: this.recAgents.map((a) => [a.team as 0 | 1, a.card.id]), goalFrame };
+  }
+  /** Play a stored highlight (the highlights reel): `players` says which of this match's players each recorded one is
+   *  ([team, card id]); anyone not in it stays out of shot. */
+  playClip(frames: Array<{ t: number; ball: Float32Array; agents: Array<Float32Array | null> }>, players: Array<[0 | 1, string]>, goalFrame: number, onEnd: () => void) {
+    const used = new Set<Agent>();
+    this.recAgents = players.map(([team, id]) => { const a = this.match.agents.find((x) => x.team === team && x.card.id === id && !used.has(x)) ?? this.match.agents.find((x) => x.team === team && !used.has(x))!; used.add(a); return a; });
+    for (const [a, h] of this.humanoids) if (!used.has(a)) h.root.visible = false;
+    const goalT = frames[goalFrame].t;
+    this.replay = { frames, tau: Math.max(frames[0].t, goalT - 6), t1: frames[frames.length - 1].t, goalT, side: Math.sign(frames[goalFrame].ball[0]) || 1, shot: -1, onEnd };
+    this.reticle.visible = false; this.aimMark.visible = false; this.targetMark.visible = false; this.targetPointer.visible = false; this.cornerCam = null;
+    for (const tg of this.tags) tg.sprite.visible = false; if (this.bar) this.bar.bg.visible = this.bar.fill.visible = false; if (this.shown) this.shown.sprite.visible = false;
+  }
+  /** Where the replay is, from its start (0) to its end (1), and whether the ball is in yet. */
+  get replayProgress() { const r = this.replay; return r ? { k: (r.tau - r.frames[0].t) / Math.max(1e-3, r.t1 - r.frames[0].t), scored: r.tau >= r.goalT } : null; }
   /** End the replay now (skipped) and cut back to the match camera. */
   endReplay() {
     const r = this.replay; if (!r) return; this.replay = null;

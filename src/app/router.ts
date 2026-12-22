@@ -1,7 +1,7 @@
 import { audio } from './audio';
 import { music } from './music';
 
-export type ScreenName = 'home' | 'kickoff' | 'futsal' | 'fut' | 'freekick' | 'match' | 'settings' | 'admin';
+export type ScreenName = 'home' | 'kickoff' | 'futsal' | 'fut' | 'freekick' | 'match' | 'settings' | 'admin' | 'highlights';
 export interface Screen { mount(root: HTMLElement, params?: Record<string, unknown>): void; unmount(): void; }
 
 type Factory = () => Screen;
